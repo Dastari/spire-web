@@ -229,7 +229,7 @@ const parts = {
     let broken = 0;
     const { browser, page, errors } = await open({
       before: (page) =>
-        page.route(/\/(js|ui|data)\/(?!boot)/, (route) => {
+        page.route(/\/(js|ui|data|fonts)\//, (route) => {
           const url = route.request().url();
           if (seen.has(url)) return route.continue();
           seen.add(url);

@@ -44,7 +44,7 @@ inline = (
     + data
     + "".join(code[n] for n in rest)
 )
-html, found = re.subn(r'<script src="js/boot.js"></script>', lambda _: inline, html)
+html, found = re.subn(r'<script>.*<script src="js/boot.js"[^>]*></script>', lambda _: inline, html, flags=re.S)
 assert found, "index.html has changed"
 target = root / "build/Lowtown.html"
 target.parent.mkdir(exist_ok=True)

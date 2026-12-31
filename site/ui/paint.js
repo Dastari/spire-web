@@ -74,9 +74,9 @@ const type = (() => {
     },
     /** Fetch the font. Without it the next best in the list stands in. */
     async load(address = (weight) => `fonts/lowtown-${weight}.woff2`) {
-      const all = await Promise.allSettled(
-        FONT.weights.map((w) => new FontFace(FONT.family, `url("${address(w)}")`, { weight: String(w) }).load()),
-      );
+      const face = (w) => new FontFace(FONT.family, `url("${address(w)}")`, { weight: String(w) }).load(),
+        later = () => new Promise((ok) => setTimeout(ok, 700)),
+        all = await Promise.allSettled(FONT.weights.map((w) => face(w).catch(() => later().then(() => face(w)))));
       for (const { value } of all) if (value) document.fonts.add(value);
       this.forget();
       return all.every((r) => r.value);
