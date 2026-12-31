@@ -44,13 +44,15 @@ const WALK = 0.975, RUN = 5.6, MARCH = 0.88, CREEP = 0.8;
 const STEEP = -Math.PI / 3, SHALLOW = -Math.PI / 6;
 const tilt = (p) => clamp(p, STEEP, SHALLOW);
 const ownEyes = () => state.dist < 0.7;
-const nod = (p) => (ownEyes() ? clamp(p, -1.35, 1.2) : tilt(p));
+// Along a raised gun as well.
+const nod = (p) => (ownEyes() ? clamp(p, -1.35, 1.2) : arms?.aiming && !overhead ? clamp(p, -1, 0.65) : tilt(p));
 const store = createStore(),
   { settings } = store,
   input = createInput(store.bindings);
 state.dist = state.boom = settings.distance;
 // Shift runs. For those who always run, it walks.
-const running = () => !!input.held("run") !== settings.alwaysRun;
+// A trigger that fires does not run.
+const running = () => !arms?.aiming && !!input.held("run") !== settings.alwaysRun;
 let me = null;
 const LEVELS = [
   [-1.94, "Quay and concourse"],
@@ -62,6 +64,12 @@ const LEVELS = [
 ];
 const districtView = {};
 const touches = new Map();
+let arms = null, // the gun in her hands, see arms.js
+  mouseAim = false,
+  mouseFire = false,
+  leaning = 0, // how far the camera has come in over her shoulder, 0 to 1
+  tiltTo = null, // where the camera tilts by itself
+  tiltWas = null; // and where it was before she raised the gun
 let overhead = true,
   flying = false, // the free camera is out, wherever the other two stand
   zoom = 1,
@@ -255,6 +263,7 @@ function orbit(dt) {
   if (lean) districtView.pitch = tilt(districtView.pitch + lean);
   const rate = held("further") - held("closer");
   if (rate) magnify(Math.exp(dt * rate));
+  takeAim(dt);
   const moved = move(dt, districtView.yaw);
   if (moved && !following) {
     // Setting off brings the view down to the walker.
@@ -394,8 +403,20 @@ function move(dt, yaw) {
     me.vx += (Math.sin(heading) * want - me.vx) * k;
     me.vy += (Math.cos(heading) * want - me.vy) * k;
     const v = Math.hypot(me.vx, me.vy);
-    if (v > 0.2)
-      me.yaw += angle(Math.atan2(me.vx, me.vy) - me.yaw) * (1 - Math.exp(-dt * 13));
+    const front = arms?.facing ?? null;
+    if (front !== null && !me.airborne) {
+      // Her front stays with the gun. Her legs go where she goes, or backwards.
+      let legs = front;
+      if (v > 0.2) {
+        const off = angle(Math.atan2(me.vx, me.vy) - front);
+        me.back = Math.abs(off) > (me.back ? 1.45 : 1.85);
+        legs += clamp(me.back ? angle(off + Math.PI) : off, -1.25, 1.25);
+      } else me.back = false;
+      me.yaw += angle(legs - me.yaw) * (1 - Math.exp(-dt * 11));
+    } else {
+      me.back = false;
+      if (v > 0.2) me.yaw += angle(Math.atan2(me.vx, me.vy) - me.yaw) * (1 - Math.exp(-dt * 13));
+    }
     const lunge = me.drift(dt),
       x = me.x,
       y = me.y;
@@ -414,6 +435,10 @@ function move(dt, yaw) {
   // She looks where the player looks, as far as a neck goes.
   me.look = character.open ? character.facing : overhead || riding || flying ? undefined : yaw;
   me.lamp = lampInHand;
+  const front = arms?.facing ?? null;
+  me.turn = front === null ? 0 : clamp(angle(front - me.yaw), -1.4, 1.4);
+  me.raised = !!arms?.aiming;
+  me.lean = me.raised ? sight.pitch : 0;
   me.update(dt);
   if (journey) track();
   offer();
@@ -421,7 +446,7 @@ function move(dt, yaw) {
 }
 /** Scroll or pinch. The camera never comes closer than a few paces. */
 function reachOut(by) {
-  if (ownEyes()) return;
+  if (ownEyes() || leaning > 0.5) return;
   settings.distance = state.dist = clamp(state.dist * Math.exp(by), NEAR, FAR);
   store.save(input.save);
 }
@@ -429,37 +454,54 @@ const seat = [0, 0, 0]; // what the camera looks at, a moment behind the walker
 let shoulder = 1.3;
 /** How far back the camera can go before a house or a tower stops it. A look
  * to either side warns of corners, so it draws in before it gets there. */
-function clearance(yaw, pitch) {
-  let far = state.dist;
+function clearance(yaw, pitch, x, y, dist) {
+  let far = dist;
   for (const off of [0, -0.14, 0.14, -0.3, 0.3]) {
     const p = Math.cos(pitch),
-      d = drawing.wall(seat[0], seat[1], seat[2] + shoulder, -Math.sin(yaw + off) * p, -Math.cos(yaw + off) * p, -Math.sin(pitch), state.dist);
+      d = drawing.wall(x, y, seat[2] + shoulder, -Math.sin(yaw + off) * p, -Math.cos(yaw + off) * p, -Math.sin(pitch), dist);
     far = Math.min(far, d + Math.abs(off) * 7);
   }
-  return Math.max(Math.min(SNUG, state.dist), far);
+  return Math.max(Math.min(SNUG, dist), far);
 }
 /** Hang the camera behind and above the walker. Buildings hold it back. Small
  * things in the way do not: the renderer dissolves them. */
 function aim(dt) {
   // Coming out of first person the camera swings up to its working angle.
-  const wanted = nod(state.pitch);
+  const raised = !!arms?.aiming && !overhead && !ownEyes() && !riding;
+  if (raised !== (tiltWas !== null)) {
+    // Up with the gun, and back to where it was.
+    tiltTo = raised ? -0.07 : tiltWas;
+    tiltWas = raised ? state.pitch : null;
+  }
+  if (tiltTo !== null) {
+    state.pitch += (tiltTo - state.pitch) * (1 - Math.exp(-dt * 10));
+    if (!dt || Math.abs(tiltTo - state.pitch) < 0.01) tiltTo = null;
+  }
+  leaning = dt ? leaning + (raised - leaning) * (1 - Math.exp(-dt * 9)) : +raised;
+  const wanted = tiltTo === null ? nod(state.pitch) : state.pitch;
   state.pitch = dt ? state.pitch + (wanted - state.pitch) * Math.min(1, dt * 9) : wanted;
-  const { yaw, pitch } = state,
+  const { yaw } = state,
+    pitch = state.pitch + (arms?.kick || 0) * 0.008,
     s = Math.sin(yaw), c = Math.cos(yaw),
     p = Math.cos(pitch),
     own = ownEyes();
-  const up = own ? (riding?.seat ? 1.24 : me.crouch ? 1.2 : 1.64) : riding?.seat ? 1 : 1.2;
+  const up = own ? (riding?.seat ? 1.24 : me.crouch ? 1.2 : 1.64) : riding?.seat ? 1 : 1.2 + 0.3 * leaning;
   shoulder = dt ? shoulder + (up - shoulder) * Math.min(1, dt * 8) : up;
   const to = [me.x, me.y, me.z + (own ? me.hop : me.hop * 0.25)],
     far = Math.hypot(to[0] - seat[0], to[1] - seat[1], to[2] - seat[2]) > 3;
   to.forEach((v, i) => {
     seat[i] = !dt || own || riding || far ? v : seat[i] + (v - seat[i]) * (1 - Math.exp(-dt * (i < 2 ? 15 : 9)));
   });
-  const back = own || riding || !drawing ? state.dist : clearance(yaw, pitch);
+  // Over her right shoulder, as far as there is room.
+  const dist = own ? state.dist : state.dist + (Math.min(state.dist, 1.6) - state.dist) * leaning,
+    beside = own || leaning < 0.01 ? 0 : Math.min(0.5 * leaning, drawing.wall(seat[0], seat[1], seat[2] + shoulder, c, -s, 0, 0.9, 0.2) - 0.1),
+    x = seat[0] + c * beside,
+    y = seat[1] - s * beside,
+    back = own || riding || !drawing ? dist : clearance(yaw, pitch, x, y, dist);
   // In at once, out again without haste.
   state.boom = own ? 0 : !dt || state.boom < 0.7 ? back : state.boom + (back - state.boom) * (1 - Math.exp(-dt * (back < state.boom ? 16 : 3)));
-  state.x = seat[0] - s * p * state.boom + (own ? s * 0.1 : 0);
-  state.y = seat[1] - c * p * state.boom + (own ? c * 0.1 : 0);
+  state.x = x - s * p * state.boom + (own ? s * 0.1 : 0);
+  state.y = y - c * p * state.boom + (own ? c * 0.1 : 0);
   state.z = seat[2] + shoulder - Math.sin(pitch) * state.boom;
   state.floor = me.floor;
   // The part of the view that is kept clear, on the floor the walker stands on.
@@ -487,10 +529,57 @@ function update(dt) {
     if (Math.abs(left) < 0.01) swing = null;
   }
   state.yaw += dt * turn;
-  if (lean) state.pitch = nod(state.pitch + dt * lean);
+  if (lean) {
+    tiltTo = null;
+    state.pitch = nod(state.pitch + dt * lean);
+  }
   if (away) reachOut(dt * away);
+  takeAim(dt);
   move(dt, state.yaw);
   aim(dt);
+}
+
+// ------------------------------------------------------------- the gun
+const sight = { yaw: 0, pitch: 0, ready: false, own: null };
+/** Where she points the gun, if she does. The right mouse button or the left
+ * trigger raises it, and then the left button or the right trigger fires. */
+function takeAim(dt) {
+  if (!arms) return;
+  const able = arms.drawn && !flying && !riding && !busy && !me.busy() && !journey?.auto && !character.open && !input.steering(),
+    key = input.down.has(input.keys.fire), // this one raises it too
+    up = able && (mouseAim || thumbFire || key || !!input.held("aim")),
+    own = !overhead && ownEyes();
+  if (!up && !(able && own)) {
+    arms.raise(null);
+    arms.trigger(false);
+    return;
+  }
+  const v = overhead ? districtView : state;
+  Object.assign(sight, { yaw: v.yaw, pitch: overhead ? 0 : v.pitch, ready: !up, own: null });
+  if (own) sight.own = [me.x + Math.sin(v.yaw) * 0.1, me.y + Math.cos(v.yaw) * 0.1, me.z + me.hop + shoulder];
+  else if (!overhead) {
+    // The middle of the picture is what she aims at, seen from her own eyes.
+    const p = Math.cos(v.pitch), way = [Math.sin(v.yaw) * p, Math.cos(v.yaw) * p, Math.sin(v.pitch)],
+      { at } = arms.trace([v.x + way[0] * v.boom, v.y + way[1] * v.boom, v.z + way[2] * v.boom], way), eyes = arms.eyes,
+      d = at.map((n, i) => n - eyes[i]), flat = Math.hypot(d[0], d[1]);
+    if (flat > 1.2) {
+      const k = 1 - Math.exp(-dt * 24), yaw = Math.atan2(d[0], d[1]), pitch = Math.atan2(d[2], flat);
+      // What lies in the middle jumps from near to far. Her hand does not.
+      aimed.yaw += angle(yaw - v.yaw - aimed.yaw) * k;
+      aimed.pitch += (pitch - v.pitch - aimed.pitch) * k;
+    }
+    sight.yaw += aimed.yaw;
+    sight.pitch = clamp(sight.pitch + aimed.pitch, -1.1, 0.9);
+  }
+  arms.raise(sight);
+  arms.trigger(up && (mouseFire || thumbFire || key || !!input.held("fire")));
+}
+const aimed = { yaw: 0, pitch: 0 };
+let thumbFire = false;
+/** What her hands have to do with: the gun, a lamp, magazines in her pockets. */
+function carries(worn) {
+  arms?.carry(worn.main === "skorpion" || worn.side === "skorpion", worn.off === "lamp",
+    () => ["p1", "p2", "p3", "p4"].map((p) => ITEMS[worn[p]]?.rounds).find(Boolean) || 0);
 }
 
 // ------------------------------------------------------------- tram and lifts
@@ -539,6 +628,7 @@ function board() {
     dist: state.dist,
   };
   me.seat = true;
+  arms?.draw(false);
   me.vx = me.vy = 0;
   me.play(MOVES.Everyday.Sit);
   sound.event("board");
@@ -883,14 +973,22 @@ async function fullscreen(on = !document.fullscreenElement) {
 }
 const free = () => !riding && !busy;
 // Her own actions rest while the free camera is out. Their keys fly it.
-const GROUNDED = new Set(["jump", "roll", "crouch", "march", "interact", "eyes", "levelUp", "levelDown"]);
+const GROUNDED = new Set(["jump", "roll", "crouch", "march", "interact", "eyes", "levelUp", "levelDown", "draw", "reload", "mode", "stock", "hold", "inspect"]);
+// Buttons of a controller that do something else while the gun is out.
+const lent = (name, to) => input.device === "pad" && arms?.drawn && input.buttons[name] !== null && input.buttons[name] === input.buttons[to];
 const PRESSED = {
   jump: () => free() && me.jump(),
   roll: () => free() && me.roll(),
-  crouch: () => (me.crouch = !me.crouch),
+  crouch: () => lent("crouch", "aim") || (me.crouch = !me.crouch),
   march: () => (me.formal = !me.formal),
   interact: () => offered?.(),
   auto: () => walkRoute(),
+  draw: () => free() && arms?.draw(),
+  reload: () => !(offered && lent("reload", "interact")) && arms?.play("reload"),
+  mode: () => arms?.play("selector"),
+  stock: () => arms?.play("stock"),
+  hold: () => arms?.play("hold"),
+  inspect: () => arms?.play("inspect"),
   view: () => (flying ? land() : switchCamera()),
   free: () => (flying ? land() : takeOff()),
   eyes() {
@@ -931,13 +1029,19 @@ ui.onTouch = () => input.touch();
 addEventListener("fullscreenchange", () => ui.update());
 addEventListener("blur", () => {
   touches.clear();
+  mouseAim = mouseFire = thumbFire = false;
   advance = strafe = 0;
   drag = null;
 });
 // Hold the left button and drag to look around. The right one steers too: she
 // turns to walk where the camera points. So does a finger. Shift or the middle
 // button pans the overhead view. Two fingers zoom.
+// With the gun out the right button also raises it, and then the left one fires.
 let still = true; // no drag yet, so it may be a click
+function pressing(e) {
+  mouseAim = e.pointerType === "mouse" && !!(e.buttons & 2);
+  mouseFire = mouseAim && !!(e.buttons & 1);
+}
 canvas.onpointerdown = (e) => {
   if (e.pointerType === "touch") input.touch();
   swing = null;
@@ -945,6 +1049,7 @@ canvas.onpointerdown = (e) => {
   touches.set(e.pointerId, e);
   drag = e;
   still = true;
+  pressing(e);
   canvas.setPointerCapture(e.pointerId);
   if (e.pointerType === "mouse") canvas.classList.add("held");
 };
@@ -952,6 +1057,7 @@ canvas.onpointermove = (e) => {
   const old = touches.get(e.pointerId);
   if (!old) return;
   touches.set(e.pointerId, e);
+  pressing(e);
   const dx = e.clientX - old.clientX,
     dy = e.clientY - old.clientY;
   if (Math.hypot(e.clientX - drag?.clientX, e.clientY - drag?.clientY) > 5) still = false;
@@ -998,12 +1104,14 @@ canvas.onpointermove = (e) => {
   const rate = (2.5 * settings.mouse) / Math.max(480, innerHeight);
   if (steers) glance = 0;
   else lookAside(turn);
+  if (dy) tiltTo = null;
   state.yaw += turn;
   state.pitch = nod(state.pitch - dy * rate * upright());
 };
 canvas.onlostpointercapture = (e) => {
   touches.delete(e.pointerId);
   drag = null;
+  mouseAim = mouseFire = false;
   canvas.classList.remove("held");
   // A click beside the drawer shuts it. A drag only turns the view.
   if (still) menu.close();
@@ -1028,6 +1136,37 @@ const thumb = {
     advance = strafe = 0;
   },
 };
+/** The trigger under a thumb. It raises the gun as well, and pulled aside it turns the view. */
+const triggerPad = {
+  start: (e) => ((thumbFire = true), (triggerPad.was = [e.x, e.y])),
+  move(e) {
+    const rate = (2.5 * settings.mouse) / Math.max(480, innerHeight), dx = e.x - triggerPad.was[0], dy = e.y - triggerPad.was[1];
+    triggerPad.was = [e.x, e.y];
+    if (overhead) return void (districtView.yaw += dx * rate);
+    if (dy) tiltTo = null;
+    state.yaw += dx * rate;
+    state.pitch = nod(state.pitch - dy * rate * upright());
+  },
+  end: () => (thumbFire = false),
+};
+/** What the gun has to show for itself: the rounds in it, how it is set, and while she aims where. */
+const SETTINGS = { 0: "Safe", 1: "Single", 20: "Automatic" };
+const gunState = () => (arms?.ready ? (arms.drawn ? [...arms.rounds, arms.aiming && !overhead && !ownEyes() && !flying].join() : "worn") : "");
+let gunShown = "";
+function gunHud(touch) {
+  if (!arms?.ready || riding || flying) return null;
+  const { drawn } = arms, [rounds, size, setting] = arms.rounds, round = "rounded-full bg-black/30 text-shadow";
+  return [
+    gunState().endsWith("true") && box("absolute inset-0 items-center justify-center", { key: "sight" }, box("size-[7] rounded-full bg-bone-4/90 border border-black/60")),
+    drawn && box("absolute right-6 items-end gap-0.5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds" },
+      box("flex items-baseline gap-1.5", {}, text(String(rounds), "text-3xl font-medium leading-none tabular"), text("/ " + size, "text-sm text-bone-2 tabular")),
+      text(SETTINGS[setting] ?? "", "text-xs text-bone-2")),
+    touch && drawn && box("absolute right-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/30 items-center justify-center", { key: "fire", role: "button", label: "Fire", skip: true, drag: triggerPad },
+      box("size-[34] rounded-full bg-bone-3/45")),
+    touch && drawn && box("absolute right-[134] bottom-6", { key: "reload" }, kit.button({ icon: "refresh", name: "Reload", variant: "ghost", size: "lg", skip: true, cls: round, onPress: () => PRESSED.reload() })),
+    touch && box(drawn ? "absolute right-6 bottom-[140]" : "absolute right-6 bottom-6", { key: "draw" }, box("size-control-lg items-center justify-center text-bone-4 on:bg-tone-solid/22 active:bg-tone-solid/26 " + round, { role: "button", label: drawn ? "Put away" : "Draw", skip: true, on: drawn, onPress: () => PRESSED.draw() }, kit.mark("pistol", 28))),
+  ];
+}
 /** A way into the menu and, where there is something to board or ride, one
  * line about it. */
 function hud() {
@@ -1038,6 +1177,7 @@ function hud() {
     settings.rate && text(rate, "absolute right-5 top-5 text-xs text-bone-2 tabular text-shadow", { key: "rate" }),
     offering && box("absolute inset-x-0 bottom-[10%] items-center touch:bottom-[24%]", { key: "prompt" },
       kit.prompt({ cap: does && input.device !== "touch" ? capOf(input, name) : null, label: does, note, skip: true, cls: "bg-black/45 pr-4 rounded-lg", onPress: offered ? () => offered?.() : undefined })),
+    !menu.page() && gunHud(input.device === "touch"),
     input.device === "touch" && !menu.page() && box("absolute left-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/20", {
       key: "stick", role: "stick", label: "Walk", skip: true, drag: thumb,
       draw: (P, x, y, w, h, look) => P.box(x + 28 + strafe * 31, y + 28 - advance * 31, 40, 40, look.paint("bone-3/45"), { r: 20 }),
@@ -1120,6 +1260,12 @@ function heard(name) {
   sound.event(name, { surface: cityNav.ground(), speed: me.speed, wet: me.ground < 2.5, level: 1 / (1 + (off / 5) ** 2) });
   if (settings.rumble && name === "land") input.rumble(0.35, 0.5, 110);
 }
+/** The gun, and what it does to the street. */
+function gunHeard(name, more, at) {
+  if (!flying && overhead && districtView.ortho > 32) return;
+  if (name === "lands") cityNav.stand(me.x, me.y, me.ground, 0.3);
+  sound.event("gun", { name, more, at, surface: name === "lands" ? cityNav.ground() : null });
+}
 // Browsers only allow sound after a first touch or key.
 for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => sound.start(), { capture: true });
 
@@ -1181,7 +1327,8 @@ createRenderer(canvas)
     drawing = draw;
     me = createWalker(draw.rig, (x, y, z) => cityNav.stand(x, y, z, 0.6));
     me.heard = heard;
-    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp });
+    arms = createArms({ draw, me, stand: (x, y, z) => cityNav.stand(x, y, z, 0.6), heard: (name, more, at) => gunHeard(name, more, at), rumble: (...a) => settings.rumble && input.rumble(...a) });
+    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp, wears: carries });
     draw.standing = (x, y, z) => cityNav.stand(x, y, z, 0.7) !== null;
     apply(settings);
     reset();
@@ -1223,9 +1370,13 @@ createRenderer(canvas)
         v.figure.windTime = t;
         v.figure.twirl = facing;
         v.figure.dressed = character.dressed;
+        v.figure.arms = arms.shown;
+        v.figure.settle = arms.settle;
+        v.figure.held = arms.arms;
       }
       if (v.figure) v.figure.ring = facing || flying || riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
       draw(v, t);
+      if (gunShown !== (gunShown = gunState())) ui.update();
       ui.frame(now);
       draw.pace(now - last, Math.max(16.7, least));
       listen(delta, v, t);

@@ -18,6 +18,7 @@ def text(name):
 district = dict(plan["district"], **{k: text(n) for k, n in plan["files"].items()})
 district["score"] = text("register.mp3")
 district["steps"] = text("steps.mp3")
+district["gun"] = text("gun.mp3")
 surfaces = [[props, text(name)] for props, name in plan["surfaces"]]
 order = re.search(r"scripts = (\[.*?\])", (site / "js/boot.js").read_text(encoding="utf8"))
 names = json.loads(order[1])

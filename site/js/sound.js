@@ -311,6 +311,7 @@ function createSound() {
         if (!document.hidden && ctx.state !== "running") visibility();
         else loadScore();
         loadSteps();
+        loadGun();
         return;
       }
       const Audio = window.AudioContext || window.webkitAudioContext;
@@ -347,6 +348,7 @@ function createSound() {
       clocks.push(...(d.clocks || []));
       master = out;
       loadSteps();
+      loadGun();
       document.addEventListener("visibilitychange", visibility);
       visibility();
     } catch {
@@ -457,6 +459,84 @@ function createSound() {
     if (detail.wet || surface === "wet") playStep(waterStep, pitch, level * 0.29, pan, now + 0.028);
   }
 
+  // The gun. Its cuts are named in weapons.js: [start, length] in gun.mp3. What
+  // the gun reports is on the left, and beside it the cut and how loud it is.
+  const MOVING = {
+    "dry click": ["dry", 0.5], selector: ["selector", 0.42], release: ["release", 0.3], "magazine out": ["magout", 0.5],
+    "magazine touches": ["release", 0.2], "magazine in": ["magin", 0.6], "bolt back": ["boltback", 0.55], "bolt forward": ["boltforward", 0.62],
+    "bolt stays back": ["boltback", 0.35], "stock struck": ["stock", 0.5], "stock locks": ["stock", 0.55], "stock freed": ["stock", 0.4], "stock latches": ["stock", 0.55],
+    grab: ["grab", 0.3], pouch: ["grab", 0.34], "leaves holster": ["holster", 0.42], "in holster": ["holster", 0.36],
+  };
+  let gun, fetchingGun = false, tail = null, lastClink = 0;
+  const lastCut = Object.create(null);
+
+  async function loadGun() {
+    const cuts = typeof WEAPONS === "undefined" ? null : WEAPONS.sounds;
+    if (gun || fetchingGun || !cuts) return;
+    fetchingGun = true;
+    try {
+      const embedded = window.district?.gun;
+      const response = await fetch(embedded ? "data:audio/mpeg;base64," + embedded : "data/gun.mp3");
+      if (!response.ok) return;
+      const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
+      // Some browsers keep the silence that MP3 puts in front. The first shot tells how much.
+      const a = buffer.getChannelData(0), first = a.findIndex((v) => Math.abs(v) > 0.2) / buffer.sampleRate - cuts.shot[0][0];
+      gun = { cuts, buffer, late: first > 0.008 && first < 0.09 ? first : 0 };
+    } catch {
+      // Silent until a later event can load it.
+    } finally {
+      fetchingGun = false;
+    }
+  }
+
+  /** One of the cuts of that name, never the same twice in a row. */
+  function cut(name, output, level, rate = 1, delay = 0) {
+    const list = gun?.cuts[name];
+    if (!list || level < 0.002) return null;
+    let i = Math.floor(random() * (list.length > 1 && lastCut[name] >= 0 ? list.length - 1 : list.length));
+    if (list.length > 1 && i >= lastCut[name]) i++;
+    lastCut[name] = i;
+    const node = ctx.createBufferSource(), volume = gain(output.input || output, level), when = ctx.currentTime + delay, [from, long] = list[i];
+    node.buffer = gun.buffer;
+    node.playbackRate.value = rate;
+    node.connect(volume);
+    node.start(when, from + gun.late, long);
+    if (output.input) output.until = Math.max(output.until, when + long / rate + 0.1);
+    return { node, volume };
+  }
+
+  function weapon({ name, more = {}, at, surface }) {
+    if (!gun) return void loadGun();
+    const spot = at || [x, y, z], far = Math.hypot(spot[0] - x, spot[1] - y, spot[2] - z);
+    const near = (reach) => 1 / (1 + square(far / reach)), vary = (by) => 1 + (random() - 0.5) * by;
+    if (name === "shot") {
+      const p = point("gun", ...spot, true);
+      cut("shot", p, 0.95 * near(14) * vary(0.12), vary(0.05));
+      // One tail for a burst: each shot takes over from the one before.
+      if (tail) {
+        tail.volume.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+        tail.node.stop(ctx.currentTime + 0.2);
+      }
+      tail = cut("tail", scene, (0.2 + 0.24 * alley + 0.14 * high) * (1 - 0.6 * cover) * near(30), vary(0.06), 0.01);
+      if (tail) tail.node.onended = (e) => { if (tail?.node === e.target) tail = null; };
+    } else if (name === "hit") {
+      const p = point("hit" + (strike = (strike + 1) % 5), ...spot);
+      cut(more.on === "water" ? "hitwater" : more.on === "metal" ? "hitmetal" : more.on === "wood" ? "hitwood" : "hitstone", p, 0.6 * near(9), vary(0.18), far / 343);
+    } else if (name === "lands") {
+      const t = ctx.currentTime;
+      if (more.kind !== "mag" && t - lastClink < 0.028) return;
+      lastClink = t;
+      const metal = surface === "metal" || surface === "iron" || surface === "plate", p = point("fallen" + (strike = (strike + 1) % 5), ...spot);
+      const v = clamp(more.speed / 3.5) * near(5);
+      if (more.kind === "mag") cut("magdrop", p, 0.6 * v, vary(0.08));
+      else cut(metal ? "casemetal" : "case", p, 0.34 * v * vary(0.5), vary(0.16));
+    } else if (MOVING[name]) {
+      const [what, level] = MOVING[name];
+      cut(what, point("gun", ...spot, true), level * near(4), vary(0.05));
+    }
+  }
+  let strike = 0;
+
   function event(name, detail = {}) {
     if (!master || document.hidden || levels.muted || ctx.state === "closed") return;
     const pitch = 0.92 + random() * 0.16;
@@ -476,6 +556,7 @@ function createSound() {
       case "lift": latch(detail.start, 0.8, 0); break;
       case "board":
       case "alight": latch(name === "board", 0.7, 0); break;
+      case "gun": weapon(detail); break;
       case "ui": hit("sine", 705, 0.035, 0.083, 0, 0, 519); break;
     }
   }

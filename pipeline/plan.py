@@ -30,7 +30,7 @@ def refresh():
     sheet.save(output / "preview.webp", quality=88, method=6, exact=True)
     files = plan["files"]
     files["preview"] = "preview.webp"
-    files.update({f.name: f.name for f in sorted(site.glob("sable-*"))})  # see sable.py
+    files.update({f.name: f.name for kind in ("sable-*", "arms-*") for f in sorted(site.glob(kind))})  # see sable.py and arms.py
     names = [n for n in [*files.values(), *(n for _, n in plan["surfaces"])] if (output / n).exists()]
     plan["first"] = [k for first in FIRST for k in files if k == first or (first[-1] == "-" and k.startswith(first))]
     plan["sizes"] = {n: (output / n).stat().st_size for n in names}

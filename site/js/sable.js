@@ -1093,10 +1093,14 @@ void plain(vec3 c){pixel=vec4(c,1.);}
 #endif
 `;
 const skinVertex = VIEW + BONES + REGIONS + BLUSHED + `
-uniform mat4 lens; uniform float lift;
+uniform mat4 lens; uniform float lift; uniform vec4 stump; uniform vec2 round_; uniform int neckBone; // through her own eyes: the middle of the cut through her neck and its half widths. All above is folded flat onto it and closes it
 out vec3 p,normal,home,homeN; out vec2 uv; out vec2 flushed;
 void main(){
-    skinned(position+direction*lift,direction,p,normal); uv=at; home=rest; homeN=restN; flushed=blushed(rest,normalize(restN));
+    skinned(position+direction*lift,direction,p,normal); uv=at; home=rest;
+#ifndef MASK
+    if(stump.w>0.&&rest.y>stump.w){ vec2 k=(position.xz-stump.xz)/round_; k/=max(1.,length(k)); int b=neckBone; mat3x4 m=mat3x4(texelFetch(rig,ivec2(0,b),0),texelFetch(rig,ivec2(1,b),0),texelFetch(rig,ivec2(2,b),0)); p=vec4(stump.x+k.x*round_.x,stump.y,stump.z+k.y*round_.y,1.)*m; normal=vec3(0.,1.,0.)*mat3(m); }
+#endif
+    homeN=restN; flushed=blushed(rest,normalize(restN));
 #ifdef MASK
     gl_Position=lens*vec4(p,1.);
 #else
@@ -1104,9 +1108,9 @@ void main(){
 #endif
 }`;
 const skinFragment = VIEW + OUTPUTS + LAMPS + BROWS + FEET + `
-in vec3 p,normal,home,homeN; in vec2 uv; in vec2 flushed; uniform sampler2D beneath; uniform vec4 worn; // what lies well under a garment is left out
+in vec3 p,normal,home,homeN; in vec2 uv; in vec2 flushed; uniform sampler2D beneath; uniform vec3 plug; /* what closes the neck: a place on the skin's picture, or black inside a collar */ uniform vec4 worn; // what lies well under a garment is left out
 uniform sampler2D slopes,stateA,stateB,stateC,paint,light,tile,hide; uniform vec3 cheekColour,lipColour,shadowColour; uniform vec4 makeupA; uniform vec3 makeupB; /* cheek, lip, shadow, liner; lip shine, shimmer, powder */ uniform sampler3D skinColour; /* below its middle the colour, above it how far light travels */
-uniform vec4 polish; /* colour and cover of nail varnish */ uniform float shod; uniform float part,span,micro,fuzz,hairy,lipMoist,pallor,cold,furnace,gloss; uniform vec3 hairColour,mudColour; uniform float browAmount,browPencil; uniform vec3 browColour; uniform vec3 foreA,foreB; uniform float cut;
+uniform vec4 polish; /* colour and cover of nail varnish */ uniform float shod; uniform float part,span,micro,fuzz,hairy,lipMoist,pallor,cold,furnace,gloss; uniform vec3 hairColour,mudColour; uniform float browAmount,browPencil; uniform vec3 browColour; uniform vec3 foreA,foreB; uniform float cut; uniform vec4 stump;
 #ifndef FULL
 uniform sampler2D scatter,form; // how light wraps round a curve: n.l across, travel times curvature up
 #endif
@@ -1118,6 +1122,8 @@ vec3 bounce(float ao,vec3 a){vec3 x=2.0404*a-.3324,y=-4.7951*a+.6417,z=2.7552*a+
 /** The navel: how deep, x across, y up from its middle. */
 float navel(vec2 v){ float r=pow(v.x/.0040,2.)+pow(v.y/(v.y>0.?.0050:.0078),2.); return .0092*exp(-1.15*r*sqrt(r+.02))-.0021*exp(-pow(v.x/.0020,2.)-pow((v.y+.0018)/.0026,2.)); }
 void main(){
+    if(stump.w>0.&&home.y>stump.w){ if(plug.z<.5){plain(vec3(0.));return;}
+        vec3 c=textureLod(stateA,plug.xy,4.).rgb,a=min(table(c.r,c.g,c.b,0.)/(1.-AE),vec3(.96)),n=normalize(normal),e=soft(n); for(int i=0;i<lamps;i++){float g; float s=lampReach(i,p,n,g); e+=lampHue[i]*s*max(0.,dot(n,lampDir[i]));} plain(a*e); return; }
     {vec3 q=vec3(abs(home.x),home.yz); float arm=limb_(q); if((arm>.5&&dot(q-foreA,foreB-foreA)/dot(foreB-foreA,foreB-foreA)<cut)||(cut>-9.5&&home.y<1.500-.10*max(0.,-home.z)&&arm<=.5&&(home.y>1.06||worn.w>.5)))discard;} // what a sleeve covers
     if(part>.5&&part<1.5){ vec2 k=(texture(beneath,vec2(uv.x,uv.y*2.)).rg-.5)*.024; if((worn.x>.5&&k.x>.0016)||(worn.y>.5&&k.y>.0016)||(worn.w>.5&&home.y<1.10&&home.y>.44))discard; } // bra, briefs, skirt
     if(shod>0.&&home.y<shod&&part>.5&&part<1.5)discard; // in the boot
@@ -3871,12 +3877,17 @@ async function createView(canvas, body, biology, character, gameBase, options = 
     const knuckles = flat(sub(rig.spot(j("index_01")), rig.spot(j("pinky_01")))), inward = cross(way, knuckles), side = Math.sign(dot(inward, out)) > 0 ? -1 : 1;
     ["index", "middle", "ring", "pinky"].forEach((n, i) => { let sum = 0; [["_01", "_02", 0.16], ["_02", "_03", 0.34], ["_03", "_04_leaf", 0.24]].forEach(([p, q, x]) => { sum += x * (r.curl + i * 0.16); const A = j(n + p), B = j(n + q); if (A === undefined || B === undefined) return; swing(A, sub(rig.spot(B), rig.spot(A)), mixed(norm(sub(rig.spot(B), rig.spot(A))), norm(add(add(scale(way, Math.cos(sum)), inward, side * Math.sin(sum)), knuckles, (1.2 - i) * 0.05)), w)); }); });
   }
+  /** An arm that holds something goes down with its shoulder as it was set, not turned. g: how much, 0 to 1. */
+  function carry(arm, as, by, g) {
+    const w = game.rig.world; arm.forEach((i, k) => { const o = i * 12, m = as[k]; for (let r = 0; r < 3; r++) m[r * 4 + 3] += by[r]; if (g < 1) for (let q = 0; q < 12; q++) m[q] = w[o + q] + (m[q] - w[o + q]) * g;
+      if (g < 1) { const col = (c) => [m[c], m[4 + c], m[8 + c]], x = norm(col(0)), z = norm(cross(x, col(1))), y = cross(z, x); for (let r = 0; r < 3; r++) { m[r * 4] = x[r]; m[r * 4 + 1] = y[r]; m[r * 4 + 2] = z[r]; } } w.set(m, o); });
+  }
   /** Shoulders let down, hands where they were; in a held pose hands and feet are set too. */
   function bearing(s, look, turn_) {
     const { id } = game.rig, rig = game.rig, still = s.still ?? 1, left = [-Math.cos(turn_), Math.sin(turn_), 0], front = [Math.sin(turn_), Math.cos(turn_), 0];
     for (const [t, k] of [["_l", 1], ["_r", -1]]) {
       const c = id["clavicle" + t], a = id["upperarm" + t], b = id["lowerarm" + t], h = id["hand" + t]; if (c === undefined) return;
-      const drop = character.now.shoulders || 0; if (drop) { const H = rig.spot(h), S = rig.spot(c), A = rig.spot(a), v = sub(A, S), l = Math.hypot(...v), flat = Math.hypot(v[0], v[1]) || 1, up = Math.asin(v[2] / l) - drop, to = [(v[0] / flat) * Math.cos(up) * l, (v[1] / flat) * Math.cos(up) * l, Math.sin(up) * l]; swing(c, v, to); reachFor(a, b, h, sub(add(H, sub(rig.spot(a), A)), rig.spot(h)), 0); }
+      const drop = character.now.shoulders || 0; if (drop) { const g = s.relax?.held?.[k > 0 ? "left" : "right"] || 0, w = rig.world, arm = g > 0 ? family(a) : [], as = arm.map((i) => w.slice(i * 12, i * 12 + 12)), H = rig.spot(h), S = rig.spot(c), A = rig.spot(a), v = sub(A, S), l = Math.hypot(...v), flat = Math.hypot(v[0], v[1]) || 1, up = Math.asin(v[2] / l) - drop, to = [(v[0] / flat) * Math.cos(up) * l, (v[1] / flat) * Math.cos(up) * l, Math.sin(up) * l]; swing(c, v, to); const by = sub(rig.spot(a), A); if (g < 1) reachFor(a, b, h, sub(add(H, by), rig.spot(h)), 0); if (g > 0) carry(arm, as, by, g); }
       const m = s.arms?.[k > 0 ? "left" : "right"]; if (m) reachFor(a, b, h, add(add(scale(left, m[0] * still), front, m[1] * still), [0, 0, 1], m[2] * still), m[3] * still); // to her left, ahead, up, and how far the elbow swings
       if (s.relax) hang(t, k, s.relax, left, front);
       const g = s.hands?.[k > 0 ? "left" : "right"]; if (g) { // turn of the wrist about her left, ahead and up; then the curl of the fingers
@@ -3943,7 +3954,7 @@ async function createView(canvas, body, biology, character, gameBase, options = 
     const head = body.frame("head"), k = body.plan.dj.indexOf(body.plan.joints.indexOf("head")), m = bones.subarray(k * 12, k * 12 + 12), H = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]], col = (i) => [H[i], H[i + 3], H[i + 6]];
     void head; headRows = m; hair.step(m, o.dt, o.place, o.wind ? [o.wind[0], o.wind[1], 0] : undefined, ride.thrown);
     const eyes = body.eyes.map((e) => at3(e, m)), frame = { eyes, right: col(0), up: col(1), front: col(2) }, mid = scale(add(eyes[0], eyes[1]), 0.5), key = light.state.dirs[0] || [0, 1, 0];
-    character.gaze.state.rest = v.eyes.lid; eyeState = character.gaze.update(o.dt, frame, { you: o.eye && seen(o.eye, o), lamp: add(mid, key, 2.5) }, o.nits, 20 + 60 * v.age);
+    const you = o.eye && seen(o.eye, o); character.gaze.state.rest = v.eyes.lid; eyeState = character.gaze.update(o.dt, frame, { you: you && Math.hypot(...sub(you, mid)) > 0.3 ? you : add(mid, frame.front, 6) /* the camera is in her own head: ahead */, lamp: add(mid, key, 2.5) }, o.nits, 20 + 60 * v.age);
     const G = [0, 1].map((e) => { const y = eyeState.yaw[e], p = eyeState.pitch[e], cy = Math.cos(y), sy = Math.sin(y), cp = Math.cos(p), sp = Math.sin(p); return { z: [sy * cp, sp, cy * cp], x: [cy, 0, -sy], y: [-sy * sp, cp, -cy * sp] }; });
     eyeW = { gaze: new Float32Array(18), to: new Float32Array(18), frame, mid };
     G.forEach((g, e) => { eyeW.gaze.set([...g.x, ...g.y, ...g.z], e * 9);
@@ -3960,6 +3971,15 @@ async function createView(canvas, body, biology, character, gameBase, options = 
   // -------------------------------------------------------- drawing
   const elbow = body.joint("left_elbow"), hand = body.joint("left_hand"), knee = body.joint("left_knee");
   const toes = toenails(body.plan);
+  // Through her own eyes the neck ends in the collar, or bare where it grows out of the shoulders, and is closed there.
+  const neckBone = body.plan.dj.indexOf(body.plan.joints.indexOf("neck")), COLLAR = 1.505, BARE = 1.485, rings = Object.fromEntries([COLLAR, BARE].map((y) => { const { first: f, count } = body.group.head; return [y, [...new Set(body.index.subarray(f, f + count))].filter((i) => Math.abs(body.base[i * 3 + 1] - y) < 0.012)]; }));
+  function stump(u, o) {
+    if (!o.own) { gl.uniform4f(u.stump, 0, 0, 0, 0); return; }
+    const y = o.wear === "costume" && character.costume.on.Blouse ? COLLAR : BARE, lo = [9, 9], hi = [-9, -9], P = body.position; let rise = 0;
+    for (const i of rings[y]) { rise += P[i * 3 + 1] - body.base[i * 3 + 1]; [0, 2].forEach((c, k) => { lo[k] = Math.min(lo[k], P[i * 3 + c]); hi[k] = Math.max(hi[k], P[i * 3 + c]); }); }
+    gl.uniform4f(u.stump, (lo[0] + hi[0]) / 2, y + rise / rings[y].length, (lo[1] + hi[1]) / 2, y); gl.uniform2f(u.round_, (hi[0] - lo[0]) * 0.46, (hi[1] - lo[1]) * 0.46); gl.uniform1i(u.neckBone, neckBone);
+    const front = rings[y].reduce((a, i) => (P[i * 3 + 2] > P[a * 3 + 2] ? i : a)); gl.uniform3f(u.plug, body.uv[front * 2] / 65535, body.uv[front * 2 + 1] / 65535, y === BARE ? 1 : 0);
+  }
   const covered = (o) => o.wear === "dress" || (o.wear === "costume" && character.costume.on.Blouse && character.costume.on.Skirt), cutOf = (o) => (o.wear === "dress" ? 0.02 : o.wear === "costume" && character.costume.on.Blouse ? 0.3 : -99);
   function eyeUniforms(u) {
     const e = body.plan.eye, r = e.centre;
@@ -3994,7 +4014,7 @@ async function createView(canvas, body, biology, character, gameBase, options = 
   }
   /** Draw into a part of the canvas, or with `forward: true` straight into the frame buffer that is bound, among what is there:
    * linear light, one colour output, the light material, no clearing, no finishing. For a game that has its own picture.
-   * o: { at: [x,y,z] where her feet are, x,y,w,h, view, eye, fov, model, wear, hair, full, exposure, raw, furnace } */
+   * o: { own: without head, face and hair, for a camera between her eyes, at: [x,y,z] where her feet are, x,y,w,h, view, eye, fov, model, wear, hair, full, exposure, raw, furnace } */
   function draw(o) {
     if (o.forward) o.full = false;
     if (o.at) { const [x, y, z] = o.at, m = o.view.slice ? o.view.slice() : [...o.view]; for (let r = 0; r < 4; r++) m[12 + r] += m[r] * x + m[4 + r] * y + m[8 + r] * z; o = { ...o, view: m, eye: sub(o.eye, o.at), at: null }; } // the camera, seen from her feet
@@ -4012,7 +4032,7 @@ async function createView(canvas, body, biology, character, gameBase, options = 
       if (!o.hollow) { // hollow: the clothes with nobody in them
       const u = skinP[mode]; gl.useProgram(u.program); lamps(u); bind(gl, u, "rig", rigT); bind(gl, u, "tile", bake.tile); bind(gl, u, "hide", bake.hide); bind(gl, u, "beneath", garments.beneath); bind(gl, u, "scatter", scatter);
       bind(gl, u, "skinColour", colourT, gl.TEXTURE_3D); bind(gl, u, "light", bake.pictures.light); bind(gl, u, "form", bake.pictures.form);
-      gl.uniform1f(u.lift, 0); if (u.micro) gl.uniform1f(u.micro, v.pores * 1.1); gl.uniform1f(u.fuzz, v.down); gl.uniform1f(u.hairy, o.hair === "none" ? 0 : 1); gl.uniform1f(u.pallor, air.pallor); gl.uniform1f(u.lipMoist, v.lipMoist); gl.uniform1f(u.cold, air.cold); gl.uniform1f(u.gloss, 0.35 + v.oiliness);
+      gl.uniform1f(u.lift, 0); stump(u, o); if (u.micro) gl.uniform1f(u.micro, v.pores * 1.1); gl.uniform1f(u.fuzz, v.down); gl.uniform1f(u.hairy, o.hair === "none" ? 0 : 1); gl.uniform1f(u.pallor, air.pallor); gl.uniform1f(u.lipMoist, v.lipMoist); gl.uniform1f(u.cold, air.cold); gl.uniform1f(u.gloss, 0.35 + v.oiliness);
       gl.uniform3fv(u.hairColour, hairC); gl.uniform3fv(u.mudColour, o.mudColour || [0.27, 0.185, 0.12]); gl.uniform1f(u.browAmount, v.brows); gl.uniform1f(u.browPencil, v.makeup.brow); gl.uniform3fv(u.browColour, browC); bind(gl, u, "brows", brows.picture); { const k = v.makeup; gl.uniform3fv(u.cheekColour, k.cheekColour); gl.uniform3fv(u.lipColour, k.lipColour); gl.uniform4f(u.polish, ...k.nailColour, k.nails); gl.uniform3fv(u.shadowColour, k.shadowColour); gl.uniform4f(u.makeupA, k.cheek, k.lip, k.shadow, k.liner); gl.uniform3f(u.makeupB, k.lipShine, k.shimmer, k.powder); }
       gl.uniform1fv(u.blushAt, BLUSH_REGIONS.map((k) => character.blushNow[k] + air.flush * (WARMS[k] ?? 0.4)));
       if (u.worn) { const on = character.costume.on, c = o.wear === "costume", plain = o.wear === "plain"; gl.uniform4f(u.worn, plain || (c && on.Underwear && !on.Blouse) ? 1 : 0, plain || (c && on.Underwear && !on.Skirt) ? 1 : 0, c && on.Blouse ? 1 : 0, o.wear === "dress" || (c && on.Skirt) ? 1 : 0); }
@@ -4020,6 +4040,7 @@ async function createView(canvas, body, biology, character, gameBase, options = 
       if (u.nailAt) { gl.uniform3fv(u.nailAt, toes.at); gl.uniform3fv(u.nailWay, toes.way); gl.uniform3fv(u.nailUp, toes.up); gl.uniform2fv(u.nailSize, toes.size); }
       gl.uniform3fv(u.foreA, elbow); gl.uniform3fv(u.foreB, hand); gl.uniform3fv(u.knee, [Math.abs(knee[0]), knee[1], knee[2]]);
       for (const g of covered(o) ? ["head", "arms"] : ["head", "arms", "body"]) { const mp = bake.maps[g]; for (const [n, t] of [["slopes", mp.slope], ["stateA", mp.a], ["stateB", mp.b], ["stateC", mp.c], ["paint", mp.paint]]) bind(gl, u, n, t); gl.uniform1f(u.part, bake.order.indexOf(g)); if (u.span) gl.uniform1f(u.span, mp.span); if (u.cut) gl.uniform1f(u.cut, cutOf(o)); mesh(g); }
+      if (!o.own) { // she does not see her own face and hair
       const e = eyeP[mode], n = v.eyes, L = irisNumbers(n, "left"), R = irisNumbers(n, "right");
       gl.useProgram(e.program); lamps(e); bind(gl, e, "rig", rigT); eyeUniforms(e); gl.uniformMatrix3fv(e.toEye, false, eyeW.to);
       gl.uniform1fv(e.pupil, eyeState.pupil.map((w) => w / 2)); gl.uniform1i(e.eyeSeed, v.seed); gl.uniform4fv(e.iris, [...L.iris, ...R.iris]); gl.uniform4fv(e.ring, [...L.ring, ...R.ring]);
@@ -4031,6 +4052,7 @@ async function createView(canvas, body, biology, character, gameBase, options = 
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.uniform1i(t.kind, 2); if (!o.blend) mesh("tears"); gl.disable(gl.BLEND); gl.depthMask(true); if (o.blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
       if (v.brows > 0 && o.near) brows.draw(mode, headRows, { colour: browC, grey: v.grey * 0.7, wet, amount: v.brows }, lamps);
       if (o.hair === "new") { const h = v.hair, k = o.hairs ?? (o.full ? 15000 : 3600), t = 0.00078 * Math.sqrt(15000 / k) * h.thick; hair.draw(mode, headRows, { hair: h, colour: hairC, grey: v.grey, wet, small: false, count: k * h.density, thick: t, segments: o.segments || (o.full ? 20 : 11), fill: o.full ? 0.2 : 0.55 }, lamps); }
+      }
       }
       if (o.wear === "costume" || o.wear === "plain") garments.draw(mode, { only: o.wear === "plain" ? "Underwear" : null, level: o.level || 0, thin: o.thin, rig: rigT, soil: [wet, v.mud, v.soot, character.costume.dust], mudColour: o.mudColour }, lamps);
       const d = game.programs[mode]; if (d) { gl.useProgram(d.program); lamps(d); }
@@ -4261,6 +4283,13 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
   // ---- state of the pipe: the game keeps its own
   const safe = (f) => (...a) => { const s = pipe.keep(); try { return f(...a); } finally { pipe.back(s); } };
   let feet = [0, 0, 0], level = 0, near = true, far = 4;
+  const wrist = Object.fromEntries([["left", "_l"], ["right", "_r"]].map(([side, t]) => [side, { j: rig.id["hand" + t], at: [0, 0, 0], turn: new Array(9).fill(0) }]));
+  /** Where her hands are now, while the skeleton still has all that a step adds to it. */
+  function hold(yaw) {
+    const c = Math.cos(yaw), s = Math.sin(yaw), w = rig.world, out = (x, y) => [c * x + s * y, c * y - s * x];
+    for (const side in wrist) { const h = wrist[side], p = view.body.frame(side + "_hand").at, q = out(p[0], p[1]); h.at = [feet[0] + q[0], feet[1] + q[1], feet[2] + p[2]];
+      for (let k = 0; k < 3; k++) { const a = h.j * 12 + k, v = out(w[a], w[a + 4]); h.turn[k] = v[0]; h.turn[3 + k] = v[1]; h.turn[6 + k] = w[a + 8]; } }
+  }
   const keepW = new Float32Array(rig.world.length), keepB = new Float32Array(rig.bones.length), relax = { amount: { left: 1, right: 1 }, swing: 0.8, middle: 0.1, lean: 0.04, out: 0.24, bend: 0.2, wrist: 0.06, turn: 0.3, curl: 1 };
   const flags = (o = {}) => ({ x: 0, y: 0, w: 1, h: 1, fov: 1, model: "new", wear: "costume", hair: "new", near, coarse: !near, level, thin: 1, forward: true, full: false, exposure: 1, hairs: Math.round(D.hairs * (level ? 0.5 : 1)), ...o });
   // ---- changing clothes, one piece of the work a picture: off at once, then the body takes its shape, the clothes theirs, and what is new is there
@@ -4294,17 +4323,20 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
       return { ...worn };
     },
     /** One step of time, after walker.update. figure: { x, y, z, yaw }.
-     * o: { eye: the camera in the world, far: metres to it, calm: 1 while her arms may hang (0 to 1, or { left, right }), walk: how much she walks, nits, wind: [x, y] metres a second squared, loose } */
+     * o: { eye: the camera in the world, far: metres to it, calm: 1 while her arms may hang (0 to 1, or { left, right }), held: 1 for an arm that holds something, likewise: its hand keeps the turn the game gave it, walk: how much she walks, nits, wind: [x, y] metres a second squared, loose } */
     step(dt, figure, o = {}) {
       feet = [figure.x, figure.y, figure.z]; far = o.far ?? (o.eye ? Math.hypot(o.eye[0] - feet[0], o.eye[1] - feet[1], o.eye[2] - feet[2] - 1) : 4);
       // A little slack, so that it does not go to and fro.
       const edge = [0, D.middle, D.far]; while (level < 2 && far > edge[level + 1] * 1.06) level++; while (level > 0 && far < edge[level] * 0.94) level--; near = far < 7;
       dressing(); stepped = true;
-      const calm = o.calm ?? 1; relax.amount = typeof calm === "number" ? { left: calm, right: calm } : calm; relax.swing = 0.12 + 0.68 * (o.walk ?? 1); relax.out = worn.outfit ? 0.24 : 0.13;
+      const calm = o.calm ?? 1; relax.amount = typeof calm === "number" ? { left: calm, right: calm } : calm; relax.held = typeof o.held === "number" ? { left: o.held, right: o.held } : o.held; relax.swing = 0.12 + 0.68 * (o.walk ?? 1); relax.out = worn.outfit ? 0.24 : 0.13;
       keepW.set(rig.world); keepB.set(rig.bones);
       view.step({ dt, place: figure, rig, wear: "costume", level, stance: { relax }, eye: o.eye, nits: o.nits ?? 9, wind: o.wind, loose: o.loose, coarse: !near, settle: 14, dressed: change >= 0 });
-      rig.world.set(keepW); rig.bones.set(keepB);
+      hold(figure.yaw); rig.world.set(keepW); rig.bones.set(keepB);
     },
+    /** Her wrists after the last step, in the world: { left, right }, each { at: [x, y, z], turn: 9 numbers, row by row }.
+     * turn has the axes of hand_l and hand_r in rig.world, so a point q of that joint is at + turn * q. */
+    wrists() { const one = (h) => ({ at: h.at.slice(), turn: h.turn.slice() }); return { left: one(wrist.left), right: one(wrist.right) }; },
     /** What lights her. o: { lamps: herLamp, hues: herHue (4 numbers each, as the game keeps them), open: for each lamp 1 if her chest sees it, else 0 (for the weaker ones), shades: its pictures of what the lamps see (the fourth number of a hue says which, as in the game), around: its cube of the surroundings, fluence: its light of the air, or sides: 24 numbers, dt } Draws her own shadows. */
     lit(o) {
       if (o.sides) surround(o.sides); else breathe(o.fluence, [feet[0], feet[1], feet[2] + 1.1], o.dt ?? 0.016);
@@ -4315,7 +4347,8 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
     /** Her outline alone into the depth buffer that is bound, through a matrix of the game's. */
     mask(matrix) { const m = Float32Array.from(matrix); for (let r = 0; r < 4; r++) m[12 + r] += m[r] * feet[0] + m[4 + r] * feet[1] + m[8 + r] * feet[2]; gl.disable(gl.CULL_FACE); view.outline(m, flags()); },
     /** Into the frame buffer that is bound. o: { block: the 44 numbers of the game's View, mirror: height of a wet floor or nothing,
-     * floor: { paints, normals, depths, w, h } for that, dots: false when the picture has several samples a point } */
+     * floor: { paints, normals, depths, w, h } for that, dots: false when the picture has several samples a point,
+     * own: true for a camera between her eyes: no head, no neck above the collar, no hair. Her image in the floor stays whole } */
     draw(o) {
       const b = Float32Array.from(o.block), m = b.subarray(0, 16), wet = o.mirror !== undefined && o.mirror !== null && o.mirror > -90, z = wet ? 2 * o.mirror - feet[2] : feet[2];
       if (wet && b[19] > 0) return;
@@ -4326,8 +4359,8 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
       if (wet) { b[32] = Math.ceil(b[32] / 2); b[33] = Math.ceil(b[33] / 2); b[34] = 1 / b[32]; b[35] = 1 / b[33]; b[23] *= 2; }
       extra.mirrorAt = wet ? o.mirror - feet[2] : -99; extra.dots = o.dots === false ? 0 : 1; extra.floor = wet ? polished(o) : null;
       if (wet) { gl.bindFramebuffer(gl.FRAMEBUFFER, half.f); gl.viewport(0, 0, b[32], b[33]); gl.colorMask(true, true, true, true); gl.depthMask(true); gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]); gl.clearBufferfv(gl.DEPTH, 0, [1]); }
-      if (D.full && !wet && far < 14) { whole(b, m, into); return; }
-      view.draw(flags({ thin: wet ? 1 : 0, block: b, w: b[32], h: b[33], near: near && !wet, hairs: Math.round(flags().hairs * (wet ? 0.35 : 1)), segments: D.segments }));
+      if (D.full && !wet && far < 14) { whole(b, m, into, !!o.own); return; }
+      view.draw(flags({ own: !!o.own && !wet, thin: wet ? 1 : 0, block: b, w: b[32], h: b[33], near: near && !wet, hairs: Math.round(flags().hairs * (wet ? 0.35 : 1)), segments: D.segments }));
       if (wet) { gl.bindFramebuffer(gl.FRAMEBUFFER, into); gl.viewport(...box); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(overP.program); bind(gl, overP, "seen", half.t); screen(gl); }
     },
     /** Air in degrees (sweat, flush) and how wet she is, 0 to 1. The skin is drawn afresh, so not every picture. */
@@ -4337,7 +4370,7 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
   };
   // ---- the full picture of her: with four samples a point in a picture of her own, the light spreads under the skin, then it is laid over the game's
   let bw = 0, bh = 0, last = null;
-  function whole(b, m, into) {
+  function whole(b, m, into, own) {
     const W = b[32], H = b[33]; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
     const reach = (k) => { const p = view.body.frame(k).at; return Math.hypot(p[0], p[1]) + 0.24; }, wide = Math.max(worn.outfit ? 0.6 : 0.36, reach("left_hand"), reach("right_hand")), tall = Math.max(1.95, view.body.frame("left_hand").at[2] + 0.25, view.body.frame("right_hand").at[2] + 0.25); // a drum round all of her
     for (let i = 0; i < 24; i++) { const x = Math.cos((i * Math.PI) / 6) * wide, y = Math.sin((i * Math.PI) / 6) * wide, z = i < 12 ? tall : -0.06, w = m[3] * x + m[7] * y + m[11] * z + m[15]; if (w < 0.1) { x0 = y0 = 0; x1 = W; y1 = H; break; } const px = ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w * 0.5 + 0.5) * W, py = ((m[1] * x + m[5] * y + m[9] * z + m[13]) / w * 0.5 + 0.5) * H; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
@@ -4348,7 +4381,7 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
     for (let c = 0; c < 4; c++) { m[c * 4] = m[c * 4] * sx + m[c * 4 + 3] * tx; m[c * 4 + 1] = m[c * 4 + 1] * sy + m[c * 4 + 3] * ty; }
     const deepAt = (d) => { const p = [b[20] * d, b[21] * d, 1 + b[22] * d], f = (r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]; return (f(2) / f(3)) * 0.5 + 0.5; };
     b.set([w, h, 1 / w, 1 / h], 32); last = [w, h, w * h > 5.2e6 ? 2 : view.samples];
-    view.draw(flags({ forward: false, full: true, over: true, into, thin: 0, block: b, x, y, w, h, focal: 1 / b[23], middle: deepAt(0), beyond: deepAt(0.95), samples: w * h > 5.2e6 ? Math.min(2, view.samples) : view.samples, segments: D.segments }));
+    view.draw(flags({ forward: false, full: true, own, over: true, into, thin: 0, block: b, x, y, w, h, focal: 1 / b[23], middle: deepAt(0), beyond: deepAt(0.95), samples: w * h > 5.2e6 ? Math.min(2, view.samples) : view.samples, segments: D.segments }));
   }
   for (const k of ["step", "lit", "mask", "draw", "release"].filter((k) => her[k])) her[k] = safe(her[k]);
   pipe.back(kept);

@@ -1,0 +1,302 @@
+// The gun in her hands: when she draws, raises and fires it, how her arms and
+// fingers follow, and what a shot does to the street. The gun itself, its
+// magazines and its movements are in weapons.js (made by pipeline/arms.py).
+//
+// Two spaces meet here. The world has z up, and she faces (sin yaw, cos yaw).
+// Her own directions are x to her right, y ahead, z up from her feet: the space
+// of the skeleton in figure.js.
+function createArms({ draw, me, stand, reach, heard, rumble }) {
+  const rig = draw.rig, { V, Q, M } = typeof WEAPONS === "undefined" ? {} : WEAPONS;
+  const mix = (a, b, k) => a + (b - a) * k, near = (dt, rate) => 1 - Math.exp(-dt * rate);
+  let gun = null, // WEAPONS.Carried once it is here
+    loading = null,
+    now = null, // what the gun answered last
+    owned = false, // it is among what she wears
+    want = false, // it should be in her hand
+    aim = null, // where she faces with it: { yaw, pitch, ready: not raised yet, own: her eyes, when we look through them }
+    trigger = false,
+    pulled = false,
+    raised = 0, // seconds since she raised it
+    loose = 1, // 1: it hangs in her hand, 0: she holds it up
+    lens = [0, 0, 1.62], // her eyes from her feet, in her own directions, without the bob of her steps
+    lamp = false,
+    kick = 0,
+    glow = 0, // what the flashes throw on the street. It fades slowly, so a burst does not strobe
+    spark = null, // where a shot has just struck
+    spare = () => 20; // rounds in the magazine she would take next, or 0
+  const off = { left: [0, 0, 0], right: [0, 0, 0] }; // how far her real wrists are from the skeleton's
+  const arms = { left: 0, right: 0 }; // how much of each arm the gun has
+  const strikes = []; // shots that still have to land
+
+  // ---------------------------------------------------------------- places
+  /** From her own directions into the world and back, as matrices. */
+  const place = () => {
+    const c = Math.cos(me.yaw), s = Math.sin(me.yaw);
+    return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, me.x, me.y, me.z + me.hop, 1];
+  };
+  const joint = (name) => rig.id[name];
+  /** The turning part of a joint since the resting pose, in which her arms are
+   * stretched out sideways, palms down. */
+  const HOME = rig && typeof WEAPONS !== "undefined" && Object.fromEntries(Object.entries(rig.id).map(([name, j]) => {
+    const m = Array.from(rig.inverse.slice(j * 16, j * 16 + 16)), back = M.back(m);
+    return [name, back];
+  }));
+  const world = (name) => {
+    const w = rig.world, o = joint(name) * 12;
+    return [w[o], w[o + 4], w[o + 8], 0, w[o + 1], w[o + 5], w[o + 9], 0, w[o + 2], w[o + 6], w[o + 10], 0, w[o + 3], w[o + 7], w[o + 11], 1];
+  };
+  const turned = (name) => Q.of(M.mul(world(name), M.back(turnOnly(HOME[name]))));
+  const turnOnly = (m) => [...m.slice(0, 12), 0, 0, 0, 1];
+  function set(name, turn, at) {
+    const m = M.mul(M.put([0, 0, 0], turn), turnOnly(HOME[name])), w = rig.world, o = joint(name) * 12;
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) w[o + r * 4 + c] = m[c * 4 + r];
+      w[o + r * 4 + 3] = at[r];
+    }
+  }
+  const frame = (x, y, z) => Q.of([...x, 0, ...y, 0, ...z, 0, 0, 0, 0, 1]);
+  const flat = (v, u) => V.sub(v, V.mul(u, V.dot(v, u)));
+
+  // ---------------------------------------------------------------- an arm
+  /** Bring a wrist to a matrix, in her own directions, and close the fingers.
+   * `on`: how much of the way from how the arm was animated. */
+  function hold(side, wrist, fingers, on, grip = on) {
+    const t = side === "left" ? "_l" : "_r", k = side === "left" ? -1 : 1; // which way is out
+    const S = rig.spot(joint("upperarm" + t)), E = rig.spot(joint("lowerarm" + t)), H = rig.spot(joint("hand" + t)),
+      a = V.len(V.sub(E, S)), b = V.len(V.sub(H, E));
+    const was = turned("hand" + t), hand = Q.mix(was, Q.of(wrist), on), to = V.mix(H, V.sub(M.at(wrist), off[side]), on);
+    // The elbow: where the clip has it, going over to where the wrist is nearly straight.
+    const knuckles = V.mul(Q.turn(hand, [1, 0, 0]), k), hint = [0.55 * k, -0.45, -0.85],
+      way = V.sub(to, S), far = V.len(way), u = V.unit(way), d = Math.min(far, (a + b) * 0.998),
+      posed = V.unit(flat(V.sub(E, S), u)), free = V.unit(flat(V.sub(WEAPONS.elbow(S, to, hint, knuckles, a, b), S), u)),
+      pole = V.unit(flat(V.mix(posed, free, on), u)),
+      x = (a * a - b * b + d * d) / (2 * d), h = Math.sqrt(Math.max(0, a * a - x * x)),
+      elbow = V.add(S, V.add(V.mul(u, x), V.mul(pole, h))), end = V.add(S, V.mul(u, d));
+    // Both bones bend about one hinge. At rest the arm points sideways and bends forward.
+    const bone = (name, from, dest, half) => {
+      const D = V.unit(V.sub(dest, from)), B = V.unit(flat(V.mul(pole, -1), D)), X = V.mul(D, -k),
+        aimed = frame(X, V.cross(B, X), B), q = Q.mix(turned(name), aimed, on);
+      // Mixing may have moved its end: swing it back on its line.
+      const have = Q.turn(q, [-k, 0, 0]), c = V.cross(have, D), dot = V.dot(have, D);
+      let out = Q.mul(Q.unit([...c, 1 + dot]), q);
+      if (half) {
+        // Part of what the hand turns, the forearm turns.
+        const r = Q.mul(Q.back(out), hand), roll = 2 * Math.atan2(r[0], r[3]);
+        out = Q.mul(out, Q.axis([1, 0, 0], Math.atan2(Math.sin(roll), Math.cos(roll)) * half * on));
+      }
+      set(name, out, from);
+    };
+    // The fingers as they were, seen from the hand.
+    const back = Q.back(was), names = ["thumb", "index", "middle", "ring", "pinky"], kept = {};
+    for (const f of names) for (const i of [1, 2, 3]) kept[f + i] = Q.mul(back, turned(`${f}_0${i}${t}`));
+    bone("upperarm" + t, S, elbow);
+    bone("lowerarm" + t, elbow, end, 0.55);
+    set("hand" + t, hand, end);
+    const g = gun.arms.hand, rad = Math.PI / 180, base = M.at(HOME["hand" + t]);
+    for (const f of names) {
+      let q = null, at = null, last = null;
+      for (const i of [1, 2, 3]) {
+        const name = `${f}_0${i}${t}`, rest = V.sub(M.at(HOME[name]), base);
+        let r = Q.axis(g.curl[f], fingers[f][i] * rad);
+        if (i === 1) r = Q.mul(Q.axis(g.spread[f], fingers[f][0] * rad), r);
+        q = q ? Q.mul(q, r) : r;
+        // The angles are those of a right hand. A left one is its mirror.
+        const own = Q.mix(kept[f + i], k > 0 ? q : [q[0], -q[1], -q[2], q[3]], grip);
+        at = last ? V.add(at, Q.turn(last.turn, V.sub(rest, last.rest))) : rest;
+        last = { turn: own, rest };
+        set(name, Q.mul(hand, own), V.add(end, Q.turn(hand, at)));
+      }
+      const tip = `${f}_04_leaf${t}`;
+      if (tip in HOME) set(tip, Q.mul(hand, last.turn), V.add(end, Q.turn(hand, V.add(at, Q.turn(last.turn, V.sub(V.sub(M.at(HOME[tip]), base), last.rest))))));
+    }
+  }
+  /** The wrist of an arm that hangs with a gun in it: it swings as the clip has
+   * it, a little bent, the thumb ahead. In her own directions. */
+  function hanging(slack) {
+    const S = rig.spot(joint("upperarm_r")), E = rig.spot(joint("lowerarm_r")), H = rig.spot(joint("hand_r")), was = M.put(H, turned("hand_r"));
+    if (slack < 0.002) return was;
+    const a = V.len(V.sub(E, S)), b = V.len(V.sub(H, E)), u = V.unit(V.sub(E, S)),
+      wave = Math.max(-0.6, Math.min(0.6, Math.atan2(u[1], -u[2]))) * 0.55 + 0.03, bend = 0.24 + Math.max(0, wave) * 0.5,
+      line = (fore, out) => V.unit([out, Math.sin(fore), -Math.cos(fore)]),
+      F = line(wave + bend, 0.1), wrist = V.add(S, V.add(V.mul(line(wave, 0.2), a), V.mul(F, b))),
+      X = V.mul(F, -1), Z = V.unit(flat([-0.3, 0.95, 0], X)); // to the elbow, to the thumb
+    return M.mix(was, M.put(wrist, frame(X, V.cross(Z, X), Z)), slack);
+  }
+  /** Where the gun is worn: at her right hip, muzzle down, moving with her hips. */
+  function hip() {
+    const p = rig.spot(joint("pelvis")), l = rig.spot(joint("thigh_l")), r = rig.spot(joint("thigh_r")),
+      side = V.unit(V.sub(r, l)), ahead = V.unit([-side[1], side[0], 0]), mid = V.add(p, V.add(V.mul(side, HIP.out), V.add(V.mul(ahead, HIP.ahead), [0, 0, HIP.up])));
+    // The gun's x is its muzzle, y its top, z its right.
+    const x = V.unit(V.add([0, 0, -1], V.add(V.mul(ahead, HIP.lean), V.mul(side, HIP.flare)))), z = V.unit(flat(side, x));
+    return M.put(V.mad(mid, x, 0.14), frame(x, V.cross(z, x), z)); // the muzzle is where its matrix is
+  }
+  const HIP = { out: 0.2, ahead: -0.045, up: 0.02, lean: 0.12, flare: 0.1 }; // metres from the middle of her hips to the middle of the gun
+
+  // ---------------------------------------------------------------- each step
+  // The gun was made to be seen past her own eyes. From outside she works lower, before her chest.
+  const STREET = { "one ready": { at: [0.33, -0.31, 0.1], turn: [4, 8, 5] }, "two ready": { at: [0.31, -0.33, 0.07], turn: [-4, 10, 7] }, "stock ready": { at: [0.27, -0.3, 0.115], turn: [-12, 8, 6] } };
+  let stances = {};
+  /** Called by the walker when her pose is made and before it is used. */
+  me.hold = (dt) => {
+    if (!gun || !owned) {
+      now = null;
+      arms.left = arms.right = 0;
+      return arms;
+    }
+    const h = gun.gun, house = place(), clip = h.clip?.c;
+    // ---- what the player wants
+    if (want !== h.drawn && !h.busy && !h.cycle) h.play(want ? "draw" : "holster");
+    const busy = h.busy && !h.clip.soft;
+    h.aim = !!aim && !aim.ready && h.drawn && !(busy && h.clip.c.left); // both hands work close to her
+    raised = h.aim && !busy ? raised + dt : 0;
+    Object.assign(h.moves.stances, aim?.own ? stances : STREET);
+    const pull = trigger && raised > 0.16;
+    if (pull !== pulled) (pulled = pull) ? h.press() : h.release();
+    h.pace = me.speed < 0.15 ? 0 : me.speed < 2.6 ? 1 : 2;
+    h.hold = lamp ? "one" : h.asked || "one";
+    // ---- how the gun is held: raised, up for a clip, or hanging
+    const up = aim || h.cycle || (h.busy && !h.clip.c.holster);
+    loose += ((up ? 0 : 1) - loose) * near(dt, up ? 11 : 6.5);
+    const eyes = rig.spot(joint("Head"));
+    const want_ = [eyes[0] * 0.5, eyes[1] + 0.085, eyes[2] + 0.075 + off.eyes];
+    lens = lens.map((v, i) => mix(v, want_[i], near(dt, i === 2 ? 9 : 14)));
+    const eye = aim?.own ? aim.own : M.point(house, lens), facing = aim ? aim.yaw : me.yaw + (me.turn || 0);
+    now = gun.step(dt, {
+      eye, yaw: Math.PI / 2 - facing, pitch: aim ? aim.pitch : 0, floor: me.ground, hip: M.mul(house, hip()),
+      carry: [M.mul(house, hanging(me.slack ?? 1)), loose * loose * (3 - 2 * loose)],
+    });
+    // ---- her arms
+    const home = M.back(house);
+    arms.right = now.right.on;
+    arms.left = now.left.on;
+    if (now.right.on > 0.001) hold("right", M.mul(home, now.right.wrist), now.right.fingers, now.right.on);
+    if (now.left.on > 0.001) hold("left", M.mul(home, now.left.wrist), now.left.fingers, now.left.on);
+    kick *= Math.exp(-dt * 11);
+    glow = Math.max(glow * Math.exp(-dt * 7), now.flash ? 0.75 : 0);
+    if (spark && (spark.left -= dt) <= 0) spark = null;
+    for (let i = strikes.length - 1; i >= 0; i--) if ((strikes[i].wait -= dt) <= 0) land(...strikes.splice(i, 1)[0].at);
+    return arms;
+  };
+  off.eyes = 0;
+
+  // ---------------------------------------------------------------- shots
+  const WATER = -2.52;
+  /** Along the line of a shot to the first thing in its way. */
+  function trace(from, way, far = 60) {
+    let d = draw.clearance(...from, ...way, far, 0.1);
+    if (d < far) {
+      // The picture of the city is coarse. Halve the last step a few times.
+      let a = Math.max(0, d - 0.14), b = d;
+      for (let i = 0; i < 5; i++) {
+        const m = (a + b) / 2;
+        draw.filled(...V.mad(from, way, m)) ? (b = m) : (a = m);
+      }
+      d = a;
+    }
+    if (way[2] < -0.01) {
+      // A floor is known exactly.
+      for (let s = 0.3; s < Math.min(d + 0.6, far); s += 0.25) {
+        const p = V.mad(from, way, s), z = stand(p[0], p[1], p[2] + 0.25);
+        if (z !== null && p[2] <= z + 0.02) {
+          d = s - (z + 0.02 - p[2]) / -way[2];
+          break;
+        }
+      }
+      const wet = (WATER - from[2]) / way[2];
+      if (wet > 0 && wet < d) return { at: V.mad(from, way, wet), far: wet, on: "water" };
+    }
+    return { at: V.mad(from, way, d), far: d, on: d < far ? "stone" : null };
+  }
+  function land(at, way, on) {
+    const p = WEAPONS.Carried.in(at), back = WEAPONS.Carried.in(way).map((v) => -v), j = (k) => (Math.random() - 0.5) * k;
+    const puff = (speed, size, dense, life, grow) => gun.smoke.puff(p, V.add(V.mul(back, speed), [j(0.5), (on === "water" ? 1.6 : 0.3) + j(0.4), j(0.5)]), size, dense, life, grow);
+    puff(1.6, 0.02, 0.2, 0.7, 0.16);
+    puff(0.8, 0.03, 0.13, 1.3, 0.24);
+    puff(2.6, 0.012, 0.16, 0.45, 0.1);
+    if (on !== "water") spark = { at, left: 0.05 };
+    heard("hit", { on }, at);
+  }
+  function happened(name, more, at) {
+    if (name === "shot") {
+      const { muzzle, way } = gun.end(), s = gun.gun.facts.handling[gun.gun.hold].spread * 0.007,
+        aimed = V.unit(V.add(way, [(Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s])), hit = trace(muzzle, aimed);
+      if (hit.on) strikes.push({ wait: hit.far / gun.facts.velocity, at: [V.mad(hit.at, aimed, -0.03), aimed, hit.on] });
+      kick = Math.min(1.6, kick + 0.55);
+      rumble(0.25, 0.6, 45);
+    }
+    // The old magazine is away and the new one comes out of her pocket.
+    if (name === "pouch" && gun.gun.clip?.name.startsWith("reload")) gun.gun.size = spare() || gun.gun.size;
+    heard(name, more, at);
+  }
+
+  return {
+    arms,
+    get gun() { return gun; },
+    /** There is one, and she has it with her. */
+    get ready() { return !!gun && owned; },
+    get drawn() { return !!gun && owned && want; },
+    get aiming() { return !!aim && !aim.ready && this.drawn; },
+    /** The way her front has to face, if the gun asks for one. */
+    get facing() { return aim && this.drawn ? aim.yaw : null; },
+    /** Her eyes in the world. */
+    get eyes() { return M.point(place(), lens); },
+    get kick() { return kick; },
+    /** Rounds in the magazine, and how many it takes. */
+    get rounds() { return gun && [gun.gun.rounds, gun.gun.size, gun.gun.setting]; },
+    /** Fetch the gun when it is first needed. */
+    load() {
+      if (!rig || typeof WEAPONS === "undefined") return Promise.resolve(false);
+      return (loading ||= WEAPONS.Carried.load(draw.gl, "").then((g) => {
+        gun = g;
+        stances = Object.fromEntries(Object.keys(STREET).map((k) => [k, g.gun.moves.stances[k]]));
+        gun.gun.drawn = false;
+        gun.share.left = gun.share.right = 0;
+        gun.gun.stance.set(gun.gun.stanceNow());
+        gun.on(happened);
+        return true;
+      }).catch((e) => (console.warn("The gun could not be drawn:", e), false)));
+    },
+    /** What she has: the gun, a lamp in her other hand, and what is in her pockets. */
+    carry(has, withLamp, magazine) {
+      owned = has;
+      lamp = withLamp;
+      spare = magazine;
+      if (has) this.load();
+      else want = trigger = false;
+    },
+    draw(on = !want) {
+      if (!this.ready) return;
+      want = on;
+      if (!on) trigger = false;
+    },
+    /** Raise it that way, or let it sink again with nothing. */
+    raise(way) { aim = way; },
+    trigger(on) { trigger = on; },
+    play(name) {
+      if (!this.drawn) return false;
+      if (name === "reload" && !spare()) return false;
+      if (name === "hold") return !lamp && !!(gun.gun.asked = gun.gun.asked === "two" ? "one" : "two");
+      return gun.gun.play(name);
+    },
+    /** Where a shot would land now. */
+    mark() {
+      if (!now) return null;
+      const { muzzle, way } = gun.end();
+      return trace(muzzle, way).at;
+    },
+    trace,
+    /** For the renderer, once her body has taken the pose: where her real wrists
+     * came out in the world, { at, turn: row by row }, and her eyes in her own
+     * directions. Her arms are not as long as the skeleton's. */
+    settle(wrists, eyes) {
+      if (!now) return;
+      const home = M.back(place());
+      for (const side of ["left", "right"]) off[side] = V.sub(M.point(home, wrists[side].at), rig.spot(joint("hand_" + side[0])));
+      if (eyes) off.eyes = mix(off.eyes, eyes[2] - rig.spot(joint("Head"))[2] - 0.075, 0.1);
+      const { at, turn: t } = wrists.right;
+      if (gun.gun.drawn) gun.settle(M.mul([t[0], t[3], t[6], 0, t[1], t[4], t[7], 0, t[2], t[5], t[8], 0, ...at, 1], M.back(turnOnly(HOME.hand_r))), arms.right * (1 - gun.away));
+    },
+    /** What the renderer has to draw, or null. */
+    get shown() { return now && { gun, flash: now.flash, glow: glow > 0.01 && { at: V.mad(now.muzzle, now.way, 0.3), hue: [0.83 * glow, 0.43 * glow, 0.16 * glow] }, spark, up: gun.gun.drawn || !!gun.gun.clip }; },
+  };
+}

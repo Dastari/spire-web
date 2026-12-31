@@ -662,9 +662,10 @@ async function createRenderer(canvas, report = () => {}) {
     [4],
     new Float32Array([[7.85, 11.55, WATER, 32], ...district.pools].flat()),
   );
-  // Live lamps: failing fixtures first, then two headlamps and four lift cars.
+  // Live lamps: failing fixtures first, then two headlamps, four lift cars, a
+  // lamp in her hand, the flash of a shot and the spark where it strikes.
   const LIVE = district.faulty.length,
-    lampCount = LIVE + 7;
+    lampCount = LIVE + 9;
   const lamps = instances(
     [4, 4, 3],
     new Float32Array(lampCount * 11),
@@ -756,6 +757,11 @@ async function createRenderer(canvas, report = () => {}) {
     return [0.874 * force, 0.486 * force];
   }
   const free = new Float32Array(5);
+  /** The middle between her eyes, in her own directions. */
+  function eyesOf([a, b], { at, turn, rest }) {
+    const v = [0, 1, 2].map((i) => (a[i] + b[i]) / 2 - rest[i]);
+    return at.map((p, r) => p + turn[r * 3] * v[0] + turn[r * 3 + 1] * v[1] + turn[r * 3 + 2] * v[2]);
+  }
   const lampGrid = new Map(); // filled from the burners below
   // The strongest lamps with a clear view of the walker. Each fades in and out,
   // so stepping past a wall never snaps the light.
@@ -825,8 +831,17 @@ async function createRenderer(canvas, report = () => {}) {
       if (on !== wearing) sable.wear(JSON.parse((wearing = on)));
       // From above, how far away she would be to look as small through her own lens.
       const far = cam.ortho ? (cam.ortho / cam.ky) * 1.7 : undefined;
-      sable.step(dt, f, { eye: cam.eye, far, walk: Math.min(1, f.speed / 0.6), calm: f.calm, loose: f.twirl, wind: breeze(f), nits: 9 });
-    } else costume.update(f, dt);
+      sable.step(dt, f, { eye: cam.eye, far, walk: Math.min(1, f.speed / 0.6), calm: f.calm, held: f.held, loose: f.twirl, wind: breeze(f), nits: 9 });
+      f.settle?.(sable.wrists(), eyesOf(sable.view.body.eyes, sable.view.body.frame("head")));
+    } else {
+      costume.update(f, dt);
+      const c = Math.cos(f.yaw), s = Math.sin(f.yaw), end = (j) => {
+        const m = rig.world.subarray(j * 12, j * 12 + 12), out = (x, y) => [c * x + s * y, c * y - s * x], rows = [0, 1, 2, 3].map((k) => [...out(m[k], m[4 + k]), m[8 + k]]);
+        return { at: [f.x + rows[3][0], f.y + rows[3][1], f.z + rows[3][2]], turn: [0, 1, 2].flatMap((r) => [rows[0][r], rows[1][r], rows[2][r]]) };
+      };
+      f.settle?.({ left: end(rig.id.hand_l), right: end(rig.id.hand_r) });
+    }
+    const arms = f.arms;
     const lit = nearbyLamps(f, dt, time).filter((l) => l[2] > 1e-4),
       tiles = options.shadows > 1 ? TILES : options.shadows ? 2 : 0;
     let slot = 0, tile = 0;
@@ -836,6 +851,11 @@ async function createRenderer(canvas, report = () => {}) {
       herLamp.set([...f.torch, 7], 0);
       herHue.set([...f.flame.slice(0, 3), -1], 0);
       slot = 1;
+    }
+    if (arms?.flash) {
+      herLamp.set([...arms.flash.at, arms.flash.reach], slot * 4);
+      herHue.set([...arms.flash.hue.map((v) => v * 3), -1], slot++ * 4);
+      arms.gun.flash = null; // it is among her lamps, and one of them is enough
     }
     // On the character screen she has two lamps of her own that light nothing
     // else: a warm one beside the camera, a cool one behind her shoulder.
@@ -878,18 +898,20 @@ async function createRenderer(canvas, report = () => {}) {
     };
     gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(body);
-    let u = sable ? null : programs.mask();
+    let u;
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     for (let i = 0; i < tile; i++) {
       const from = poser.subarray(i * 16, i * 16 + 16);
       develop(poses, POSE, i);
-      if (sable) {
-        sable.mask(from);
-        continue;
+      if (sable) sable.mask(from);
+      else {
+        u = programs.mask();
+        gl.bindVertexArray(body);
+        gl.uniformMatrix4fv(u.shadow, false, from);
+        paint(u);
       }
-      gl.uniformMatrix4fv(u.shadow, false, from);
-      paint(u);
+      arms?.gun.mask(from);
     }
     gl.disable(gl.DEPTH_TEST);
     const lamps = (u) => {
@@ -916,9 +938,20 @@ async function createRenderer(canvas, report = () => {}) {
     gl.bindVertexArray(blank);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 14);
     gl.disable(gl.CULL_FACE);
+    /** The gun after her, then its flash and smoke. */
+    const carried = () => {
+      if (!arms) return;
+      arms.gun.lit({ lamps: herLamp, hues: herHue, around: probe.color });
+      arms.gun.draw({ block });
+      arms.gun.haze({ block });
+      gl.disable(gl.BLEND);
+    };
     if (f.ghost) {
+      // Through her own eyes: her hands, once they have something to do.
       gl.disable(gl.BLEND);
       gl.enable(gl.DEPTH_TEST);
+      if (arms?.up && sable) sable.draw({ block, own: true });
+      if (arms?.up) carried();
       return;
     }
     if (sable) {
@@ -927,6 +960,7 @@ async function createRenderer(canvas, report = () => {}) {
       gl.disable(gl.BLEND);
       gl.enable(gl.DEPTH_TEST);
       sable.draw({ block });
+      carried();
       return;
     }
     u = programs.figure();
@@ -950,6 +984,7 @@ async function createRenderer(canvas, report = () => {}) {
     gl.enable(gl.DEPTH_TEST);
     gl.uniform1f(u.mirror, -99);
     paint(u);
+    carried();
   }
 
   // ---------------------------------------------------------------- targets
@@ -1219,6 +1254,7 @@ async function createRenderer(canvas, report = () => {}) {
   // it stays. What else stands between the two is dissolved pixel by pixel in
   // the depth pass, and a house goes with all of its storeys or not at all.
   let hero = NOBODY,
+    seen = null, // where she stands while she is looked at
     lookX = 0,
     lookY = 1;
   /** As in the shader: how high the walls of a house still stand once it left. */
@@ -1444,7 +1480,7 @@ async function createRenderer(canvas, report = () => {}) {
   }
   /** Whether any part of a block may stand in front of the player. */
   function veiled(b) {
-    if (b.z + b.ez < hero[2] + Math.min(0.8, stub)) return false;
+    if (b.z + b.ez < hero[2] + (seen ? 0.03 : Math.min(0.8, stub))) return false;
     for (const h of caps.of)
       if (
         Math.abs(b.x - h.x) < b.ex + h.ex &&
@@ -1452,7 +1488,7 @@ async function createRenderer(canvas, report = () => {}) {
         b.z + b.ez > h.low && b.z - b.ez < h.high + 6
       )
         return true;
-    if (!(hero[3] > 0)) return false;
+    if (!(hero[3] > 0) && !seen) return false;
     const dx = b.x - hero[0],
       dy = b.y - hero[1];
     return (
@@ -1836,7 +1872,8 @@ async function createRenderer(canvas, report = () => {}) {
     cam.eye = ortho ? add([x, y, z], cam.ahead, -200) : [x, y, z];
     const clear = lens(cam.eye, cam.right, cam.up, cam.ahead, cam.ortho, cam.kx, cam.ky);
     // Without a player to look for, the last height still serves what fades.
-    hero = v.hero || [...hero.slice(0, 3), 0];
+    hero = v.hero || [...(v.seen || hero).slice(0, 3), 0];
+    seen = v.seen ? [...v.seen.slice(0, 3), 100 + v.seen[3]] : null;
     [lookX, lookY] = [s, c];
     const cutting = cutaway(v, dt, cam);
     const key =
@@ -1906,7 +1943,7 @@ async function createRenderer(canvas, report = () => {}) {
       into(scene);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      setView(cam, width, height, frames, time, focus, -99, hero);
+      setView(cam, width, height, frames, time, focus, -99, seen || hero);
       const list = visible(cam, height, { view: true, coarse: options.detail });
       if (!ortho) list.push([lid, 0, 999]);
       drawCity(list, false, wet ? targets.floor.textures[0] : null, wet ? polished : -99);
@@ -1915,7 +1952,7 @@ async function createRenderer(canvas, report = () => {}) {
         to = targets[flip ? "historyB" : "historyA"];
       flip ^= 1;
       cam.matrix = clear;
-      setView(cam, width, height, frames, time, focus, -99, hero);
+      setView(cam, width, height, frames, time, focus, -99, seen || hero);
       into(to);
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.CULL_FACE);
@@ -1934,7 +1971,7 @@ async function createRenderer(canvas, report = () => {}) {
       targets.settled = to;
     }
     cam.matrix = clear;
-    setView(cam, width, height, frames, time, focus, -99, hero);
+    setView(cam, width, height, frames, time, focus, -99, seen || hero);
 
     mark("resolve");
 
@@ -1987,6 +2024,10 @@ async function createRenderer(canvas, report = () => {}) {
       torch ? [...torch, 7, ...v.figure.flame, -1, 0, 0, 0] : [0, 0, -90, 0.01, 0, 0, 0, -1, 0, 0, 0],
       (LIVE + 6) * 11,
     );
+    // Brief lights are strong: they last for two or three pictures.
+    const { glow, spark } = v.figure?.arms || {};
+    [glow && [...glow.at, 9, ...glow.hue.map((h) => h * 9)], spark && [...spark.at, 3, 1.5, 0.8, 0.35]].forEach((l, i) =>
+      data.set([...(l || [0, 0, -90, 0.01, 0, 0, 0]), -1, 0, 0, 0], (LIVE + 7 + i) * 11));
     upload(lamps);
     upload(bulbs);
     gl.enable(gl.BLEND);
@@ -2300,7 +2341,9 @@ async function createRenderer(canvas, report = () => {}) {
   /** Settles when Sable is in the picture, or will not be. */
   draw.herself = herself;
   draw.sable = () => sable;
+  draw.gl = gl;
   draw.clearance = clearance;
+  draw.filled = filled;
   draw.houses = houses;
   /** The decks and storeys, each with how far it has lifted away. */
   draw.blocks = still.filter((b) => b.kind);

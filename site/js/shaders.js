@@ -21,10 +21,17 @@ const vec2 CENTER=vec2(7.85,11.55);
 const float PI=3.14159265;
 /** How much is cut from things between the lens and the player, 0 to 1. What
     the lens nearly touches goes altogether, a sign or a stair is stippled.
-    Floors, kerbs and railings stay. Houses are dealt with whole. */
+    Floors, kerbs and railings stay. Houses are dealt with whole.
+    A hundred on top of the width: she is being looked at, and all but the
+    floor goes, railings too. */
 float veil(vec3 p){
     if(hero.w<=0.)return 0.;
     vec3 c=vec3(hero.xy,hero.z+1.),V=toward(c),d=p-c;
+    if(hero.w>100.){
+        float far=distance(eye.xyz,c),up=dot(d,V),wide=(hero.w-100.)*max(.08,1.-up/far);
+        return smoothstep(.03,.09,p.z-hero.z)*smoothstep(.35,.5,dot(d.xy,normalize(V.xy+1e-5)))*
+            max(1.-smoothstep(far*.52,far*.62,distance(eye.xyz,p)),1.-smoothstep(wide*.85,wide,length(d-V*up)));
+    }
     float along=dot(d,V),across=length(d-V*along),open=0.;
     if(eye.w<=0.){
         float far=distance(eye.xyz,c);

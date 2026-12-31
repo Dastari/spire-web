@@ -18,7 +18,7 @@ const PLACES = Object.fromEntries([
   ...[1, 2, 3, 4].map((i) => ["p" + i, "Pockets", "Pocket " + i, "use", "pocket"]),
 ].map(([id, group, label, fits, empty]) => [id, { id, group, label, fits: fits.split(" "), empty }]));
 
-function createCharacter({ input, me, wall, lamp }) {
+function createCharacter({ input, me, wall, lamp, wears }) {
   const STORE = "lowtown.worn", SEEN = "lowtown.things", // what she wears, and what there was when that was kept
     KIND = { Weapons: "weapon", Armour: "armour", Clothing: "clothing", Pockets: "use" },
     ARM = ["Damage", "Speed", "Range"], GUARD = ["Cuts", "Blows", "Heat"],
@@ -103,6 +103,7 @@ function createCharacter({ input, me, wall, lamp }) {
   if (worn.off === "lamp") lamp(true);
   const dress = () => ({ outfit: worn.outfit === "suit", belt: worn.belt === "straps", shoes: worn.shoes === "heels" });
   let dressed = dress();
+  wears?.(worn);
   function change(place, id) {
     const next = put(worn, place, id);
     if (!next) return false;
@@ -111,6 +112,7 @@ function createCharacter({ input, me, wall, lamp }) {
     dressed = dress();
     trying = null;
     if ((worn.off === "lamp") !== lit) lamp(!lit);
+    wears?.(worn);
     try {
       localStorage.setItem(STORE, JSON.stringify(worn));
     } catch {}
@@ -183,7 +185,7 @@ function createCharacter({ input, me, wall, lamp }) {
       // below her knees; what is still missing it tilts.
       up = Math.min(0.42, ((1 - 2 * y) * Z) / zoom),
       pitch = -Math.atan((1 - 2 * y) / zoom - up / Z);
-    return Object.assign(eye, { x: me.x - s * Z - c * side, y: me.y - c * Z + s * side, z: me.z + 0.935 - up, yaw, pitch, zoom, floor: me.floor });
+    return Object.assign(eye, { x: me.x - s * Z - c * side, y: me.y - c * Z + s * side, z: me.z + 0.935 - up, yaw, pitch, zoom, floor: me.floor, seen: [me.x, me.y, me.z, 1.4] });
   }
 
   // ------------------------------------------------------------- pieces

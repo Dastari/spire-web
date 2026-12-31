@@ -112,26 +112,29 @@ async function loadFigure(blob) {
   const arm = plan.joints
     .map((name, j) => (/_r$/.test(name) && !/thigh|calf|foot|ball/.test(name) ? j : -1))
     .filter((j) => j >= 0);
-  /** Lay some joints of a clip over the finished mixture. */
-  function overlay(name, time, weight, joints = arm) {
+  // The left arm does the same as a mirror would show it.
+  const twin = arm.map((j) => plan.joints.indexOf(plan.joints[j].replace(/_r$/, "_l"))), glass = [1, -1, -1, 1], plainly = [1, 1, 1, 1];
+  /** Lay one arm of a clip, the right one, over the finished mixture of either. */
+  function overlay(name, time, weight, left) {
     if (weight <= 0.001) return;
     const c = unpack(clips[name]),
       f = Math.round((time / c.length) * (c.frames - 1)) % c.frames;
-    for (const j of joints) {
-      const o = j * 4,
-        a = (f * J + j) * 4;
+    const m = left ? glass : plainly;
+    arm.forEach((from, i) => {
+      const o = (left ? twin[i] : from) * 4,
+        a = (f * J + from) * 4;
       const s =
-        Q[o] * c.q[a] + Q[o + 1] * c.q[a + 1] + Q[o + 2] * c.q[a + 2] + Q[o + 3] * c.q[a + 3] < 0
+        Q[o] * c.q[a] * m[0] + Q[o + 1] * c.q[a + 1] * m[1] + Q[o + 2] * c.q[a + 2] * m[2] + Q[o + 3] * c.q[a + 3] * m[3] < 0
           ? -weight
           : weight;
       let l = 0;
       for (let k = 0; k < 4; k++) {
-        Q[o + k] = Q[o + k] * (1 - weight) + c.q[a + k] * s;
+        Q[o + k] = Q[o + k] * (1 - weight) + c.q[a + k] * m[k] * s;
         l += Q[o + k] ** 2;
       }
       l = 1 / Math.sqrt(l);
       for (let k = 0; k < 4; k++) Q[o + k] *= l;
-    }
+    });
   }
 
   // ------------------------------------------------------------- skeleton
@@ -209,6 +212,16 @@ async function loadFigure(blob) {
         world[o + 4] = c * y - s * x + (col === 3 ? py : 0);
       }
   }
+  /** Turn a joint and all it carries about a line through it. */
+  function spin(j, by, [x, y, z]) {
+    const c = Math.cos(by), s = Math.sin(by), k = 1 - c, p = spot(j),
+      R = [c + x * x * k, x * y * k - z * s, x * z * k + y * s, y * x * k + z * s, c + y * y * k, y * z * k - x * s, z * x * k - y * s, z * y * k + x * s, c + z * z * k];
+    for (const i of family[j])
+      for (let col = 0; col < 4; col++) {
+        const o = i * 12 + col, v = [0, 1, 2].map((r) => world[o + r * 4] - (col === 3 ? p[r] : 0));
+        for (let r = 0; r < 3; r++) world[o + r * 4] = R[r * 3] * v[0] + R[r * 3 + 1] * v[1] + R[r * 3 + 2] * v[2] + (col === 3 ? p[r] : 0);
+      }
+  }
   /** Bend one leg so its ankle ends `by` away from where it was animated, with
    * the foot turned by `turn`. Returns how far it fell short. */
   function plant(side, by, turn = 0) {
@@ -269,5 +282,5 @@ async function loadFigure(blob) {
     }
     return bones;
   }
-  return { mesh, clips, joints: J, id, bones, world, clear, mix, settle, overlay, chain, spot, plant, twist, sink, skin };
+  return { mesh, clips, joints: J, id, bones, world, inverse, clear, mix, settle, overlay, chain, spot, plant, twist, spin, sink, skin };
 }

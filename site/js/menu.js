@@ -204,7 +204,7 @@ function createMenu({ settings, input, apply, game }) {
           kit.badge({ label: !input.pad ? "Not connected" : input.family() === "sony" ? "PlayStation" : "Xbox", tone: input.pad ? "success" : undefined }))
         : box("flex justify-between items-end px-3 pt-7 pb-3", { key: "keys" },
           under(box("items-center gap-1", {}, kit.key(input.key("forward")), box("flex gap-1", {}, ["left", "back", "right"].map((name) => box("", { key: name }, kit.key(input.key(name)))))), "Walk"),
-          under(kit.mouse("left", 60), "Look"), under(kit.mouse("right", 60), "Steer"), under(kit.mouse("wheel", 60), "Distance"));
+          under(kit.mouse("left", 60), "Look, fire"), under(kit.mouse("right", 60), "Steer, aim"), under(kit.mouse("wheel", 60), "Distance"));
       const rows = [];
       let part = "";
       if (pad) rows.push(heading("Sticks"), line("Walk", text("Left stick", "text-bone-2")), line("Look", text("Right stick", "text-bone-2")));
@@ -231,7 +231,7 @@ function createMenu({ settings, input, apply, game }) {
       ];
     },
     Credits: () =>
-      [["Music", ["Last Register"]], ["Animation", ["Universal Animation Library", "Quaternius", "CC0"]], ["Footsteps", ["Vrymaa", "alec_mackay", "SpliceSound", "Freesound, CC0"]]].map(([name, lines]) => [
+      [["Music", ["Last Register"]], ["Animation", ["Universal Animation Library", "Quaternius", "CC0"]], ["Footsteps", ["Vrymaa", "alec_mackay", "SpliceSound", "Freesound, CC0"]], ["Gun", ["Still North Media", "Freesound, CC0"]]].map(([name, lines]) => [
         heading(name), box("px-3 gap-1", { key: name }, lines.map((l, i) => text(l, i ? "text-bone-2" : ""))),
       ]),
   };

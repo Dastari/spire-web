@@ -45,12 +45,17 @@ const GAITS = [
 
 function createWalker(rig, ground) {
   const clips = rig?.clips || {};
-  let slack = 1;
   const w = {
     x: 0, y: 0, z: 0, ground: 0, floor: 0, yaw: 0,
     speed: 0,        // metres a second over the ground
     spin: 0,         // radians a second that something else than her legs turns her
     crouch: false, formal: false, lamp: false,
+    turn: 0,         // how far her upper body is turned from her legs, to where she aims
+    lean: 0,         // how far up she looks along the gun
+    raised: false,   // she looks along it
+    back: false,     // she walks backwards
+    hold: null,      // whatever has her arms sets them, once she is posed: (dt) => how much of each
+    slack: 1,        // how far the arms may hang by themselves
     hop: 0, rising: 0, airborne: false,
     bones: rig?.bones, torch: null, flame: [5.2, 4.3, 2.3],
     calm: { left: 1, right: 1 }, // how far each arm may hang by itself: when she stands or walks and has nothing in it
@@ -62,7 +67,7 @@ function createWalker(rig, ground) {
   // of the hold is left, `z`: the floor under it, `lift`: a small step's arc.
   const leg = () => ({ held: false, down: true, x: 0, y: 0, yaw: 0, k: 0, ox: 0, oy: 0, oa: 0, z: null, step: 0 });
   const feet = { l: leg(), r: leg() };
-  let gaze = 0, lastX = 0, lastY = 0;
+  let gaze = 0, twist = 0, tilt = 0, chin = 0, lastX = 0, lastY = 0;
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   let now = null;      // the action in charge
   const fading = [];   // earlier ones on their way out
@@ -209,7 +214,7 @@ function createWalker(rig, ground) {
       });
       const creep = 0.718 * length("Crouch_Fwd_Loop");
       stride = (sum ? stride / sum : 1.3) * (1 - low) + creep * low;
-      phase = (phase + (pace * dt) / stride) % 1;
+      phase = (phase + ((w.back ? -pace : pace) * dt) / stride + 1) % 1;
       const up = base * (1 - low), down = base * low;
       rig.mix("Idle_Loop", clock % length("Idle_Loop"), up * idle);
       rig.mix("Walk_Loop", phase * length("Walk_Loop"), up * weights[0] * (1 - formal));
@@ -222,13 +227,25 @@ function createWalker(rig, ground) {
     }
     for (const layer of layers) rig.mix(...layer);
     rig.settle();
-    rig.overlay("Idle_Torch_Loop", clock % length("Idle_Torch_Loop"), lampK * (1 - 0.9 * taken));
+    rig.overlay("Idle_Torch_Loop", clock % length("Idle_Torch_Loop"), lampK * (1 - 0.9 * taken), true);
     rig.chain();
+    // Her upper body follows the gun, her legs the way she walks.
+    twist = ease(twist, w.turn * (1 - taken), 14);
+    tilt = ease(tilt, w.lean * (1 - taken), 12);
+    // Bent low she lifts her head to see along it.
+    chin = ease(chin, w.raised ? low * (1 - taken) : 0, 10);
+    if (Math.abs(twist) + Math.abs(tilt) + chin > 0.003)
+      [["spine_01", 0.3, 0.1, 0], ["spine_02", 0.32, 0.15, 0], ["spine_03", 0.3, 0.2, 0.14], ["neck_01", 0.04, 0.2, 0.3], ["Head", 0.04, 0.25, 0.28]].reduce((at, [name, k, up, nod]) => {
+        at += twist * k;
+        rig.twist(rig.id[name], twist * k);
+        rig.spin(rig.id[name], tilt * up + chin * nod, [Math.cos(at), -Math.sin(at), 0]);
+        return at;
+      }, 0);
 
     // ---------------------------------------------------------- the gaze
     // Head, neck and chest share a look to where the player looks.
     const calm = Math.max(0, 1 - taken * 1.4),
-      wanted = wrap((w.look ?? w.yaw) - w.yaw),
+      wanted = wrap((w.look ?? w.yaw + twist) - w.yaw - twist),
       seen = Math.abs(wanted) < 2 ? Math.max(-1, Math.min(1, wanted)) : 0;
     gaze = ease(gaze, seen * calm * (w.speed > 0.1 ? 0.4 : 0.7), 3.2);
     if (Math.abs(gaze) > 0.004) {
@@ -238,9 +255,13 @@ function createWalker(rig, ground) {
     }
     stand(dt, w.airborne || w.seat ? 0 : Math.max(0, 1 - taken * 1.2), ease);
 
-    // The lamp hangs from the raised hand.
+    w.slack += ((busy() || w.playing || w.crouch || w.airborne || w.speed > 2.2 ? 0 : 1) - w.slack) * Math.min(1, dt * 7);
+    const has = w.hold?.(dt), free = (side) => 1 - Math.min(1, Math.max(0, has?.[side] || 0));
+    w.calm = { left: w.slack * free("left") * (1 - Math.min(1, Math.max(0, lampK))), right: w.slack * free("right") };
+
+    // The lamp hangs from her left hand.
     if (lampK > 0.05) {
-      const h = rig.spot(rig.id.middle_01_r), c = Math.cos(w.yaw), s = Math.sin(w.yaw);
+      const h = rig.spot(rig.id.middle_01_l), c = Math.cos(w.yaw), s = Math.sin(w.yaw);
       const flicker = 0.95 + 0.035 * Math.sin(clock * 3.1) + 0.015 * Math.sin(clock * 7.3 + 1);
       w.torch = [
         w.x + c * h[0] + s * (h[1] + 0.06),
@@ -249,8 +270,6 @@ function createWalker(rig, ground) {
       ];
       w.flame = [5.2, 4.3, 2.3].map((v) => v * lampK * flicker);
     } else w.torch = null;
-    slack += ((busy() || w.playing || w.crouch || w.airborne || w.speed > 2.2 ? 0 : 1) - slack) * Math.min(1, dt * 7);
-    w.calm = { left: slack, right: slack * (1 - Math.min(1, Math.max(0, lampK))) };
     rig.skin();
   }
   /**

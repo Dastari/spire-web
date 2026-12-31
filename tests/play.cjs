@@ -1,7 +1,24 @@
 // Plays the page the way a visitor would: keys, mouse, menu, controller, touch.
-// node tests/play.cjs [keys|camera|menu|character|pad|touch|hide|load ...]   all of them by default
+// node tests/play.cjs [keys|camera|menu|character|gun|triggers|pad|touch|hide|load ...]   all of them by default
 const { open, entered, hands, check, done } = require("./browser.cjs");
 const shots = process.env.OUT;
+/** A controller that is not there. tap(button) presses it for a moment. */
+const fake = () => {
+  const pad = { id: "Xbox Wireless Controller", index: 0, connected: true, mapping: "standard", timestamp: 1, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+  window.pad = pad;
+  // A pad is read once a frame, and a busy machine draws few of them.
+  const hold = async () => {
+    await new Promise((r) => setTimeout(r, 120));
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+  };
+  window.tap = async (i) => {
+    pad.buttons[i] = { pressed: true, value: 1 };
+    await hold();
+    pad.buttons[i] = { pressed: false, value: 0 };
+    await hold();
+  };
+  navigator.getGamepads = () => [pad];
+};
 const parts = {
   /** Houses and decks leave when they cover the player, and only then. */
   async hide() {
@@ -438,7 +455,7 @@ const parts = {
     await get(() => { window.most = [0, 0]; requestAnimationFrame(function see() { most = [Math.max(most[0], Math.abs(me.spin)), Math.max(most[1], hem())]; requestAnimationFrame(see); }); });
     await page.mouse.move(640, 560);
     await page.mouse.down();
-    await page.mouse.move(860, 560, { steps: 8 });
+    await page.mouse.move(980, 560, { steps: 6 });
     await page.mouse.up();
     const loose = await get(() => me.yaw);
     await page.waitForFunction(() => me.spin === 0, null, { timeout: 12000 }).catch(() => {});
@@ -468,11 +485,14 @@ const parts = {
       show = async () => (await get(() => character.show()), await page.waitForTimeout(700));
     await show();
     const clothes = { Body: "The Apocathary Suit", Waist: "Double Strap Belt", Feet: "Heeled Combat Boots" };
-    const names = ["Main weapon", "Sidearm", "Blade", "Other hand", ...["Head", "Body", "Arms", "Legs"].map((n) => n + ", armour"), ...["Head", "Neck", "Hands", "Legs", "Ring"].map((n) => n + ", clothing"), "Pocket 1", "Pocket 2", "Pocket 3", "Pocket 4"];
+    const armed = { "Main weapon": "Škorpion vz. 61", "Pocket 1": "Magazine, 20 rounds", "Pocket 2": "Magazine, 10 rounds" }, ALL = "heels magazine10 magazine20 skorpion straps suit", BARE = "magazine10 magazine20 skorpion";
+    const names = ["Sidearm", "Blade", "Other hand", ...["Head", "Body", "Arms", "Legs"].map((n) => n + ", armour"), ...["Head", "Neck", "Hands", "Legs", "Ring"].map((n) => n + ", clothing"), "Pocket 3", "Pocket 4"];
     const full = await get((names) => names.filter((n) => ui.find(n, "slot")?.p.value !== "empty"), names);
     check("every other place is there and empty", !full.length, full.join(", "));
     const on = await get((c) => Object.entries(c).filter(([n, v]) => ui.find(n + ", clothing", "slot")?.p.value !== v).map(([n]) => n), clothes);
-    check("she starts in her suit, belt and boots", !on.length && (await worn()) === "heels straps suit", on.join(", "));
+    check("she starts in her suit, belt and boots", !on.length && (await worn()) === ALL, on.join(", "));
+    const has_ = await get((c) => Object.entries(c).filter(([n, v]) => ui.find(n, "slot")?.p.value !== v).map(([n]) => n), armed);
+    check("with a gun and two magazines", !has_.length, has_.join(", "));
     const drawn = () => get(() => { const { width } = drawing.info(), c = document.querySelector("canvas"); return width / c.width; });
     await get(() => drawing.set({ resolution: 0.6 }));
     const close = await drawn();
@@ -496,20 +516,25 @@ const parts = {
       await page.waitForTimeout(250);
       check(place + ": the spare stays where it is", (await at()) === was, was);
       await click(thing, "slot");
-      check(thing + " comes off and goes on again", off && left.split(" ").length === 2 && (await worn()) === "heels straps suit", left);
+      check(thing + " comes off and goes on again", off && left.split(" ").length === 5 && (await worn()) === ALL, left);
     }
+    await click("Main weapon", "slot", { button: "right" });
+    const without = await get(() => !arms.ready);
+    await click("Main weapon", "slot");
+    await click(armed["Main weapon"], "slot");
+    check("the gun comes off and goes on again", without && (await get(() => arms.ready)) && (await worn()) === ALL);
     for (const place in clothes) await click(place + ", clothing", "slot", { button: "right" });
-    check("all three come off", (await worn()) === "" && (await get(() => Object.values(character.dressed).every((v) => !v))));
+    check("all three come off", (await worn()) === BARE && (await get(() => Object.values(character.dressed).every((v) => !v))));
     if (shots) await page.screenshot({ path: shots + "/own-off.png" });
     await page.reload();
     await entered(page);
-    check("what is off stays off", (await worn()) === "");
+    check("what is off stays off", (await worn()) === BARE);
     await show();
     await page.keyboard.press("e");
     await page.waitForTimeout(300);
     if (shots) await page.screenshot({ path: shots + "/own-carried.png" });
     for (const thing of Object.values(clothes)) await click(thing, "slot");
-    check("and on again from what she carries", (await worn()) === "heels straps suit" && (await get(() => Object.values(character.dressed).every((v) => v))));
+    check("and on again from what she carries", (await worn()) === ALL && (await get(() => Object.values(character.dressed).every((v) => v))));
     await click("Hand lamp", "slot");
     check("the lamp is carried and lights in her other hand", await get(() => character.worn.off === "lamp" && lampInHand));
     check("nothing is left to carry", !(await has("Hand lamp", "slot")) || (await get(() => ui.find("Other hand", "slot").p.value)) === "Hand lamp");
@@ -517,22 +542,6 @@ const parts = {
     await browser.close();
   },
   async pad() {
-    const fake = () => {
-      const pad = { id: "Xbox Wireless Controller", index: 0, connected: true, mapping: "standard", timestamp: 1, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
-      window.pad = pad;
-      // A pad is read once a frame, and a busy machine draws few of them.
-      const hold = async () => {
-        await new Promise((r) => setTimeout(r, 120));
-        for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
-      };
-      window.tap = async (i) => {
-        pad.buttons[i] = { pressed: true, value: 1 };
-        await hold();
-        pad.buttons[i] = { pressed: false, value: 0 };
-        await hold();
-      };
-      navigator.getGamepads = () => [pad];
-    };
     const { browser, page, errors } = await open({ prepare: fake, items: true });
     const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { click } = hands(page);
     await wait(500);
@@ -587,6 +596,160 @@ const parts = {
     if (shots) await page.screenshot({ path: shots + "/menu-pad.png" });
     check("pad: no errors", !errors.length, errors.join(" | "));
     await browser.close();
+  },
+  /** The gun: drawn, raised, fired, reloaded, put away. */
+  async gun() {
+    const { browser, page, errors } = await open({ viewport: { width: 960, height: 540 } });
+    const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { words } = hands(page);
+    const until = (f, ms = 6000) => page.waitForFunction(f, null, { timeout: ms, polling: 30 }).then(() => true, () => false);
+    const front = () => get(() => angle(me.yaw + me.turn - sight.yaw));
+    check("the gun arrives", await until(() => arms?.gun, 20000));
+    await get(() => { window.heardGun = []; arms.gun.on((name) => heardGun.push(name)); });
+    check("she wears it and it is not in her hand", await get(() => arms.ready && !arms.drawn && !!arms.shown));
+    check("nothing on the picture tells of it", (await get(() => ui.all().map(ui.name).join())) === "Menu");
+    const was = await get(() => ({ pitch: state.pitch, boom: state.boom }));
+    await page.keyboard.press("1");
+    check("1 draws it", await until(() => arms.gun.gun.drawn && !arms.gun.gun.clip && heardGun.includes("leaves holster")));
+    check("its rounds show", /20.*Automatic/s.test((await words()).join?.(" ") ?? (await words())), String(await words()));
+    await page.mouse.move(480, 270);
+    await page.mouse.down();
+    await wait(400);
+    check("the left button alone only looks", await get(() => arms.rounds[0] === 20 && !arms.aiming));
+    await page.mouse.up();
+    await page.mouse.down({ button: "right" });
+    await wait(900);
+    check("the right button raises it, the camera comes over her shoulder", await get(() => arms.aiming && leaning > 0.95 && state.boom < 1.7), await get(() => `${leaning.toFixed(2)} ${state.boom.toFixed(2)}`));
+    const apart = await get(() => { // where the shot goes against what the middle of the picture shows
+      const p = Math.cos(state.pitch), way = [Math.sin(state.yaw) * p, Math.cos(state.yaw) * p, Math.sin(state.pitch)], m = arms.mark(), d = m.map((v, i) => v - [state.x, state.y, state.z][i]), l = Math.hypot(...d);
+      return Math.acos(Math.min(1, d.reduce((s, v, i) => s + v * way[i], 0) / l)) * 57.3;
+    });
+    check("it points at the middle of the picture", apart < 1.2, apart.toFixed(2) + "°");
+    await page.mouse.down();
+    await until(() => arms.rounds[0] <= 16);
+    await page.mouse.up();
+    await wait(150);
+    const left = await get(() => arms.rounds[0]);
+    await wait(300);
+    check("then the left button fires until it is let go", left > 0 && left <= 16 && (await get(() => arms.rounds[0])) === left, left + " left");
+    check("cases fly and shots strike", await until(() => heardGun.includes("case out") && heardGun.includes("lands")), await get(() => [...new Set(heardGun)].join()));
+    const at = await get(() => [me.x, me.y, sight.yaw]);
+    await page.keyboard.down("a");
+    const aside = ([x, y, yaw]) => (me.x - x) * Math.cos(yaw) - (me.y - y) * Math.sin(yaw);
+    let slid = 0;
+    for (let i = 0; i < 25 && slid > -0.5; i++) await wait(150), (slid = await get(aside, at));
+    check("she steps aside and keeps facing her aim", slid < -0.4 && Math.abs(await front()) < 0.25, `${slid.toFixed(1)} m, ${(await front()).toFixed(2)}`);
+    await page.keyboard.up("a");
+    await page.keyboard.down("s");
+    check("and walks backwards", await until(() => me.back && me.speed > 0.5));
+    await page.keyboard.up("s");
+    await page.mouse.up({ button: "right" });
+    await wait(1600);
+    const now = await get(() => ({ pitch: state.pitch, boom: state.boom, aiming: arms.aiming }));
+    check("let go, the camera is back where it was", !now.aiming && Math.abs(now.pitch - was.pitch) < 0.06 && now.boom > 1.7, JSON.stringify([was, now]));
+    await page.keyboard.press("r");
+    check("R changes the magazine", await until(() => heardGun.includes("magazine in") && arms.rounds[0] === 20 && !arms.gun.gun.clip));
+    // Down to the last round, and once more.
+    await page.keyboard.down("Enter");
+    check("Enter raises and fires it, down to the last", await until(() => arms.rounds[0] === 0 && heardGun.includes("bolt stays back")), await get(() => arms.rounds.join()));
+    await page.keyboard.up("Enter");
+    await wait(200);
+    await page.keyboard.press("Enter", { delay: 500 });
+    await page.keyboard.press("r");
+    check("an empty one drops and the bolt is let go", await until(() => heardGun.includes("drops magazine") && heardGun.lastIndexOf("bolt forward") > heardGun.indexOf("drops magazine") && !arms.gun.gun.clip));
+    await page.keyboard.press("2");
+    await until(() => !arms.gun.gun.clip);
+    const set = await get(() => arms.rounds);
+    await page.keyboard.press("Enter", { delay: 700 });
+    await wait(200);
+    const shots = set[0] - (await get(() => arms.rounds[0]));
+    check("2 turns the selector", set[2] !== "20" && shots === +(set[2] === "1"), `${set[2]}: ${shots} shots`);
+    await page.keyboard.down("ShiftRight");
+    await wait(300);
+    const up = await get(() => arms.aiming);
+    await page.keyboard.press("Escape");
+    await wait(300);
+    check("the menu lowers it", up && (await get(() => !arms.aiming && input.steering())));
+    await page.keyboard.up("ShiftRight");
+    await page.keyboard.press("Escape");
+    await wait(300);
+    await get(() => { carries({ main: "skorpion" }); heardGun.length = 0; });
+    await page.keyboard.press("r");
+    await wait(500);
+    check("without a magazine in a pocket there is nothing to change", await get(() => !heardGun.length));
+    await page.keyboard.press("1");
+    check("1 puts it away", await until(() => !arms.gun.gun.drawn && !arms.drawn && heardGun.includes("in holster")));
+    await get(() => carries({}));
+    await wait(200);
+    check("taken off it is gone", await get(() => !arms.ready && !arms.shown && !document.hidden));
+    check("gun: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  /** The same gun with a controller, and with two thumbs. */
+  async triggers() {
+    const gun = (page) => page.waitForFunction(() => arms?.gun, null, { timeout: 20000, polling: 50 });
+    await Promise.all([
+      (async () => {
+        const { browser, page, errors } = await open({ prepare: fake, viewport: { width: 640, height: 400 } });
+        const get = (f, a) => page.evaluate(f, a), hold = (i, on) => get(([i, on]) => (pad.buttons[i] = { pressed: on, value: +on }), [i, on]), wait = (ms) => page.waitForTimeout(ms);
+        await gun(page);
+        await get(() => tap(3));
+        await wait(900);
+        check("Y draws it", await get(() => arms.drawn && arms.gun.gun.drawn));
+        await hold(6, true);
+        await wait(700);
+        check("the left trigger raises it and does not crouch", await get(() => arms.aiming && !me.crouch));
+        await hold(7, true);
+        await wait(500);
+        await hold(7, false);
+        const left = await get(() => arms.rounds[0]);
+        check("the right one fires", left < 20, left + " left");
+        await hold(6, false);
+        await wait(300);
+        await get(() => tap(2));
+        await page.waitForFunction(() => arms.rounds[0] === 20 && !arms.gun.gun.clip, null, { timeout: 8000 }).catch(() => {});
+        check("X changes the magazine", await get(() => arms.rounds[0] === 20));
+        await get(() => tap(3));
+        await wait(1200);
+        await get(() => tap(6));
+        check("away again, the left trigger crouches", await get(() => !arms.gun.gun.drawn && me.crouch));
+        check("controller: no errors", !errors.length, errors.join(" | "));
+        await browser.close();
+      })(),
+      (async () => {
+        const { browser, page, errors } = await open({ viewport: { width: 780, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+        const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { at, tap, has } = hands(page);
+        await gun(page);
+        await wait(300);
+        check("no trigger while it is away", !(await has("Fire")) && (await has("Draw")));
+        await tap("Draw");
+        await wait(1000);
+        const stick = await at("Walk", "stick"), fire = await at("Fire"), client = await page.context().newCDPSession(page);
+        const touch = (type, ...points) => client.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+        const walking = [stick.x, stick.y - 40];
+        await get(() => { window.fingers = []; canvas.addEventListener("pointerdown", (e) => fingers.push(e.pointerId), true); window.addEventListener("pointerdown", (e) => fingers.includes(e.pointerId) || fingers.push(e.pointerId), true); });
+        await touch("touchStart", [stick.x, stick.y]);
+        await touch("touchMove", walking);
+        await wait(300);
+        await touch("touchStart", walking, [fire.x, fire.y]);
+        await wait(900);
+        if (shots) await page.screenshot({ path: shots + "/touch-gun.png" });
+        const yaw = await get(() => state.yaw), both = await get(() => ({ rounds: arms.rounds[0], aiming: arms.aiming, walks: advance > 0.5 && me.speed > 0.4 }));
+        check("two thumbs walk and fire at once", both.rounds < 20 && both.aiming && both.walks, JSON.stringify(both));
+        for (let i = 1; i < 6; i++) await touch("touchMove", walking, [fire.x - i * 12, fire.y]);
+        await wait(100);
+        check("the thumb on the trigger turns the view", (await get(() => state.yaw)) < yaw - 0.1);
+        // The browser's test interface only lifts all fingers at once, so this one is lifted in the page.
+        await get(([x, y]) => canvas.dispatchEvent(new PointerEvent("pointerup", { pointerId: fingers[1], pointerType: "touch", clientX: x, clientY: y, bubbles: true, cancelable: true })), [fire.x - 60, fire.y]);
+        await wait(400);
+        const left = await get(() => arms.rounds[0]);
+        await wait(300);
+        const after = await get(() => ({ rounds: arms.rounds[0], aiming: arms.aiming, advance }));
+        check("let go it is quiet, and she walks on", after.rounds === left && !after.aiming && after.advance > 0.5, left + " " + JSON.stringify(after));
+        await touch("touchEnd");
+        check("fingers: no errors", !errors.length, errors.join(" | "));
+        await browser.close();
+      })(),
+    ]);
   },
   async touch() {
     const { browser, page, errors } = await open({ items: true, viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });

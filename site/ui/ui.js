@@ -134,6 +134,12 @@ const ui = (() => {
           if (hand.dragging && drag?.end) queueMicrotask(() => call(drag.end, { cancelled: true }));
           hand.memo = null;
         }
+        for (const [id, k] of others)
+          if (k === m) {
+            const { drag } = m.node?.p || {};
+            if (drag?.end) queueMicrotask(() => call(drag.end, { cancelled: true }));
+            others.set(id, { dead: true });
+          }
         for (const k of m.kids.values()) gone(k, top);
         if (m.back !== undefined && !focused) focused = alive(m.back) ? m.back : null;
         m.dead = true;
@@ -724,11 +730,30 @@ const ui = (() => {
     e.stopImmediatePropagation();
     if (e.cancelable && e.type !== "pointermove") e.preventDefault();
   }
+  const others = new Map(), captured = new Set(); // further fingers and what each holds, pointers that are ours
+  function letGo(e, cancelled) {
+    const memo = others.get(e.pointerId);
+    if (!others.delete(e.pointerId)) return false;
+    take(e);
+    const n = alive(memo) ? memo.node : null;
+    if (n?.p.drag) call(n.p.drag.end, { ...local(e, n), cancelled });
+    else if (n && !cancelled && within(n, e)) call(n.p.onPress, local(e, n));
+    return true;
+  }
   const events = {
     pointerdown(e) {
       keyed = false;
-      // One finger works the interface. A second one is for what lies behind.
-      if (hand && hand.id !== e.pointerId) return hitAt(e.clientX, e.clientY) && take(e);
+      // One finger works the interface. A second one is for what lies behind,
+      // or for a button or a stick of its own.
+      if (hand && hand.id !== e.pointerId) {
+        const h = hitAt(e.clientX, e.clientY), n = h && upTo(h.n, isControl);
+        if (h) take(e);
+        if (!n || n.p.disabled || layers.length || n.p.edit || n.p.drag?.wait) return;
+        others.set(e.pointerId, n.memo);
+        canvas.setPointerCapture(e.pointerId);
+        call(n.p.drag?.start, local(e, n));
+        return;
+      }
       pointer = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY };
       if (dirty) build(), paint();
       else if (moved) paint();
@@ -780,6 +805,8 @@ const ui = (() => {
       if (n.p.drag && !n.p.drag.wait) startDrag(n, e);
     },
     pointermove(e) {
+      const other = others.get(e.pointerId)?.node;
+      if (other) return take(e), call(other.p.drag?.move, local(e, other));
       if (hand && hand.id !== e.pointerId) return;
       const was = pointer;
       pointer = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY };
@@ -819,6 +846,7 @@ const ui = (() => {
       } else if (n && pressed !== n.memo) (pressed = n.memo), (moved = true);
     },
     pointerup(e) {
+      if (letGo(e)) return;
       if (!hand || hand.id !== e.pointerId) return;
       take(e);
       const { memo, dragging, panning, speed, scroller, text } = hand, n = alive(memo) ? memo.node : null, was = pressed;
@@ -837,6 +865,7 @@ const ui = (() => {
       } else hover(e.clientX, e.clientY);
     },
     pointercancel(e) {
+      if (letGo(e, true)) return;
       if (!hand || hand.id !== e.pointerId) return;
       take(e);
       if (hand.dragging) call(hand.memo?.node?.p.drag?.end, { cancelled: true });
@@ -844,13 +873,10 @@ const ui = (() => {
       moved = true;
     },
     lostpointercapture(e) {
-      if (events.mine === e.pointerId) {
-        events.mine = null;
-        e.stopImmediatePropagation();
-      }
+      if (captured.delete(e.pointerId)) e.stopImmediatePropagation();
     },
     gotpointercapture(e) {
-      if (hand?.id === e.pointerId) events.mine = e.pointerId;
+      if (hand?.id === e.pointerId || others.has(e.pointerId)) captured.add(e.pointerId);
     },
     pointerleave() {
       if (hand) return;
