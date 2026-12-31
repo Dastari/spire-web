@@ -53,6 +53,15 @@ async function unpackMesh({ blob, count, curved, units, batches, roof, split, lo
   };
   for (let p = 0, f = 0; p < P; p++)
     for (const end = f + parts[p]; f < end; f++) sizes[(owner[f] = slotOf(f, p))]++;
+  // The house a whole block belongs to, counted from one, or none.
+  const homes = new Uint16Array(batches.length);
+  for (let p = 0, f = 0; p < homes.length; f += parts[p++]) {
+    const of = (i) => house[i] | (house[count + i] << 8),
+      home = of(f);
+    let i = f + 1;
+    while (i < f + parts[p] && of(i) === home) i++;
+    if (i === f + parts[p]) homes[p] = home;
+  }
   const starts = new Uint32Array(sizes.length);
   for (let i = 1; i < starts.length; i++) starts[i] = starts[i - 1] + sizes[i - 1];
   // ranges[(group * P + part) * T + level] = first index and number of indices
@@ -128,7 +137,7 @@ async function unpackMesh({ blob, count, curved, units, batches, roof, split, lo
           solid[c >> 5] |= 1 << (c & 31);
         }
     }
-  return { data, index, ranges, solid, height };
+  return { data, index, ranges, solid, height, homes };
 }
 
 function buildMesh(blob, district, lods, grid) {

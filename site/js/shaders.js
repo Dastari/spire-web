@@ -214,12 +214,15 @@ flat in float vAway;
 uniform sampler2DArray maps;
 uniform vec4 motion;
 ${view}
+/** How high a house that stepped aside still stands. With the lens right behind
+    the player its walls would fill the picture, so there they go altogether. */
+float stub(){return eye.w>0.?${CUT}:mix(.08,${CUT},smoothstep(1.75,1.95,hero.w));}
 void main(){
 #ifdef HOLES
     if(vKind.x==16&&texture(maps,vec3(vUv,16.)).a<.4)discard;
     vec3 p=locate(gl_FragCoord.xy*size.zw*2.-1.,gl_FragCoord.z);
     float gone=max(motion.w,veil(p));
-    if(p.z>hero.z+${CUT})gone=max(gone,vAway);
+    if(p.z>hero.z+stub())gone=max(gone,vAway);
     if(gone>0.&&stipple(gl_FragCoord.xy)<gone)discard;
 #endif
 }`;

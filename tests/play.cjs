@@ -1,8 +1,47 @@
 // Plays the page the way a visitor would: keys, mouse, menu, controller, touch.
-// node tests/play.cjs [keys|menu|pad|touch ...]   all of them by default
+// node tests/play.cjs [keys|menu|pad|touch|hide ...]   all of them by default
 const { open, check, done } = require("./browser.cjs");
 const shots = process.env.OUT;
 const parts = {
+  /** Houses and decks leave when they cover the player, and only then. */
+  async hide() {
+    const { browser, page, errors } = await open({ viewport: { width: 640, height: 360 } });
+    await page.evaluate(() => drawing.whole);
+    const look = (r, deg, z, turn, dist, top) => page.evaluate(async ([r, a, z, turn, dist, top]) => {
+      if (overhead) switchCamera();
+      const p = polar(r, a, z);
+      settle(p.x, p.y, cityNav.stand(p.x, p.y, z, 1.2) ?? z);
+      Object.assign(state, { yaw: turn - a, dist, pitch: -0.62 });
+      aim(0);
+      if (top) { switchCamera(); zoom = 10 / viewSize(); fit(); }
+      await new Promise((ok) => setTimeout(ok, 1300));
+      const v = top ? districtView : state, ahead = [Math.sin(v.yaw), Math.cos(v.yaw)],
+        // How far beyond the player the nearest part of something is.
+        beyond = (x, y, ex, ey) => (x - me.x) * ahead[0] + (y - me.y) * ahead[1] - Math.abs(ahead[0]) * ex - Math.abs(ahead[1]) * ey,
+        near = drawing.houses.filter((h) => h.high > me.z + 1.2).sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
+      return {
+        boom: state.boom, front: near.gone,
+        storeys: drawing.blocks.filter((b) => b.house === near && b.z - b.ez > me.z + 1).map((b) => b.hidden),
+        gone: drawing.houses.filter((h) => h.gone).length, lifted: drawing.blocks.filter((b) => !b.house && b.hidden).length,
+        behind: drawing.blocks.filter((b) => !b.house && b.hidden && beyond(b.x, b.y, b.ex, b.ey) > 7).length,
+      };
+    }, [r, (deg * Math.PI) / 180, z, (turn * Math.PI) / 180, dist, top]);
+    let s = await look(53.4, 268, 8.26, 25, 10);
+    check("a house behind her keeps its storeys", s.storeys.length > 0 && s.front === 0 && s.storeys.every((h) => !h), JSON.stringify(s));
+    for (const r of [54.2, 54.6, 54.9]) {
+      s = await look(r, 272, 8.26, 35, 10);
+      check(`and stays when she is under its signs, ${r} m out`, s.front === 0 && s.gone === 0 && s.boom > 9, JSON.stringify(s));
+    }
+    s = await look(54.9, 272, 8.26, 180, 7.5);
+    check("with her back to it the camera stays with her", s.boom < 2 && s.front === 1 && s.storeys.every((h) => h === 1), JSON.stringify(s));
+    s = await look(49.6, 22.5, 3.16, 30, 10, true);
+    check("from above, what covers her leaves", s.gone > 0 && s.lifted > 0, JSON.stringify(s));
+    check("and what is behind her stays", s.behind === 0);
+    s = await look(53.4, 268, 8.26, 25, 10);
+    check("everything comes back", s.gone === 0 && s.front === 0 && s.storeys.every((h) => !h), JSON.stringify(s));
+    check("no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
   async keys() {
     const { browser, page, errors } = await open();
     const get = (f) => page.evaluate(f), wait = (ms) => page.waitForTimeout(ms);

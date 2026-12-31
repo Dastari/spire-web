@@ -113,8 +113,9 @@ The number is hemisphere rays per light texel. Use 1 for a draft. Set
 - Every face is stored once, 56 bytes in a texture. The vertex shader works the
   corners out, so there are no vertex buffers to speak of.
 - Houses hold the camera back. Signs, stairs and railings between it and the
-  walker dissolve in a stipple. Seen from above, whole houses step aside and
-  leave a hatched section.
+  walker dissolve in a stipple. A house or a deck leaves only when it covers her
+  from where the camera is, and a house goes with all its storeys, down to a
+  hatched section. The walls decide, not the awnings and signs in front of them.
 
 `sound.js` places every source in space: lamps, trams, water, cloth, wind, neon.
 Rays through a coarse grid of the city decide what is muffled, how much a street
@@ -130,7 +131,7 @@ CHROME=/path/to/chrome URL=http://localhost:8000/ node tests/sound.cjs
 ```
 
 `play.cjs` uses keys, mouse, menu, a pretend controller, touch and a broken
-connection. Name parts to run only those: `play.cjs keys menu`. `sound.cjs`
+connection, and looks at what steps out of the camera's way. Name parts to run only those: `play.cjs keys menu`. `sound.cjs`
 measures what comes out of the speakers.
 
 ## Credits

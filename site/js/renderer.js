@@ -401,6 +401,7 @@ async function createRenderer(canvas, report = () => {}) {
     ranges: LODS.map(() => []),
     hidden: 0,
     near: 0,
+    house: null,
   }));
   const lid = {
     count: district.roof,
@@ -438,6 +439,51 @@ async function createRenderer(canvas, report = () => {}) {
     ex: Math.abs(c) * hx + Math.abs(s) * hy + 0.8,
     ey: Math.abs(s) * hx + Math.abs(c) * hy + 0.8,
   }));
+  batches.forEach((b, i) => (b.house = houses[mesh.homes[i] - 1] || null));
+  // The walls themselves, floor by floor: [edges that face outward, bottom,
+  // top]. The box of a house is wider: it takes in awnings, bays and signs.
+  for (const h of houses)
+    h.floors = h.plans.map(([street, ...p], i, all) => {
+      const n = p.length / 2,
+        mx = p.reduce((sum, v, k) => sum + (k % 2 ? 0 : v), 0) / n,
+        my = p.reduce((sum, v, k) => sum + (k % 2 ? v : 0), 0) / n,
+        edges = [];
+      for (let k = 0; k < n; k++) {
+        const x = p[k * 2], y = p[k * 2 + 1],
+          dx = p[((k + 1) % n) * 2] - x, dy = p[((k + 1) % n) * 2 + 1] - y,
+          l = Math.hypot(dx, dy);
+        if (l < 1e-4) continue;
+        const side = (mx - x) * dy - (my - y) * dx > 0 ? -1 / l : 1 / l;
+        edges.push([dy * side, -dx * side, (x * dy - y * dx) * side]);
+      }
+      const { streets } = district.cuts;
+      return [edges, i ? streets[street] : h.low, i + 1 < all.length ? streets[all[i + 1][0]] : h.high];
+    });
+  const EVERYWHERE = [[], -99, 999];
+  /** The walls of a house at some height. */
+  const floorAt = (h, z) => h.floors.find((f) => z < f[2]) || h.floors[h.floors.length - 1] || EVERYWHERE;
+  /** Which part of a line runs between walls, [from, to] in lengths of it. */
+  function between(edges, x, y, dx, dy, room) {
+    let near = -Infinity, far = Infinity;
+    for (const [a, b, d] of edges) {
+      const out = a * x + b * y - d - room,
+        rate = a * dx + b * dy;
+      if (Math.abs(rate) < 1e-9) {
+        if (out > 0) return [1, 0];
+      } else if (rate < 0) near = Math.max(near, -out / rate);
+      else far = Math.min(far, -out / rate);
+    }
+    return [near, far];
+  }
+  /** Whether a line that rises from a point meets the walls of any floor. */
+  function meets(h, x, y, z, dx, dy, dz, room) {
+    for (const [edges, low, high] of h.floors.length ? h.floors : [EVERYWHERE]) {
+      if (high <= z) continue;
+      const [near, far] = between(edges, x, y, dx, dy, room);
+      if (Math.max(near, 0, (low - z) / dz) < Math.min(far, 1, (high - z) / dz)) return true;
+    }
+    return false;
+  }
   const aside = new Uint8Array(256 * 4),
     asideMap = texture(TEX, gl.NEAREST);
   gl.texImage2D(TEX, 0, gl.R8, 256, 4, 0, gl.RED, gl.UNSIGNED_BYTE, aside);
@@ -1074,26 +1120,75 @@ async function createRenderer(canvas, report = () => {}) {
     }
     return list.sort((a, b) => a[2] - b[2]);
   }
-  // Whatever hangs over the player lifts away as a whole. What stands between
-  // the player and the lens is dissolved pixel by pixel in the depth pass.
+  // A deck or a bridge overhead lifts away as a whole when it covers the player,
+  // or the ground close by, from where the lens is. Beside or behind the player
+  // it stays. What else stands between the two is dissolved pixel by pixel in
+  // the depth pass, and a house goes with all of its storeys or not at all.
   let hero = NOBODY,
     lookX = 0,
     lookY = 1;
+  /** As in the shader: how high the walls of a house still stand once it left. */
+  let stub = +CUT;
+  function stubAt(ortho) {
+    const k = ortho ? 1 : Math.max(0, Math.min(1, (hero[3] - 1.75) / 0.2));
+    return 0.08 + (+CUT - 0.08) * k * k * (3 - 2 * k);
+  }
+  const RAYS = [[0, 0]];
+  for (let k = 0; k < 16; k++) RAYS.push([Math.sin((k * Math.PI) / 8), Math.cos((k * Math.PI) / 8)].map((d) => d * (k % 2 ? 1 : 0.55)));
+  /** Whether a box stands between the lens and the ground round the player. */
+  function covers(v, cam, reach, x, y, z, ex, ey, ez) {
+    const flat = cam.ortho > 0,
+      px = hero[0] - x, py = hero[1] - y, pz = hero[2] + 1.1 - z,
+      // To the lens. From above every line runs the same way, without end.
+      lx = flat ? cam.ahead[0] * -90 : v.x - hero[0],
+      ly = flat ? cam.ahead[1] * -90 : v.y - hero[1],
+      lz = flat ? cam.ahead[2] * -90 : v.z - hero[2] - 1.1;
+    // Most are nowhere near any of the lines.
+    if (
+      Math.max(px, px + lx) + reach < -ex || Math.min(px, px + lx) - reach > ex ||
+      Math.max(py, py + ly) + reach < -ey || Math.min(py, py + ly) - reach > ey ||
+      Math.max(pz, pz + lz) < -ez || Math.min(pz, pz + lz) > ez
+    )
+      return false;
+    const iz = 1 / (lz || 1e-9),
+      z0 = Math.max(0, Math.min((-ez - pz) * iz, (ez - pz) * iz)),
+      z1 = Math.min(1, Math.max((-ez - pz) * iz, (ez - pz) * iz));
+    if (z0 >= z1) return false;
+    for (let k = 0; k < RAYS.length; k++) {
+      const dx = RAYS[k][0] * reach, dy = RAYS[k][1] * reach,
+        ix = 1 / ((flat ? lx : lx - dx) || 1e-9), iy = 1 / ((flat ? ly : ly - dy) || 1e-9),
+        ax = (-ex - px - dx) * ix, bx = (ex - px - dx) * ix,
+        ay = (-ey - py - dy) * iy, by = (ey - py - dy) * iy;
+      if (Math.max(z0, Math.min(ax, bx), Math.min(ay, by)) < Math.min(z1, Math.max(ax, bx), Math.max(ay, by))) return true;
+    }
+    return false;
+  }
   function cutaway(v, dt, cam) {
+    stub = stubAt(cam.ortho);
     let changed = stepAside(v, dt, cam);
-    const reach = hero[3] * 2.1 + (v.ortho ? 0 : 3);
+    const reach = hero[3] * 2.1;
     for (const b of still) {
       if (!b.kind) continue;
       const foot = b.z - b.ez,
         // Going and coming back happen at different distances, so nothing
         // flutters at the edge.
-        slack = b.away ? 1 : 0;
+        slack = b.away ? 1 : 0,
+        capped = v.cap !== undefined && foot > v.cap - 1.2;
+      if (b.house && !capped) {
+        // Its house has it in hand. Once that is gone there is nothing to draw.
+        const gone = Math.max(foot > hero[2] + stub ? b.house.gone : 0, b.hidden - dt * 3.4, 0);
+        b.away = false;
+        if (b.hidden !== gone) {
+          b.hidden = gone;
+          changed = true;
+        }
+        continue;
+      }
       b.away =
-        (v.cap !== undefined && foot > v.cap - 1.2) ||
+        capped ||
         (hero[3] > 0 &&
           foot > hero[2] + 2.3 - slack * 0.9 &&
-          Math.abs(b.x - hero[0]) < b.ex + reach + slack * 3.5 &&
-          Math.abs(b.y - hero[1]) < b.ey + reach + slack * 3.5);
+          covers(v, cam, reach, b.x, b.y, b.z, b.ex + slack, b.ey + slack, b.ez + slack * 0.3));
       const to = b.away ? 1 : 0;
       if (b.hidden !== to) {
         b.hidden = Math.max(0, Math.min(1, b.hidden + (to ? dt : -dt) * 3.4));
@@ -1134,7 +1229,16 @@ async function createRenderer(canvas, report = () => {}) {
       if (near >= out || out <= 0) continue;
       // Standing close to a wall is already within its margin.
       const inside = Math.abs(at[0]) < h.hx && Math.abs(at[1]) < h.hy && z > h.low && z < h.high;
-      if (near < 0 && (inside || towards(at, to, h) >= 0)) continue;
+      if (inside) {
+        // Under an awning it is still some way to the wall. Within the walls,
+        // in an arcade, the house does not count.
+        const [walls] = floorAt(h, z),
+          [enter, leave] = between(walls, x, y, dx, dy, 0);
+        if (enter > 0 && enter < Math.min(leave, out))
+          far = Math.min(far, Math.max(0, between(walls, x, y, dx, dy, room)[0]));
+        continue;
+      }
+      if (near < 0 && towards(at, to, h) >= 0) continue;
       far = Math.min(far, Math.max(0, near));
     }
     return far;
@@ -1145,8 +1249,9 @@ async function createRenderer(canvas, report = () => {}) {
     return x > y ? to[0] * Math.sign(at[0]) : to[1] * Math.sign(at[1]);
   };
   /** Take away the houses that are in the way all the same. From above that is
-   * every house over the player or seen from behind their street. On the street
-   * the camera keeps clear of walls, so it only happens in a tight corner. */
+   * every house that covers the player or is seen from behind their street. On
+   * the street the camera keeps clear of walls, so it only happens in a tight
+   * corner. */
   function stepAside(v, dt, cam) {
     const [px, py, floor, wide] = hero,
       pz = floor + 1.1,
@@ -1171,7 +1276,8 @@ async function createRenderer(canvas, report = () => {}) {
           near = Math.max(near, Math.min(p, q));
           far = Math.min(far, Math.max(p, q));
         });
-        away = near < far;
+        // Its box may only be an awning or a sign. The walls decide.
+        away = near < far && meets(h, px, py, pz, ...line, give);
         if (!away && cam.ortho && h.low < floor + 1) {
           const half = [h.hx, h.hy],
             d = Math.hypot(Math.max(0, Math.abs(at[0]) - h.hx), Math.max(0, Math.abs(at[1]) - h.hy));
@@ -1187,16 +1293,20 @@ async function createRenderer(canvas, report = () => {}) {
           }
         }
         if (!away && cam.ortho && h.low > floor + 2.3 - give) {
-          const reach = 6 + give * 4;
-          away = Math.abs(dx) < h.ex + reach && Math.abs(dy) < h.ey + reach;
+          const room = h.away ? 1 : 0;
+          away = covers(v, cam, wide * 2.1, h.x, h.y, (h.low + h.high) / 2, h.ex + room, h.ey + room, (h.high - h.low) / 2);
         }
         if (!away && !cam.ortho) {
           // The lens itself may be up against a wall.
           const ex = v.x - h.x, ey = v.y - h.y, room = 0.1 + give;
-          away =
+          if (
             v.z > h.low - room && v.z < h.high + room &&
             Math.abs(ex * h.c + ey * h.s) < h.hx + room &&
-            Math.abs(ey * h.c - ex * h.s) < h.hy + room;
+            Math.abs(ey * h.c - ex * h.s) < h.hy + room
+          ) {
+            const [enter, leave] = between(floorAt(h, v.z)[0], v.x, v.y, 0, 0, room);
+            away = enter < leave;
+          }
         }
       }
       // The camera needs a moment to draw back. Only what stays in its way goes.
@@ -1221,7 +1331,7 @@ async function createRenderer(canvas, report = () => {}) {
   /** Close the houses that were cut open. */
   function drawCaps() {
     if (!caps.of.length) return;
-    const level = hero[2] + +CUT;
+    const level = hero[2] + stub;
     let street = 0;
     district.cuts.streets.forEach((z, k, all) => {
       if (Math.abs(z - hero[2]) < Math.abs(all[street] - hero[2])) street = k;
@@ -1240,7 +1350,7 @@ async function createRenderer(canvas, report = () => {}) {
   }
   /** Whether any part of a block may stand in front of the player. */
   function veiled(b) {
-    if (b.z + b.ez < hero[2] + 0.8) return false;
+    if (b.z + b.ez < hero[2] + Math.min(0.8, stub)) return false;
     for (const h of caps.of)
       if (
         Math.abs(b.x - h.x) < b.ex + h.ex &&
@@ -2069,6 +2179,8 @@ async function createRenderer(canvas, report = () => {}) {
   draw.rig = rig;
   draw.clearance = clearance;
   draw.houses = houses;
+  /** The decks and storeys, each with how far it has lifted away. */
+  draw.blocks = still.filter((b) => b.kind);
   /** Call once the first picture is up. Settles when every detail is in. */
   draw.enrich = enrich;
   draw.wall = wall;
