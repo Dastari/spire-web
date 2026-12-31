@@ -338,18 +338,24 @@ async function createRenderer(canvas, report = () => {}) {
       for (let d = 0; d < 3; d++) out[at + d] += w * bright[airy[p + d]];
     }
   }
-  const sides = new Float32Array(24);
-  /** The light of the air on her from six sides: +x -x +y -y +z -z. */
+  const sides = new Float32Array(24), share = new Float32Array(6);
+  /** The light of the air on her from six sides: +x -x +y -y +z -z. What is
+   * stored is smeared over a metre and more, so as it is it would light her from
+   * everywhere at once, and in the dark too. The brighter side counts for more
+   * here, and little light for less. */
   function around(f) {
     sides.fill(0);
+    let mean = 1e-6, whole = 1e-6;
     for (let i = 0; i < 6; i++) {
-      const n = [0, 0, 0], z = f.z + 1.1;
+      const n = [0, 0, 0], at = i * 4;
       n[i >> 1] = i & 1 ? -1 : 1;
-      glow(f.x + n[0] * 0.7, f.y + n[1] * 0.7, z + n[2] * 0.7 + 0.2, 0.15, sides, i * 4);
-      glow(f.x - n[0] * 0.5, f.y - n[1] * 0.5, z - n[2] * 0.5 + 0.6, 0.05, sides, i * 4);
-      // More than there is, or black on black she would be a hole in the street.
-      NIGHT.forEach((v, d) => (sides[i * 4 + d] = sides[i * 4 + d] * 1.9 + v * 2.2));
+      glow(f.x + n[0] * 1.5, f.y + n[1] * 1.5, f.z + n[2] * 1.2 + 1.3, 1, sides, at);
+      mean += (share[i] = sides[at] * 0.3 + sides[at + 1] * 0.5 + sides[at + 2] * 0.2) / 6;
     }
+    for (let i = 0; i < 6; i++) whole += ((share[i] /= mean) ** 4) / 6;
+    const x = clamp((mean - 0.02) / 0.38, 0, 1), much = (0.32 * (0.3 + 0.7 * x * x * (3 - 2 * x))) / (1 + 1.3 * mean) / whole;
+    // The night itself is lifted a little, or black on black she would be a hole in the street.
+    for (let i = 0; i < 6; i++) NIGHT.forEach((v, d) => (sides[i * 4 + d] = sides[i * 4 + d] * share[i] ** 3 * much + v * 2.4));
     return sides;
   }
   const noises = texture(VOLUME, gl.LINEAR, gl.REPEAT);

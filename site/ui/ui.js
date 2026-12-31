@@ -700,6 +700,7 @@ const ui = (() => {
     for (let k = n; k; k = k.parent) if (test(k)) return k;
     return null;
   };
+  let arrow = ""; // the pointer now
   function hover(x, y) {
     const h = pointer && pointer.type !== "touch" ? hitAt(x, y) : null, now_ = new Set();
     for (let k = h?.n; k; k = k.parent) now_.add(k.memo);
@@ -721,8 +722,8 @@ const ui = (() => {
     }
     const c = h && upTo(h.n, isControl),
       s = h?.n && upTo(h.n, (k) => k.s.cursor || k === c);
-    const shape = hand?.dragging && hand.grab ? "grabbing" : h?.bar ? "default" : c?.p.disabled ? "not-allowed" : s?.s.cursor ? s.s.cursor : c?.p.edit ? "text" : c?.p.onPress ? "pointer" : h ? "default" : "";
-    if (canvas.style.cursor !== shape) canvas.style.cursor = shape;
+    const shape = hand?.dragging && hand.grab ? "grabbing" : h?.bar ? "default" : c?.p.disabled ? "not-allowed" : s?.s.cursor ? s.s.cursor : c?.p.edit ? "text" : c?.p.onPress ? "pointer" : "default";
+    if (shape !== arrow) canvas.style.cursor = cursor((arrow = shape));
     return h;
   }
   const local = (e, n) => ({ x: e.clientX, y: e.clientY, node: n, button: e.button, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, touch: e.pointerType === "touch" });
@@ -975,7 +976,10 @@ const ui = (() => {
     start(on, gl) {
       canvas = on;
       P = createPainter(gl);
-      for (const [name, f] of Object.entries(events)) canvas.addEventListener(name, f, { capture: true, passive: false });
+      // While the mouse is captured it has no place, so nothing here is under it.
+      const lent = () => document.pointerLockElement === canvas;
+      for (const [name, f] of Object.entries(events)) canvas.addEventListener(name, (e) => (hand || e.pointerType === "touch" || !lent()) && f(e), { capture: true, passive: false });
+      document.addEventListener("pointerlockchange", () => lent() && !hand && events.pointerleave());
       voice = Object.assign(document.createElement("div"), { role: "status" });
       voice.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)";
       canvas.after(voice);

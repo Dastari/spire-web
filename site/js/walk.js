@@ -565,7 +565,7 @@ function takeAim(dt) {
   if (!arms) return;
   const able = arms.drawn && !flying && !riding && !busy && !me.busy() && !journey?.auto && !character.open && !input.steering(),
     key = input.down.has(input.keys.fire), // this one raises it too
-    up = able && (mouseAim || thumbFire || key || !!input.held("aim")),
+    up = able && (mouseAim || mouseFire || thumbFire || key || !!input.held("aim")),
     own = !overhead && ownEyes();
   if (!up && !(able && own)) {
     arms.raise(null);
@@ -1025,7 +1025,7 @@ const PRESSED = {
   recentre: () => (flying ? findHer() : overhead ? reset() : (swing = me.yaw)),
   levelUp: () => overhead && showLevel(level === null ? null : level + 1),
   levelDown: () => overhead && showLevel((level ?? LEVELS.length) - 1),
-  menu: () => (character?.open ? character.close() : menu.toggle()),
+  menu: () => performance.now() - escaped > 250 && (character?.open ? character.close() : menu.toggle()),
   directory: () => (character?.close(), menu.toggle("Directory")),
   moves: () => (character?.close(), menu.toggle("Movements")),
   mute: () => menu.change({ muted: !settings.muted }),
@@ -1060,18 +1060,51 @@ addEventListener("blur", () => {
   advance = strafe = 0;
   drag = null;
 });
-// Hold the left button and drag to look around. The right one steers too: she
-// turns to walk where the camera points. So does a finger. Shift or the middle
-// button pans the overhead view. Two fingers zoom.
-// With the gun out the right button also raises it, and then the left one fires.
+// The mouse turns the view and steers: she turns to walk where the camera
+// points. With the left button held she keeps her course while the camera looks
+// around, unless the gun is out: then the left one fires and the right one aims.
+// Without the capture the same happens by dragging, the right button steers.
+// So does a finger. Shift or the middle button pans the overhead view. Two
+// fingers zoom.
 let still = true; // no drag yet, so it may be a click
+const captured = createCapture(canvas, {
+  wanted: () => settings.capture && input.device !== "touch" && front.there && !!me && !input.steering() && !character?.open && !guideShown,
+  lost: () => ((escaped = performance.now()), menu.open()),
+});
+let escaped = -9e9; // when Escape freed the mouse. The same key must not close the menu again
+let stale = false; // the button that captured the mouse is still down. It fires nothing
 function pressing(e) {
-  mouseAim = e.pointerType === "mouse" && !!(e.buttons & 2);
-  mouseFire = mouseAim && !!(e.buttons & 1);
+  stale = !!e.buttons && (stale || !captured.on);
+  const buttons = captured.on && stale ? 0 : e.buttons, left = !!(buttons & 1);
+  mouseAim = e.pointerType === "mouse" && !!(buttons & 2);
+  mouseFire = left && (mouseAim || (captured.on && !!arms?.drawn));
 }
+/** Turn whichever camera is in use by so many points of the screen. */
+function lookBy(dx, dy, { steers = true, pans = false } = {}) {
+  const rate = (2.5 * settings.mouse) / Math.max(480, innerHeight), up = dy * upright();
+  if (flying) return tip(dx * rate, -up * rate);
+  if (overhead && pans) {
+    following = false;
+    return pan(dx, dy);
+  }
+  const turn = dx * (overhead ? 0.006 * settings.mouse : rate);
+  if (steers) glance = 0;
+  else lookAside(turn);
+  if (overhead) {
+    districtView.yaw += turn;
+    districtView.pitch = tilt(districtView.pitch - up * 0.004 * settings.mouse);
+    return;
+  }
+  if (dy) tiltTo = null;
+  state.yaw += turn;
+  state.pitch = nod(state.pitch - up * rate);
+}
+const walking = () => ["forward", "back", "left", "right"].some(input.held);
+canvas.onpointerup = (e) => captured.on && pressing(e);
 canvas.onpointerdown = (e) => {
   if (e.pointerType === "touch") input.touch();
   swing = null;
+  if (captured.on) return pressing(e);
   if (e.button === 1) e.preventDefault();
   touches.set(e.pointerId, e);
   drag = e;
@@ -1081,6 +1114,13 @@ canvas.onpointerdown = (e) => {
   if (e.pointerType === "mouse") canvas.classList.add("held");
 };
 canvas.onpointermove = (e) => {
+  if (captured.on && e.pointerType !== "touch") {
+    pressing(e);
+    // Some browsers now and then report a leap that nobody made.
+    if (Math.hypot(e.movementX, e.movementY) < 600)
+      lookBy(e.movementX, e.movementY, { steers: !(e.buttons & 4) && (!(e.buttons & 1) || arms?.drawn), pans: !!(e.buttons & 4) || (e.shiftKey && !walking()) });
+    return;
+  }
   const old = touches.get(e.pointerId);
   if (!old) return;
   touches.set(e.pointerId, e);
@@ -1108,32 +1148,7 @@ canvas.onpointermove = (e) => {
     } else reachOut(Math.log(len(old) / len(e)) * 1.4);
     return;
   }
-  if (flying) {
-    const rate = (2.5 * settings.mouse) / Math.max(480, innerHeight);
-    tip(dx * rate, -dy * rate * upright());
-    return;
-  }
-  const steers = e.pointerType !== "mouse" || !(e.buttons & 1) || e.buttons & 2,
-    turn = dx * (overhead ? 0.006 * settings.mouse : (2.5 * settings.mouse) / Math.max(480, innerHeight));
-  if (overhead) {
-    const walking = ["forward", "back", "left", "right"].some(input.held);
-    if ((e.shiftKey && !walking) || e.buttons & 4) {
-      following = false;
-      pan(dx, dy);
-    } else {
-      if (steers) glance = 0;
-      else lookAside(turn);
-      districtView.yaw += turn;
-      districtView.pitch = tilt(districtView.pitch - dy * 0.004 * settings.mouse * upright());
-    }
-    return;
-  }
-  const rate = (2.5 * settings.mouse) / Math.max(480, innerHeight);
-  if (steers) glance = 0;
-  else lookAside(turn);
-  if (dy) tiltTo = null;
-  state.yaw += turn;
-  state.pitch = nod(state.pitch - dy * rate * upright());
+  lookBy(dx, dy, { steers: e.pointerType !== "mouse" || !(e.buttons & 1) || !!(e.buttons & 2), pans: (e.shiftKey && !walking()) || !!(e.buttons & 4) });
 };
 canvas.onlostpointercapture = (e) => {
   touches.delete(e.pointerId);
@@ -1178,16 +1193,19 @@ const triggerPad = {
 };
 /** What the gun has to show for itself: the rounds in it, how it is set, and while she aims where. */
 const SETTINGS = { 0: "Safe", 1: "Single", 20: "Automatic" };
-const gunState = () => (arms?.ready ? (arms.drawn ? [...arms.rounds, arms.aiming && !overhead && !ownEyes() && !flying].join() : "worn") : "");
+// Through her own eyes the dot is there as long as the gun is out.
+const gunState = () => (arms?.ready ? (arms.drawn ? [...arms.rounds, !overhead && !flying && (arms.aiming || ownEyes())].join() : "worn") : "");
 let gunShown = "";
 function gunHud(touch) {
   if (!arms?.ready || riding || flying) return null;
   const { drawn } = arms, [rounds, size, setting] = arms.rounds, round = "rounded-full bg-black/30 text-shadow";
   return [
     gunState().endsWith("true") && box("absolute inset-0 items-center justify-center", { key: "sight" }, box("size-[7] rounded-full bg-bone-4/90 border border-black/60")),
-    drawn && box("absolute right-6 items-end gap-0.5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds" },
-      box("flex items-baseline gap-1.5", {}, text(String(rounds), "text-3xl font-medium leading-none tabular"), text("/ " + size, "text-sm text-bone-2 tabular")),
-      text(SETTINGS[setting] ?? "", "text-xs text-bone-2")),
+    drawn && box("absolute right-6 flex items-center gap-5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds" },
+      box("w-[104] h-[58] text-bone-4", { draw: (P, x, y, w, h, look) => P.mark(size ? "skorpion" + size : "skorpion", x, y - (w - h) / 2, w, look.color) }),
+      box("items-end gap-0.5 min-w-[70]", {},
+        box("flex items-baseline gap-1.5", {}, text(String(rounds), "text-3xl font-medium leading-none tabular"), text("/ " + size, "text-sm text-bone-2 tabular")),
+        text(SETTINGS[setting] ?? "", "text-xs text-bone-2"))),
     touch && drawn && box("absolute right-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/30 items-center justify-center", { key: "fire", role: "button", label: "Fire", skip: true, drag: triggerPad },
       box("size-[34] rounded-full bg-bone-3/45")),
     touch && drawn && box("absolute right-[134] bottom-6", { key: "reload" }, kit.button({ icon: "refresh", name: "Reload", variant: "ghost", size: "lg", skip: true, cls: round, onPress: () => PRESSED.reload() })),
@@ -1388,6 +1406,7 @@ createRenderer(canvas)
       const least = settings.cap ? 1000 / settings.cap : 0;
       if (now - last < least - 3) return;
       input.poll();
+      captured.mind();
       const delta = clamp((now - last) / 1000, 0.001, 0.1);
       if (flying) fly(delta);
       else if (overhead) orbit(delta);

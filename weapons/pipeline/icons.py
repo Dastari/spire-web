@@ -117,11 +117,67 @@ def fit(parts, tilt):
     return out
 
 
+def outline(patches, fine=0.2, much=0.35):
+    """The shadow the real mesh throws to the side, as loops of points in
+    millimetres: round the outside one way, round holes the other."""
+    from PIL import Image, ImageDraw
+    tris = [p.P[p.T][..., :2] for p in patches]
+    lo, hi = np.min([q.min((0, 1)) for q in tris], 0) - 2, np.max([q.max((0, 1)) for q in tris], 0) + 2
+    im = Image.new("1", tuple(np.ceil((hi - lo) / fine).astype(int)))
+    pen = ImageDraw.Draw(im)
+    for q in tris:
+        for tri in (q - lo) / fine:
+            pen.polygon([tuple(v) for v in tri], fill=1, outline=1)
+    on = np.array(im)
+    # Along the border of every filled square, the filled side to the left.
+    after = {}
+    for dy, dx, a, b in ((-1, 0, (0, 0), (0, 1)), (0, 1, (0, 1), (1, 1)), (1, 0, (1, 1), (1, 0)), (0, -1, (1, 0), (0, 0))):
+        for y, x in np.argwhere(on & ~np.roll(on, (-dy, -dx), (0, 1))):
+            after.setdefault((y + a[0], x + a[1]), []).append((y + b[0], x + b[1]))
+    loops = []
+    while after:
+        at = start = next(iter(after))
+        loop = []
+        while True:
+            loop.append(at)
+            to = after[at].pop()
+            if not after[at]:
+                del after[at]
+            at = to
+            if at == start:
+                break
+        loops.append(np.array(loop)[:, ::-1] * fine + lo)
+
+    def fewer(p):  # points that change nothing are left out
+        if len(p) < 3:
+            return p
+        d = p[-1] - p[0]
+        off = np.abs(d[0] * (p[:, 1] - p[0, 1]) - d[1] * (p[:, 0] - p[0, 0])) / (np.hypot(*d) or 1) if np.hypot(*d) > 1e-9 else np.hypot(*(p - p[0]).T)
+        i = int(off.argmax())
+        return np.vstack([fewer(p[: i + 1])[:-1], fewer(p[i:])]) if off[i] > much else p[[0, -1]]
+    area = lambda p: abs(np.sum(p[:, 0] * np.roll(p[:, 1], 1) - p[:, 1] * np.roll(p[:, 0], 1))) / 2
+    return [fewer(np.vstack([p, p[:1]]))[:-1] for p in loops if area(p) > 9]
+
+
+def marks():
+    """The gun from the side, muzzle to the left, for the corner of the picture."""
+    import skorpion
+    body = skorpion.build(1).patches
+    every = {f"skorpion{n or ''}": outline(body + [p for p in ammo.build(1, f"mag{n}").patches if p.node == "mag"] if n else body) for n in (0, 20, 10)}
+    lo, hi = np.vstack(every["skorpion20"]).min(0), np.vstack(every["skorpion20"]).max(0)
+    k, mid = 46 / (hi - lo)[0], (lo + hi) / 2
+    d = lambda loops: "".join("M" + "L".join(f"{24 - (x - mid[0]) * k:.2f} {24 - (y - mid[1]) * k:.2f}" for x, y in p) + "z" for p in loops)
+    return {name: d(loops) for name, loops in every.items()}
+
+
 if __name__ == "__main__":
     things = {"skorpion": fit(gun(), 22), "magazine20": fit(magazine(True), 28), "magazine10": fit(magazine(False), 28), "cartridges": fit(cartridges(), 0), "cartridgebox": fit(box(), 0)}
     with open(os.path.join(DATA, "icons.js"), "w") as f:
         f.write("// Pictures of the weapon's things, for THINGS in site/ui/icons.js. Written by\n// pipeline/icons.py from the measures of the model.\nconst ARMS_THINGS = {\n")
         for name, rows in things.items():
             f.write(f"  {name}: [\n" + "".join("    " + json.dumps(r, separators=(",", ":")) + ",\n" for r in rows) + "  ],\n")
-        f.write('};\nif (typeof THINGS !== "undefined") Object.assign(THINGS, ARMS_THINGS);\n')
+        f.write('};\n// Its shadow in one colour, for MARKS.\nconst ARMS_MARKS = {\n')
+        for name, path_ in marks().items():
+            f.write(f"  {name}: " + json.dumps([0, ["solid", path_]], separators=(",", ":")) + ",\n")
+        f.write('};\nif (typeof THINGS !== "undefined") Object.assign(THINGS, ARMS_THINGS), Object.assign(MARKS, ARMS_MARKS);\n')
     print({k: len(v) - 1 for k, v in things.items()})

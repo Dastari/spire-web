@@ -5,7 +5,7 @@ const DEFAULTS = {
   noir: 0.5, bloom: 1, flare: 1,
   light: 1, grain: 1, view: 1, cap: 0, rate: false,
   music: 0.65, effects: 0.8, muted: false,
-  mouse: 1, stick: 1, invert: false, deadzone: 0.16, distance: 5.2,
+  mouse: 1, capture: true, stick: 1, invert: false, deadzone: 0.16, distance: 5.2,
   alwaysRun: false, ring: true, hints: true, rumble: true, route: true,
 };
 // What each quality sets. Automatic lets the resolution follow the frame rate.
@@ -188,12 +188,13 @@ function createMenu({ settings, input, apply, game }) {
       flip("On-screen hints", "hints"),
       heading("Looking around"),
       slider("Mouse speed", "mouse", 0.3, 3, 0.1, percent),
+      flip("Capture the mouse", "capture"),
       slider("Controller speed", "stick", 0.3, 3, 0.1, percent),
       flip("Invert up and down", "invert"),
       heading("Controller"),
       slider("Dead zone", "deadzone", 0.05, 0.4, 0.01, percent),
       flip("Vibration", "rumble"),
-      restore(["alwaysRun", "distance", "ring", "route", "hints", "mouse", "stick", "invert", "deadzone", "rumble"]),
+      restore(["alwaysRun", "distance", "ring", "route", "hints", "mouse", "capture", "stick", "invert", "deadzone", "rumble"]),
     ],
     Controls: () => {
       const pad = hands === "pad", kind = pad ? "button" : "key",
@@ -204,7 +205,7 @@ function createMenu({ settings, input, apply, game }) {
           kit.badge({ label: !input.pad ? "Not connected" : input.family() === "sony" ? "PlayStation" : "Xbox", tone: input.pad ? "success" : undefined }))
         : box("flex justify-between items-end px-3 pt-7 pb-3", { key: "keys" },
           under(box("items-center gap-1", {}, kit.key(input.key("forward")), box("flex gap-1", {}, ["left", "back", "right"].map((name) => box("", { key: name }, kit.key(input.key(name)))))), "Walk"),
-          under(kit.mouse("left", 60), "Look, fire"), under(kit.mouse("right", 60), "Steer, aim"), under(kit.mouse("wheel", 60), "Distance"));
+          under(kit.mouse("left", 60), "Look, fire"), under(kit.mouse("right", 60), settings.capture ? "Aim" : "Steer, aim"), under(kit.mouse("wheel", 60), "Distance"));
       const rows = [];
       let part = "";
       if (pad) rows.push(heading("Sticks"), line("Walk", text("Left stick", "text-bone-2")), line("Look", text("Right stick", "text-bone-2")));

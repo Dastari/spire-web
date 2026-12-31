@@ -214,6 +214,12 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     }
     return { at: V.mad(from, way, d), far: d, on: d < far ? "stone" : null };
   }
+  /** Through her own eyes: what lies under the dot in the middle, unless that is
+   * too close for the gun to point at. */
+  function covered() {
+    const eye = aim.own(), c = Math.cos(aim.pitch), { at, far } = trace(eye, [Math.sin(aim.yaw) * c, Math.cos(aim.yaw) * c, Math.sin(aim.pitch)]);
+    return far > 1.2 ? at : null;
+  }
   function land(at, way, on) {
     const p = WEAPONS.Carried.in(at), back = WEAPONS.Carried.in(way).map((v) => -v), j = (k) => (Math.random() - 0.5) * k;
     const puff = (speed, size, dense, life, grow) => gun.smoke.puff(p, V.add(V.mul(back, speed), [j(0.5), (on === "water" ? 1.6 : 0.3) + j(0.4), j(0.5)]), size, dense, life, grow);
@@ -225,8 +231,8 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
   }
   function happened(name, more, at) {
     if (name === "shot") {
-      const { muzzle, way } = gun.end(), s = gun.gun.facts.handling[gun.gun.hold].spread * 0.007,
-        aimed = V.unit(V.add(way, [(Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s])), hit = trace(muzzle, aimed);
+      const { muzzle, way } = gun.end(), dot = aim?.own && covered(), at = dot ? V.unit(V.sub(dot, muzzle)) : way, s = gun.gun.facts.handling[gun.gun.hold].spread * 0.007,
+        aimed = V.unit(V.add(at, [(Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s])), hit = trace(muzzle, aimed);
       if (hit.on) strikes.push({ wait: hit.far / gun.facts.velocity, at: [V.mad(hit.at, aimed, -0.03), aimed, hit.on] });
       kick = Math.min(1.6, kick + 0.55);
       rumble(0.25, 0.6, 45);

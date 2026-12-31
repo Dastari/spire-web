@@ -4,8 +4,8 @@
 // inline and skips all this.
 (async () => {
   const stamp = new URL(document.currentScript.src).search;
-  // The first seven draw the title. The last two read the plan of the city as they start.
-  const scripts = ["ui/theme", "ui/icons", "ui/paint", "ui/layout", "ui/ui", "ui/kit", "js/front", "js/mesh", "js/shaders", "js/figure", "js/heroine", "js/sable", "js/weapons", "js/renderer", "js/walker", "js/arms", "js/sound", "js/input", "js/menu", "js/items", "js/character", "js/nav", "js/walk"];
+  // The first eight draw the title. The last two read the plan of the city as they start.
+  const scripts = ["ui/theme", "ui/cursor", "ui/icons", "ui/paint", "ui/layout", "ui/ui", "ui/kit", "js/front", "js/mesh", "js/shaders", "js/figure", "js/heroine", "js/sable", "js/weapons", "js/renderer", "js/walker", "js/arms", "js/sound", "js/input", "js/menu", "js/items", "js/character", "js/capture", "js/nav", "js/walk"];
   /** Try again for some fifteen seconds when the connection drops. */
   async function persist(get) {
     for (let pause = 500; ; pause *= 2) {
@@ -21,7 +21,7 @@
   const address = (name) => name + ".js" + stamp,
     fetched = scripts.map((name, i) =>
       persist(async () => {
-        const r = await fetch(address(name), { priority: i < 7 ? "high" : "auto" });
+        const r = await fetch(address(name), { priority: i < 8 ? "high" : "auto" });
         return r.ok && `${await r.text()}\n//# sourceURL=${new URL(address(name), location.href)}`;
       }));
   for (const f of fetched) f.catch(() => {});
@@ -49,8 +49,8 @@
   try {
     if (!window.DecompressionStream)
       throw Error("This browser is too old for Lowtown. Please update it.");
-    const title = run(0, 7);
-    const programs = title.then(() => run(7, -2));
+    const title = run(0, 8);
+    const programs = title.then(() => run(8, -2));
     programs.catch(() => {}); // reported below
     const plan = await persist(async () => {
       const r = await fetch("data/city.json" + stamp);

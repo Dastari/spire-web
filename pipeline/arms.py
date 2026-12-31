@@ -50,16 +50,16 @@ for name in FILES:
     else:
         shutil.copyfile(source / "data" / name, to)
 # Its pictures go to the others, between two marks.
-own = re.search(r"const ARMS_THINGS = \{\n(.*)\n\};", (source / "data/icons.js").read_text(encoding="utf8"), re.S)[1]
 icons = site / "ui/icons.js"
 text = icons.read_text(encoding="utf8")
 first, last = "  // from weapons/data/icons.js, by pipeline/arms.py", "  // to here"
-block = f"{first}\n{own}\n{last}\n"
-if first in text:
-    text = re.sub(re.escape(first) + r"\n.*?" + re.escape(last) + r"\n", lambda _: block, text, flags=re.S)
-else:
-    at = text.index("const THINGS = {\n") + len("const THINGS = {\n")
-    text = text[:at] + block + text[at:]
+made = (source / "data/icons.js").read_text(encoding="utf8")
+for name in ("THINGS", "MARKS"):
+    own = re.search(rf"const ARMS_{name} = \{{\n(.*?)\n\}};", made, re.S)[1]
+    at = text.index(f"const {name} = {{\n") + len(f"const {name} = {{\n")
+    if text.startswith(first, at):
+        text = text[:at] + text[text.index(last + "\n", at) + len(last) + 1 :]
+    text = text[:at] + f"{first}\n{own}\n{last}\n" + text[at:]
 icons.write_text(text, encoding="utf8")
 print((site / "js/weapons.js").stat().st_size // 1024, "KB of script,", sum((site / f"data/arms-{n}").stat().st_size for n in FILES) // 1024, "KB of files")
 plan.refresh()
