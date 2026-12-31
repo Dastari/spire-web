@@ -48,6 +48,7 @@ function createWalker(rig, ground) {
   const w = {
     x: 0, y: 0, z: 0, ground: 0, floor: 0, yaw: 0,
     speed: 0,        // metres a second over the ground
+    spin: 0,         // radians a second that something else than her legs turns her
     crouch: false, formal: false, lamp: false,
     hop: 0, rising: 0, airborne: false,
     bones: rig?.bones, torch: null, flame: [5.2, 4.3, 2.3],
@@ -262,7 +263,8 @@ function createWalker(rig, ground) {
     lastX = w.x;
     lastY = w.y;
     // At a run contact is too short to hold on to.
-    const grip = free * Math.max(0, Math.min(1, (4.6 - pace) / 2)),
+    // Turned slowly she steps along; turned fast her feet go round with her.
+    const grip = free * Math.max(0, Math.min(1, (4.6 - pace) / 2, 2.2 - Math.abs(w.spin) * 0.7)),
       still = w.speed < 0.05 && pace < 0.15;
     let drop = 0;
     const plans = [];

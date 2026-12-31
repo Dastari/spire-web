@@ -363,7 +363,15 @@ const parts = {
   },
   /** What she wears: by key, by mouse, by hand, and kept. */
   async character() {
-    const { browser, page, errors } = await open({ viewport: { width: 1440, height: 860 }, items: true });
+    // Reads along what the cloth does, so that a check can ask how far the hem is out.
+    const feel = (page) => page.route(/\/js\/heroine\.js/, (route) => route.fulfill({
+      contentType: "text/javascript",
+      body: require("fs").readFileSync(__dirname + "/../site/js/heroine.js", "utf8") + `
+{ const make = createDrape;
+  createDrape = (rig) => { const go = make(rig); return (f, dt) => (window.cloth = go(f, dt)); };
+  window.hem = () => { let far = 0; for (let i = 15 * 32; i < 16 * 32; i++) far += Math.hypot(cloth[i * 4], cloth[i * 4 + 1]) / 32; return far; }; }`,
+    }));
+    const { browser, page, errors } = await open({ viewport: { width: 1440, height: 860 }, items: true, before: feel });
     const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { at, click, focus } = hands(page);
     const press = async (...keys) => {
       for (const k of keys) await page.keyboard.press(k), await wait(70);
@@ -424,12 +432,20 @@ const parts = {
     check("without a belt there are four pockets", await get(() => !character.worn.belt && character.worn.p2 === "vial" && !!ui.find("Pocket 4", "slot")));
     await click("Rope belt", "slot");
     check("a belt sets how many", await get(() => character.worn.belt === "rope" && !!ui.find("Pocket 2", "slot") && !ui.find("Pocket 3", "slot")));
-    const turned = await get(() => character.look(0).yaw);
-    await page.mouse.move(700, 560);
+    const turned = await get(() => [me.yaw, character.look(0).yaw, hem()]);
+    // Look at every frame from here on, a check between two of them would come too late.
+    await get(() => { window.most = [0, 0]; requestAnimationFrame(function see() { most = [Math.max(most[0], Math.abs(me.spin)), Math.max(most[1], hem())]; requestAnimationFrame(see); }); });
+    await page.mouse.move(640, 560);
     await page.mouse.down();
-    await page.mouse.move(800, 560, { steps: 5 });
+    await page.mouse.move(860, 560, { steps: 8 });
     await page.mouse.up();
-    check("a drag turns her", Math.abs((await get(() => character.look(0).yaw)) - turned) > 0.4);
+    const loose = await get(() => me.yaw);
+    await page.waitForFunction(() => me.spin === 0, null, { timeout: 12000 }).catch(() => {});
+    await wait(1500);
+    const [yaw, eye, out, most] = await get(() => [me.yaw, character.look(0).yaw, hem(), window.most]);
+    check("a drag turns her, not the camera", yaw - turned[0] > 0.6 && Math.abs(eye - turned[1]) < 1e-6, (yaw - turned[0]).toFixed(2));
+    check("let go she turns on, and comes to rest", yaw - loose > 0.3 && (await get(() => me.spin === 0)), (yaw - loose).toFixed(2));
+    check("her skirt flies out and falls back", most[1] > turned[2] + 0.04 && Math.abs(out - turned[2]) < 0.015, [turned[2], most[1], out].map((v) => v.toFixed(3)).join(" "));
     await press("Escape");
     check("Escape leaves", await get(() => !character.open));
     await page.reload();

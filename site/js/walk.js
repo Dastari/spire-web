@@ -1212,6 +1212,7 @@ createRenderer(canvas)
       if (v.figure) {
         v.figure.ground = cityNav.stand;
         v.figure.windTime = t;
+        v.figure.twirl = facing;
       }
       if (v.figure) v.figure.ring = facing || flying || riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
       draw(v, t);

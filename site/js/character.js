@@ -116,8 +116,30 @@ function createCharacter({ input, me, wall, lamp }) {
     tab = "Character",
     choosing = null, // the place whose spares are out
     trying = null, // [place, id] that is being looked at
-    spin = 0,
+    grip = 0, // her facing when the hand took hold
+    from = 0, // where the camera stands, seen from her
     shot = null; // how she stands in the picture, easing towards where she should
+  // She has weight. A hand on her pulls like a spring, a stick pushes, and
+  // when they let go she turns on until the floor has slowed her down.
+  const turn = {
+    rate: 0, // radians a second
+    pull: null, // the facing the hand asks for
+    MOST: 9, PUSH: 16, SPRING: 110, HOLD: 15, DRAG: 1.9, RUB: 0.7,
+    step(dt, stick) {
+      for (let left = Math.min(dt, 0.1); left > 1e-5; left -= 1 / 240) {
+        const h = Math.min(left, 1 / 240);
+        if (this.pull !== null) this.rate += ((this.pull - me.yaw) * this.SPRING - this.rate * this.HOLD) * h;
+        else {
+          this.rate += stick * this.PUSH * h;
+          this.rate *= Math.exp(-this.DRAG * h);
+          if (!stick) this.rate -= Math.sign(this.rate) * Math.min(Math.abs(this.rate), this.RUB * h);
+        }
+        this.rate = Math.max(-this.MOST, Math.min(this.MOST, this.rate));
+        me.yaw += this.rate * h;
+      }
+      me.spin = this.rate;
+    },
+  };
   const eye = { ortho: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, zoom: 1, hero: null };
   const shape = () => {
     const [w, h] = ui.size;
@@ -131,18 +153,18 @@ function createCharacter({ input, me, wall, lamp }) {
   const SHY = 0.3, // kept from walls
     FAR = 4.4;
   const free = (yaw) => wall(me.x, me.y, me.z + 1.1, -Math.sin(yaw), -Math.cos(yaw), 0, FAR + SHY) - SHY;
-  /** The camera while the screen is open. It stands in front of her. */
+  /** The camera while the screen is open. It stands in front of her and stays there; she turns. */
   function look(dt) {
     const want = frame();
     if (!shot) {
       // Straight ahead of her, or as near to that as there is room.
-      spin = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3].find((a) => free(me.yaw + Math.PI + a) >= FAR - 0.1) ?? 0;
-      shot = { at: [...want], far: Math.max(1.6, free(me.yaw + Math.PI + spin)) };
+      from = me.yaw + Math.PI + ([0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3].find((a) => free(me.yaw + Math.PI + a) >= FAR - 0.1) ?? 0);
+      shot = { at: [...want], far: Math.max(1.6, free(from)) };
     }
-    spin -= input.look.x * dt * 2.6;
+    turn.step(dt, input.look.x);
     const k = 1 - Math.exp(-dt * 9);
     shot.at.forEach((v, i) => (shot.at[i] += (want[i] - v) * k));
-    const yaw = me.yaw + Math.PI + spin,
+    const yaw = from,
       far = Math.max(1.6, free(yaw));
     shot.far = far < shot.far ? far : shot.far + (far - shot.far) * k;
     const [x, y, tall] = shot.at,
@@ -248,7 +270,7 @@ function createCharacter({ input, me, wall, lamp }) {
   }
 
   // ------------------------------------------------------------- the screen
-  const turn = (by) => (tab = tab === "Character" ? "Carried" : "Character") && ((choosing = trying = null), by);
+  const page = (by) => (tab = tab === "Character" ? "Carried" : "Character") && ((choosing = trying = null), by);
   function view() {
     if (!open) return null;
     const form = shape(), wide = form === "wide", [w, h] = ui.size, pad = input.device === "pad", keys = input.device !== "touch",
@@ -256,16 +278,16 @@ function createCharacter({ input, me, wall, lamp }) {
       room = h >= { lg: 860, md: 740, sm: 610 }[size] && (tab === "Carried" || w >= 1240); // for a line below the places, beside the pockets
     const tabs = box("flex items-center gap-4", { key: "tabs" },
       wide && keys && (pad ? kit.pad(4, input.family(), input.glyph(4)) : kit.key("Q")),
-      kit.tabs({ name: "Pages", value: tab, options: ["Character", "Carried"], onChange: turn, skip: true }),
+      kit.tabs({ name: "Pages", value: tab, options: ["Character", "Carried"], onChange: page, skip: true }),
       wide && keys && (pad ? kit.pad(5, input.family(), input.glyph(5)) : kit.key("E")));
     const shutter = kit.button({ key: "close", icon: "close", name: "Close", variant: "ghost", skip: true, cls: wide ? "" : "bg-black/45", onPress: close });
     const side = (w >= 1400 ? 314 : 232) + 240, reach = tab === "Character" ? [side, side] : [498, 290],
       fade = Math.round(Math.min(120, Math.max(30, w / 2 - side - 40)));
     const all = ["Weapons", ARMOUR && "Armour", "Clothing"].filter(Boolean);
     return box("absolute inset-0 enter-fade duration-base cursor-grab", {
-      solid: true, scope: true, skip: true, label: "Sable Marrow", onBack: close, onTurn: turn,
-      onKey: (e) => (e.code === "KeyQ" || e.code === "KeyE") && !e.repeat && (turn(1), true),
-      drag: { wait: 4, move: (e) => ((spin -= (e.dx - (view.dx || 0)) * 0.008), (view.dx = e.dx)), end: () => (view.dx = 0) },
+      solid: true, scope: true, skip: true, label: "Sable Marrow", onBack: close, onTurn: page,
+      onKey: (e) => (e.code === "KeyQ" || e.code === "KeyE") && !e.repeat && (page(1), true),
+      drag: { wait: 4, start: () => (grip = turn.pull = me.yaw), move: (e) => (turn.pull = grip + e.dx * 0.009), end: () => (turn.pull = null) },
     },
       wide ? [
         // Dark enough to read on as far as the columns reach, then gone before it reaches her.
@@ -293,7 +315,8 @@ function createCharacter({ input, me, wall, lamp }) {
   function close() {
     if (!open) return;
     open = false;
-    choosing = trying = shot = null;
+    choosing = trying = shot = turn.pull = null;
+    turn.rate = me.spin = 0;
     ui.update();
   }
   return {
@@ -301,11 +324,14 @@ function createCharacter({ input, me, wall, lamp }) {
     get open() { return open; },
     get worn() { return { ...worn }; },
     /** Which way her head should turn: to whoever looks at her. */
-    get facing() { return Math.abs(Math.atan2(Math.sin(spin), Math.cos(spin))) < 1.7 ? me.yaw + spin : undefined; },
+    get facing() {
+      const a = from - Math.PI - me.yaw;
+      return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 1.7 ? me.yaw + a : undefined;
+    },
     show() {
       open = true;
       tab = "Character";
-      spin = 0;
+      from = me.yaw + Math.PI;
       ui.seen = ui.keyed;
       input.clear();
       ui.update();

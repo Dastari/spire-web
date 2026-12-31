@@ -65,6 +65,8 @@ tram, or if a stretch of its line has no rails.
 ## Character
 
 *Character* shows what she wears and carries, over the street she stands in.
+Drag her, or push the right stick, to turn her: she has weight, turns on when let
+go, and her skirt, hair and blades follow.
 Choose a place to see what fits it, or drag things about. Weapons give combat
 numbers, armour gives defence and clothing gives social skills; nothing in the
 game reads the numbers yet. The figure in the street does not change with the

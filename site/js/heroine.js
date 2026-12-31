@@ -222,6 +222,10 @@ function createDrape(rig) {
   // Separate wool shell. Each particle keeps its own velocity and collides
   // against the moving lining. There is no spring across the front opening.
   // Use local normals of the lining as a one-sided contact constraint.
+  // `whirl` throws things outwards as she spins, `sway` (0 to 1) lets the cloth
+  // swing longer. Both are 0 in the street.
+  let whirl = 0,
+    sway = 0;
   function outer(vx, vy, vz, turn, windX, windY, reset) {
     const start = 26 * W * 4;
     for (let row = 0; row < H; row++) {
@@ -234,9 +238,9 @@ function createDrape(rig) {
           ny = ca[j];
         const gust = 1 + 0.55 * ny + 0.24 * Math.sin(4 * time + j * 0.39);
         const side =
-          (gust * windX * 1.3 - vx - turn * current[i + 1] * 1.36) * free;
+          (gust * windX * 1.3 - vx - turn * current[i + 1] * 1.36 + whirl * 1.25 * current[i]) * free;
         const drag =
-          (-vy + turn * current[i] * 1.36 + gust * windY * 1.3) * free;
+          (-vy + turn * current[i] * 1.36 + gust * windY * 1.3 + whirl * 1.25 * current[i + 1]) * free;
         for (let d = 0; d < 3; d++) {
           const rest = current[i + d],
             x = current[o + d],
@@ -251,7 +255,7 @@ function createDrape(rig) {
           current[o + d] =
             reset || row < 2
               ? rest
-              : rest + (x - rest + 0.83 * (x - prev) + acc) * (0.35 + 0.6 * t);
+              : rest + (x - rest + (0.83 + 0.11 * sway) * (x - prev) + acc) * (0.35 + (0.6 + 0.02 * sway) * t);
         }
         if (row < 2) continue;
         limit(o, o - W * 4, 0.087);
@@ -423,8 +427,9 @@ function createDrape(rig) {
         const i = (k * W + j) * 4;
         const pressure = (1 + 0.46 * ca[j] + 0.35 * sa[j]) * (0.4 + 0.6 * free);
         const ax =
-          windX * pressure * free - vx * free - turn * current[i + 1] * free;
-        const ay = (-vy + turn * current[i] + windY * pressure) * free;
+          (windX * pressure - vx - turn * current[i + 1] + whirl * current[i]) * free;
+        const ay =
+          (windY * pressure - vy + turn * current[i] + whirl * current[i + 1]) * free;
         for (let b = 0; b < 3; b++) {
           const o = i + b,
             x = current[o],
@@ -435,8 +440,8 @@ function createDrape(rig) {
             reset || !k
               ? rest
               : rest +
-                (x - rest + (x - previous[o]) * 0.78 + force) *
-                  (0.42 + 0.48 * v);
+                (x - rest + (x - previous[o]) * (0.78 + 0.16 * sway) + force) *
+                  (0.42 + (0.48 + 0.065 * sway) * v);
           previous[o] = reset ? rest : x;
         }
       }
@@ -475,6 +480,8 @@ function createDrape(rig) {
       for (let k = 0; k < 12; k++) {
         const i = j + 4 * k,
           d = k / 11;
+        const wx = world[joint * 12 + 3],
+          wy = world[joint * 12 + 7];
         for (let b = 0; b < 3; b++) {
           const o = i + b,
             x = current[o],
@@ -482,7 +489,11 @@ function createDrape(rig) {
           const accel = root - goal[o];
           goal[o] = root;
           const drift =
-            b === 0 ? windX - vx : b === 1 ? windY - vy : -vz * 0.25;
+            b === 0
+              ? windX - vx - sway * turn * wy + whirl * wx
+              : b === 1
+                ? windY - vy + sway * turn * wx + whirl * wy
+                : -vz * 0.25;
           const delta = (x - previous[o]) * 0.73 + (drift - accel * 0.31) * d;
           const bound = length * (strand > 5 ? 0.11 : 0.087) * d;
           current[o] = reset
@@ -616,7 +627,12 @@ function createDrape(rig) {
         s = Math.sin(f.yaw);
       const vx = (c * dx - s * dy) * 0.038,
         vy = (s * dx + c * dy) * 0.038;
-      const turn = Math.sin(f.yaw - lastYaw) * 0.63;
+      // How far she turns in one step of the cloth, whatever the frame rate.
+      const rate = Math.sin(f.yaw - lastYaw) / Math.max(step, elapsed),
+        turn = rate * step * (0.63 - 0.2 * sway),
+        spin = f.twirl && !reset ? Math.min(10, Math.abs(rate)) : 0;
+      whirl = spin * spin * step * step * 2.6;
+      sway = Math.max(Math.min(1, spin / 2), f.twirl ? sway - elapsed * 0.6 : 0, 0);
       targets(f);
       trackHair(f, Math.max(step / 2, elapsed), reset);
       hangers(f, Math.max(step / 2, elapsed), reset);
