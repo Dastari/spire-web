@@ -213,12 +213,12 @@ def square():
             for k in range(14):
                 leaves(s * 4.6 + rand(-1.6, 1.6), 0.4 + rand(-2.6, 2.6), 0.3, 0.3, 0.16, 2, choice(["6d7a45", "7e4636", "56683a"]))
             block(s * 4.6, 0.4, 4.2, 7)
-            bench(s * 2.05, -3.4, 0, -s * 0.3)
+            bench(s * 2.12, -2.75, 0, -s * pi / 2)  # beside the pond, facing it
         gazebo(0, 1.6, 0)
         address("Garden square", "The Terraces", 0, -4.4)
         pond(0, -2.6, 0, 1.1)
         for s in (-1, 1):
-            lantern(s * 1.9, -1.2, 0, 7, True)
+            lantern(s * 2.1, -1.35, 0, 7, True)
             banner(s * 3.3, 4.55, 6.6, 1.7, 5.4, 0 if s < 0 else 1)
 
 

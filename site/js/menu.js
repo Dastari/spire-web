@@ -1,7 +1,8 @@
 // The drawer: everything that is not the city itself. Pages are described as
 // lists of rows, so keyboard, mouse, touch and controller share one way through.
 const DEFAULTS = {
-  quality: "auto", resolution: 0, fog: 2, reflections: 2, detail: 1, bloom: 1,
+  quality: "auto", resolution: 0, fog: 2, shadows: 2, shafts: 2, reflections: 2, detail: 1,
+  noir: 0.5, bloom: 1, flare: 1,
   light: 1, grain: 1, view: 1, cap: 0, rate: false,
   music: 0.65, effects: 0.8, muted: false,
   mouse: 1, stick: 1, invert: false, deadzone: 0.16, distance: 5.2,
@@ -9,11 +10,11 @@ const DEFAULTS = {
 };
 // What each quality sets. Automatic lets the resolution follow the frame rate.
 const QUALITIES = {
-  auto: { resolution: 0, fog: 2, reflections: 2, detail: 1 },
-  low: { resolution: 0.6, fog: 1, reflections: 0, detail: 1.9 },
-  medium: { resolution: 0.75, fog: 1, reflections: 1, detail: 1.35 },
-  high: { resolution: 1, fog: 2, reflections: 2, detail: 1 },
-  ultra: { resolution: 1, fog: 2, reflections: 2, detail: 0.6 },
+  auto: { resolution: 0, fog: 2, shadows: 2, shafts: 2, reflections: 2, detail: 1 },
+  low: { resolution: 0.6, fog: 1, shadows: 1, shafts: 0, reflections: 0, detail: 1.9 },
+  medium: { resolution: 0.75, fog: 1, shadows: 1, shafts: 1, reflections: 1, detail: 1.35 },
+  high: { resolution: 1, fog: 2, shadows: 2, shafts: 2, reflections: 2, detail: 1 },
+  ultra: { resolution: 1, fog: 2, shadows: 2, shafts: 2, reflections: 2, detail: 0.6 },
 };
 const STORE = "lowtown.settings";
 
@@ -68,7 +69,7 @@ function padcap(i, family, name) {
   return `<span class="pill">${icon && family === "xbox" ? svg(icon) : name}</span>`;
 }
 const MOUSE = (part) => `<svg class="mouse" viewBox="0 0 48 64"><rect x="6" y="3" width="36" height="58" rx="18"/><path d="M6 26h36M24 3v23"/>${
-  part === "wheel" ? '<path class="lit" d="M24 11v9"/><path d="m18 38 6-6 6 6m-12 8 6 6 6-6"/>' : '<path class="fill" d="M25 4v21h16V21A17 17 0 0 0 25 4Z"/><path d="m16 38-6 6 6 6m16-12 6 6-6 6M10 44h28"/>'
+  part === "wheel" ? '<path class="lit" d="M24 11v9"/><path d="m18 38 6-6 6 6m-12 8 6 6 6-6"/>' : `<path class="fill" d="${part === "left" ? "M23 4v21H7V21A17 17 0 0 1 23 4Z" : "M25 4v21h16V21A17 17 0 0 0 25 4Z"}"/><path d="m16 38-6 6 6 6m16-12 6 6-6 6M10 44h28"/>`
 }</svg>`;
 /** A controller with every button in its place. Buttons carry their number. */
 function gamepad(family) {
@@ -166,7 +167,7 @@ function createMenu({ settings, input, apply, game }) {
 
   function change(changes) {
     if (changes.quality) Object.assign(changes, QUALITIES[changes.quality]);
-    else if (["resolution", "fog", "reflections", "detail"].some((k) => k in changes)) changes.quality = "custom";
+    else if (["resolution", "fog", "shadows", "shafts", "reflections", "detail"].some((k) => k in changes)) changes.quality = "custom";
     Object.assign(settings, changes);
     apply(changes);
     refresh();
@@ -238,18 +239,22 @@ function createMenu({ settings, input, apply, game }) {
       pick("Quality", "quality", [["auto", "Automatic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra"]]),
       pick("Resolution", "resolution", [[0, "Automatic"], [0.5, "50%"], [0.6, "60%"], [0.75, "75%"], [0.87, "87%"], [1, "100%"]]),
       pick("Fog and cloud", "fog", [[0, "Off"], [1, "Light"], [2, "Full"]]),
+      pick("Shadows", "shadows", [[0, "Off"], [1, "Light"], [2, "Full"]]),
+      pick("Light shafts", "shafts", [[0, "Off"], [1, "Light"], [2, "Full"]]),
       pick("Reflections", "reflections", [[0, "Off"], [1, "Light"], [2, "Full"]]),
       pick("Distant detail", "detail", [[1.9, "Low"], [1.35, "Medium"], [1, "High"], [0.6, "Ultra"]]),
       heading("Picture"),
       slider("Brightness", "light", 0.6, 1.8, 0.05, percent),
+      slider("Noir", "noir", 0, 1, 0.05, percent),
       slider("Lamp glow", "bloom", 0, 2, 0.05, percent),
+      slider("Lens streaks", "flare", 0, 2, 0.05, percent),
       slider("Film grain", "grain", 0, 2, 0.05, percent),
       pick("Field of view", "view", [[0.85, "Narrow"], [1, "Normal"], [1.15, "Wide"], [1.3, "Very wide"]]),
       heading("Frames"),
       pick("Frame limit", "cap", [[0, "None"], [60, "60"], [30, "30"]]),
       toggle("Show frame rate", "rate"),
       ...(document.fullscreenEnabled ? [choice("Fullscreen", onOff, () => !!document.fullscreenElement, game.fullscreen)] : []),
-      restore(["quality", "resolution", "fog", "reflections", "detail", "light", "bloom", "grain", "view", "cap", "rate"]),
+      restore(["quality", "resolution", "fog", "shadows", "shafts", "reflections", "detail", "light", "noir", "bloom", "flare", "grain", "view", "cap", "rate"]),
     ],
     Sound: () => [
       choice("Sound", onOff, () => !settings.muted, (v) => change({ muted: !v })),
@@ -292,7 +297,7 @@ function createMenu({ settings, input, apply, game }) {
         live(() => {
           const key = (name) => keycap(input.key(name));
           picture.innerHTML = `<div><div class="cluster">${key("left")}<div>${key("forward")}${key("back")}</div>${key("right")}</div><p>Walk</p></div>
-            <div>${MOUSE("drag")}<p>Hold to look</p></div><div>${MOUSE("wheel")}<p>Distance</p></div>`;
+            <div>${MOUSE("left")}<p>Look around</p></div><div>${MOUSE("right")}<p>Look and steer</p></div><div>${MOUSE("wheel")}<p>Distance</p></div>`;
         });
       }
       rows.push(picture);
@@ -335,6 +340,8 @@ function createMenu({ settings, input, apply, game }) {
       note("Movements from the Universal Animation Library by Quaternius, in the public domain (CC0)."),
       heading("Type"),
       note("Jost by Owen Earl, indestructible type, under the SIL Open Font License."),
+      heading("Footsteps"),
+      note("Recorded by Vrymaa, alec_mackay and SpliceSound, from Freesound, in the public domain (CC0)."),
       heading("Score"),
       note("“Last Register”, composed and performed by the same code."),
     ],

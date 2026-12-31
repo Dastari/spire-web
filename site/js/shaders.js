@@ -65,6 +65,41 @@ vec3 glow(vec3 p){
 const vec3 NIGHT=vec3(.0065,.0098,.0145);
 `;
 
+// The lamps nearest the walker, and pictures of what each of them can see: the
+// distance to the city on the six sides of a cube. See renderer.js, "shadows".
+const lamplight = `
+#define SLOTS 6
+uniform highp sampler2DArrayShadow shades;
+uniform vec4 lampAt[SLOTS]; // w: how far it reaches, 0 for an empty slot
+uniform vec3 lampHue[SLOTS];
+/** Whether a lamp reaches a spot v metres away from it, or what share of the
+    four nearest points in its picture. */
+float reaches(int slot,vec3 v,float bias){
+    vec3 a=abs(v);
+    float d,side;
+    vec2 q;
+    if(a.x>=a.y&&a.x>=a.z){d=a.x;side=v.x>0.?0.:1.;q=vec2(v.x>0.?-v.z:v.z,-v.y);}
+    else if(a.y>=a.z){d=a.y;side=v.y>0.?2.:3.;q=vec2(v.x,v.y>0.?v.z:-v.z);}
+    else{d=a.z;side=v.z>0.?4.:5.;q=vec2(v.z>0.?v.x:-v.x,-v.y);}
+    if(d<.45)return 1.;
+    return texture(shades,vec4(q/d*.5+.5,float(slot)*6.+side,1.0002-.42008/(d-bias)));
+}
+/** Light from a lamp v metres away on a surface, as the bake reckons it. */
+float falls(vec3 v,vec3 n,float reach){
+    float d2=dot(v,v),fade=max(0.,1.-d2/(reach*reach));
+    return max(0.,-dot(n,v))*inversesqrt(d2+.001)*fade*fade/(d2+.12);
+}
+// The nearest lamps are the key lights of the scene: they give this much more
+// than the bake says, and only where nothing stands in their way.
+const float KEY=.8;
+/** Lifts a point off its surface by about one point of a lamp's picture. */
+vec3 lift(vec3 p,vec3 n,vec3 lamp){return p+n*(.012+.005*distance(p,lamp));}
+vec2 around_(int i,float n,float turn){
+    float a=float(i)*2.39996+turn;
+    return sqrt((float(i)+.5)/n)*vec2(cos(a),sin(a));
+}
+`;
+
 const solidVertex = `
 // The mesh holds every face once, in a texture. See mesh.js for the layout.
 precision highp isampler2D;
@@ -158,6 +193,7 @@ in vec3 p;
 layout(location=0) out vec4 pixel;
 layout(location=1) out vec4 gAlbedo;
 layout(location=2) out vec4 gNormal;
+layout(location=3) out float gLight;
 void main(){
     // Hatched the way an architect draws whatever the section cuts through.
     float at=(p.x+p.y)*1.55,wide=max(fwidth(at),.001);
@@ -165,6 +201,7 @@ void main(){
     pixel=vec4(vec3(.0052,.0053,.0045)+vec3(.0078,.0076,.006)*line,1.);
     gAlbedo=vec4(.06,.06,.06,1.);
     gNormal=vec4(.5,.5,1.,0.);
+    gLight=1.;
 }`;
 
 const depthFragment = `
@@ -208,14 +245,48 @@ uniform float polished;   // height of the floor with a mirror image, or -99
 layout(location=0) out vec4 pixel;
 layout(location=1) out vec4 gAlbedo;
 layout(location=2) out vec4 gNormal;
+layout(location=3) out float gLight; // how bright the lamps make it
 ${view}
 ${dither}
+#ifndef LITE
+${lamplight}
+/** The baked light knows every post and barrel, but only to the width of a hand
+    or two. Near the walker the true edge of a shadow takes its place: out goes
+    a blurred shadow like the stored one, in comes the sharp one. */
+vec3 crisp(vec3 E){
+    vec3 n=normalize(vNormal),dx=dFdx(vWorld),dy=dFdy(vWorld);
+    vec2 cells=vec2(textureSize(lightmap,0)),ux=dFdx(vLight)*cells,uy=dFdy(vLight)*cells;
+    float cell=clamp((length(dx)+length(dy))/max(1e-5,length(ux)+length(uy)),.03,.6);
+    vec3 t=normalize(abs(n.z)<.7?vec3(n.y,-n.x,0.):vec3(0.,n.z,-n.y)),b=cross(n,t),change=vec3(0.);
+    float turn=grain()*6.2832,least=.03*dot(E,vec3(.33))+.0006;
+    for(int k=0;k<SLOTS;k++){
+        vec3 at=lampAt[k].xyz;
+        float R=lampAt[k].w;
+        if(R<=0.)continue;
+        vec3 D=lampHue[k]*falls(vWorld-at,n,R);
+        if(dot(D,vec3(.33))<least)continue;
+        vec3 v=lift(vWorld,n,at)-at;
+        float hard=0.,soft=0.,wide=cell*.75+.05,fine=.006+.0032*length(v),near=reaches(k,v,.02);
+        for(int i=3;i<7;i++){vec2 o=around_(i,7.,turn)*wide;soft+=reaches(k,v+t*o.x+b*o.y,.02);}
+        // Most places are nowhere near the edge of a shadow.
+        if(abs(soft-2.)>1.99&&abs(soft*.25-near)<.01){change+=D*KEY*near;continue;}
+        for(int i=0;i<3;i++){vec2 o=around_(i,7.,turn)*wide;soft+=reaches(k,v+t*o.x+b*o.y,.02);}
+        for(int i=0;i<4;i++){vec2 o=around_(i,4.,turn)*fine;hard+=reaches(k,v+t*o.x+b*o.y,.02);}
+        change+=D*((1.+KEY)*hard*.25-soft/7.);
+    }
+    return max(E*.1,E+change);
+}
+#endif
+float stored(vec3 E){return log2(1.+dot(E,vec3(.25,.6,.15))*64.)/10.2;}
 struct Spot{
     vec3 albedo,n,N,T,B;
     float rough,metal,cavity,lit,wet,sheen;
 };
 vec3 irradiance(){
     vec3 E=(exp2(texture(lightmap,vLight).rgb*10.2)-1.)*.015625;
+#ifndef LITE
+    E=crisp(E);
+#endif
     // A little moon finds its way through the vapour and edges the towers.
     float high=smoothstep(4.,34.,vWorld.z);
     float face=max(0.,dot(normalize(vNormal),vec3(-.62,-.33,.71)));
@@ -474,6 +545,7 @@ void main(){
     pixel=vec4(color,1.);
     gAlbedo=vec4(sqrt(base*(1.-metal*.6)),s.rough);
     gNormal=vec4(s.n*.5+.5,metal);
+    gLight=stored(E);
 }`;
 
 // Facades. One face carries any number of bays. Each has reveals, sashes, a
@@ -746,6 +818,7 @@ void main(){
     pixel=vec4(color,1.);
     gAlbedo=vec4(sqrt(albedo),rough);
     gNormal=vec4(s.n*.5+.5,0.);
+    gLight=stored(E);
 }`;
 
 const screenVertex = `
@@ -1283,6 +1356,8 @@ flat in vec3 vAim;
 uniform sampler2D depths,paints,normals;
 out vec4 pixel;
 ${view}
+${dither}
+${lamplight}
 void main(){
     ivec2 at=ivec2(gl_FragCoord.xy);
     float depth=texelFetch(depths,at,0).r;
@@ -1295,6 +1370,14 @@ void main(){
     float fade=1.-d2/r2,ndl=max(0.,dot(n,L));
     float cone=vHue.w<-.5?1.:smoothstep(vHue.w,mix(vHue.w,1.,.6),dot(-L,vAim));
     vec3 E=vHue.rgb*(cone*fade*fade/(d2+.12));
+    // A lamp without a beam tells which picture is its own, and how far to trust it.
+    if(vHue.w<-.5&&vAim.x>.5&&ndl>0.){
+        int slot=int(vAim.x)-1;
+        float open=0.,turn=grain()*6.2832,fine=.006+.004*sqrt(d2);
+        vec3 t=normalize(cross(L,vec3(.31,.17,.93))),b=cross(L,t),v=lift(p,n,vPlace.xyz)-vPlace.xyz;
+        for(int i=0;i<5;i++){vec2 o=around_(i,5.,turn)*fine;open+=reaches(slot,v+t*o.x+b*o.y,.03);}
+        E*=mix(1.,open*.2,vAim.y);
+    }
     vec3 base=paint.rgb*paint.rgb;
     vec3 H=normalize(L+V);
     float a=max(.05,paint.a*paint.a),nh=max(0.,dot(n,H)),k=nh*nh*(a*a-1.)+1.;
@@ -1413,10 +1496,14 @@ uniform vec3 stands[3];
 uniform float cover;     // density of the ceiling cloud
 uniform sampler2D wake;  // see wakeFragment
 uniform vec4 stirrer;    // the walker. w: 1 when she is there
+uniform vec4 body;       // where the walker stands. w: 1 when she is there
+uniform float shafts;
+uniform int steps;       // samples in the light of each lamp
 out vec4 pixel;
 ${view}
 ${dither}
 ${airlight}
+${lamplight}
 // Condensation gathers under the crown of the towers.
 const float LOW=36.,HIGH=52.,DEEP=3.4;
 float wisps(vec3 p,float t){
@@ -1463,6 +1550,46 @@ vec2 mist(vec3 p,float t){
         d*=(1.-smoothstep(0.,1.,stir.z*(.7+.75*torn)))*(1.+1.5*stir.w*torn);
     }
     return vec2(d,smoothstep(0.,top+.3,h));
+}
+/** How much of the light from v metres away the walker lets by. */
+float passes(vec3 p,vec3 v){
+    vec2 to=body.xy-p.xy,run=-v.xy;
+    float k=clamp(dot(to,run)/max(dot(run,run),1e-4),0.,1.),h=p.z-v.z*k-body.z;
+    float wide=mix(.36,.17,smoothstep(.1,1.15,h));
+    return 1.-body.w*(1.-smoothstep(wide*.75,wide*1.2,length(to-run*k)))*smoothstep(-.05,.05,h)*smoothstep(1.76,1.62,h);
+}
+/** Lamplight hanging in the air, with the shadows of whatever is in its way.
+    Samples crowd round the point of the ray nearest to the lamp. */
+vec3 rays(vec3 start,vec3 dir,float t0,float t1,float far,float jitter,float left,float t){
+    vec3 sum=vec3(0.);
+    for(int k=0;k<SLOTS;k++){
+        float R=lampAt[k].w*1.15;
+        if(R<=0.)continue;
+        vec3 o=lampAt[k].xyz-start;
+        float b=dot(o,dir),off=max(0.,dot(o,o)-b*b);
+        if(off>=R*R)continue;
+        float e=sqrt(R*R-off),a0=max(t0,b-e),a1=min(t1,b+e);
+        if(a1<=a0)continue;
+        float H=sqrt(off+.5),u0=atan((a0-b)/H),u1=atan((a1-b)/H),j=fract(jitter+float(k)*.618),got=0.;
+        for(int i=0;i<steps;i++){
+            float s=b+H*tan(mix(u0,u1,(float(i)+j)/float(steps)));
+            vec3 p=start+dir*s,v=p-lampAt[k].xyz;
+            float d=length(v)+1e-3,edge=1.-d/R;
+            if(edge<=0.)continue;
+            float open=reaches(k,v,.06);
+            if(open<=0.)continue;
+            // Smoke hangs in the beam, and every bank of mist catches it.
+            float smoke=texture(noises,p*vec3(.075,.075,.11)-vec3(t*.004,0.,t*.009)).a;
+            float thick=.14+.5*smoothstep(.32,.72,smoke)+6.*mist(p,t).x;
+            // Vapour sends most of the light on, so a lamp ahead blazes.
+            float c=-dot(v,dir)/d,phase=.84/pow(1.16-.8*c,1.5);
+            // The hood of a lamp keeps its light off the sky.
+            float hood=mix(.25,1.,smoothstep(.45,-.3,v.z/d));
+            got+=edge*edge*thick*phase*hood*passes(p,v)*pow(left,s/far);
+        }
+        sum+=lampHue[k]*got*(u1-u0)/(H*float(steps));
+    }
+    return sum;
 }
 void main(){
     vec2 ndc=uv*2.-1.;
@@ -1540,7 +1667,7 @@ void main(){
                 vec2 d=mist(p,t);
                 if(d.x<=.0004)continue;
                 // Lamps strike the crest of a bank. Its foot lies in shade.
-                vec3 lit=glow(p+vec3(0.,0.,.25))*(.3+.95*d.y)+vec3(.0065,.0105,.012)*(.4+.8*d.y);
+                vec3 lit=glow(p+vec3(0.,0.,.25))*(.3+.95*d.y)*(shafts>0.?.72:1.)+vec3(.0065,.0105,.012)*(.4+.8*d.y);
                 float step_=1.-exp(-d.x*weight*w);
                 low.rgb+=low.a*step_*lit;
                 low.a*=1.-step_;
@@ -1557,7 +1684,7 @@ void main(){
             vec3 p=start+dir*(t0+dt*s);
             float d=.0021+.0016*exp(-max(0.,p.z)*.16);
             if(eye.w>0.)d*=mix(.22,1.,smoothstep(5.,34.,eye.w));
-            vec3 s_=glow(p)*.72+vec3(.006,.0095,.0115);
+            vec3 s_=glow(p)*mix(.72,.5,min(1.,shafts))+vec3(.006,.0095,.0115);
             for(int k=0;k<3;k++){
                 vec3 v=p-stands[k];
                 float along=dot(v,beams[k]),miss=length(v-beams[k]*along);
@@ -1570,6 +1697,7 @@ void main(){
         }
         if(above){light+=through*low.rgb;through*=low.a;}
         else{light+=through*deck.rgb;through*=deck.a;}
+        if(shafts>0.)light+=shafts*rays(start,dir,t0,t1,far,jitter,max(through,.02),t);
     }
     vec4 now=vec4(light,through);
     if(blend<1.){
@@ -1585,10 +1713,16 @@ void main(){
 // those at its own distance count, so mist never bleeds over an edge.
 const mixFragment = `
 in vec2 uv;
-uniform sampler2D source,air,depths;
+uniform sampler2D source,air,depths,still;
+uniform vec4 body; // the walker. w: 1 when she is there
 out vec4 pixel;
 ${view}
 float reach(float d){float n=d*2.-1.;return eye.w>0.?(n+1.)*210.:.09/max(1.0004-n,1e-6);}
+/** Whether the walker is what a pixel shows. */
+bool her(ivec2 at,float deep){
+    float d=texelFetch(depths,at,0).r;
+    return d<texelFetch(still,at,0).r&&abs(reach(d)-deep)<1.3;
+}
 void main(){
     vec2 low=vec2(textureSize(air,0)),g=uv*low-.5,f=fract(g);
     ivec2 b=ivec2(floor(g));
@@ -1602,7 +1736,51 @@ void main(){
         a+=texelFetch(air,q,0)*w;total+=w;
     }
     a/=total;
-    vec3 c=texelFetch(source,ivec2(gl_FragCoord.xy),0).rgb*a.a+a.rgb;
+    ivec2 at=ivec2(gl_FragCoord.xy);
+    vec3 c=texelFetch(source,at,0).rgb*a.a+a.rgb;
+    vec3 ray=ahead.xyz+sideX.xyz*(uv.x*2.-1.)+sideY.xyz*(uv.y*2.-1.),mid=body.xyz+vec3(0.,0.,.95);
+    float deep=dot(mid-eye.xyz,ahead.xyz);
+    vec3 q=eye.xyz+ray*deep;
+    if(eye.w<=0.&&body.w>0.&&deep>.3&&distance(q,mid)<1.4){
+        // The city is smoothed over many frames, she is drawn in one. Her
+        // outline is feathered here, or she would look cut out with scissors.
+        float px=ahead.w*deep,spread=clamp(.0045/px,.75,1.5);
+        vec4 hers=vec4(0.),rest=vec4(0.);
+        bool own_=her(at,deep);
+        for(int i=-2;i<3;i++)for(int j=-2;j<3;j++){
+            ivec2 k=at+ivec2(i,j);
+            vec4 t=vec4(min(texelFetch(source,k,0).rgb,vec3(8.)),1.)*exp(-.5*float(i*i+j*j)/(spread*spread));
+            if(her(k,deep))hers+=t;else rest+=t;
+        }
+        float cover=hers.w/(hers.w+rest.w);
+        if(cover>0.){
+            // Loose hair and gold thread are finer than a pixel; half of the
+            // smoothing goes to them.
+            vec3 front=hers.rgb/hers.w;
+            if(own_){
+                // A dark speck between lighter ones is a hair that fell
+                // between two samples.
+                vec3 one=min(texelFetch(source,at,0).rgb,vec3(8.)),others=(hers.rgb-one)/max(hers.w-1.,.01);
+                float speck=smoothstep(.75,.45,dot(one,vec3(1.))/max(dot(others,vec3(1.)),1e-4));
+                front=mix(mix(one,front,.5),others,speck*.85*step(1.5,hers.w));
+            }
+            // Haze between the lens and the walker would turn her black to grey,
+            // so most of it is held back. Mist still laps at her hem.
+            float hold=.25+.5*smoothstep(.1,1.,q.z-body.z);
+            front=front*mix(a.a,1.,hold)+a.rgb*(1.-hold);
+            // Light from behind creeps a little way round the edge.
+            vec4 wrap=vec4(0.);
+            float wide=clamp(.045/px,4.,18.);
+            for(int i=0;i<10;i++){
+                float r=sqrt((float(i)+.5)/10.)*wide,t=float(i)*2.39996;
+                ivec2 k=at+ivec2(r*vec2(cos(t),sin(t)));
+                if(!her(k,deep))wrap+=vec4(min(texelFetch(source,k,0).rgb*a.a+a.rgb,vec3(2.)),1.);
+            }
+            front+=wrap.rgb*.1*(wrap.w*.1)*.55;
+            vec3 back=own_&&rest.w>0.?rest.rgb/rest.w*a.a+a.rgb:c;
+            c=mix(back,front,cover);
+        }
+    }
     pixel=vec4(min(c,vec3(60.)),1.);
 }`;
 
@@ -1650,10 +1828,29 @@ void main(){
     vec3 d=face==0?vec3(1.,-q.y,-q.x):face==1?vec3(-1.,-q.y,q.x):face==2?vec3(q.x,1.,q.y):face==3?vec3(q.x,-1.,-q.y):face==4?vec3(q.x,-q.y,1.):vec3(-q.x,-q.y,-1.);
     pixel=textureLod(source,d,level);
 }`;
+// Bright lamps smear sideways in an old wide lens. Two passes, the second one
+// with long strides.
+const streakFragment = `
+in vec2 uv;
+uniform sampler2D source;
+uniform float stride,least;
+out vec4 pixel;
+void main(){
+    vec3 sum=vec3(0.);
+    float all=0.;
+    for(int i=-6;i<=6;i++){
+        float w=exp(-abs(float(i))*.36);
+        vec3 c=textureLod(source,uv+vec2(stride*float(i),0.),0.).rgb;
+        float v=max(c.r,max(c.g,c.b));
+        sum+=c*(max(0.,v-least)/max(v,1e-4))*w;
+        all+=w;
+    }
+    pixel=vec4(sum/all,1.);
+}`;
 const gradeFragment = `
 in vec2 uv;
-uniform sampler2D source,bloom;
-uniform float exposure,glowing;
+uniform sampler2D source,bloom,streaks;
+uniform float exposure,glowing,noir,flare;
 out vec4 pixel;
 vec3 film(vec3 x){
     // A long toe and a soft shoulder.
@@ -1667,19 +1864,30 @@ void main(){
     vec3 c=vec3(texture(source,uv+shift).r,texture(source,uv).g,texture(source,uv-shift).b);
     vec3 b=texture(bloom,uv).rgb*glowing;
     c=mix(c,b*.23,.07)+b*.016;
+    // Light that went through the film came back off its base as a red rim.
+    c+=vec3(1.,.27,.07)*max(0.,dot(b,vec3(.3,.5,.2))-.5)*.02*flare;
+    vec3 streak=texture(streaks,uv).rgb;
+    c+=mix(streak,vec3(dot(streak,vec3(.33)))*vec3(.8,.95,1.15),.35)*.5*flare;
     c*=exposure*(1.-.95*r);
     float v=dot(c,vec3(.25,.6,.15));
     // Silver-rich shadows drained of colour, lamplight left alone.
     float dark=1.-smoothstep(0.,.22,v);
     c=mix(c,v*vec3(.72,1.06,.98),dark*.5);
+    float gold=smoothstep(.72,.88,(c.r-c.b)/(c.r+c.b+1e-4))*smoothstep(.03,.2,v);
     // Tungsten on old stock: yellow leaning to green, reds kept.
     float warm=clamp((c.r-c.b)/(c.r+c.b+1e-4),0.,1.)*clamp(c.g/(c.r+1e-4)*1.9-.35,0.,1.);
-    c=mix(c,vec3(dot(c,vec3(.5,.42,.08)))*vec3(1.02,.93,.52),warm*.42);
+    c=mix(c,vec3(dot(c,vec3(.5,.42,.08)))*vec3(1.02,.93,.52),warm*(.42-.3*gold));
+    // Noir: silver, except for what is truly red and a little of the lamplight.
+    float grey=dot(c,vec3(.32,.55,.13)),most=max(c.g,c.b);
+    float keep=max(smoothstep(.45,.78,(c.r-most)/(c.r+1e-4)),max(.8*gold,.45*warm*smoothstep(.12,.8,grey)));
+    c=mix(c,grey*vec3(.985,1.,1.02),noir*.92*(1.-keep));
     c=max(vec3(0.),(c-.0016)*1.06);
     // Clipped lamps keep some of their colour instead of burning to white.
     float top=max(c.r,max(c.g,c.b));
     c=mix(film(c),film(vec3(top))*pow(c/max(top,1e-4),vec3(.8)),.65*smoothstep(.45,1.6,top));
     c=pow(c,vec3(.4545));
+    // Printed on hard paper.
+    c=mix(c,c*c*(3.-2.*c),noir*.4);
     pixel=vec4(c,dot(c,vec3(.3,.59,.11)));
 }`;
 const finishFragment = `
@@ -1740,26 +1948,44 @@ void main(){
 // ------------------------------------------------------------ the walker
 
 const maskFragment = `
-out vec4 pixel;
-void main(){pixel=vec4(1.);}`;
-// The shadow is a picture of the walker taken from the brightest lamp, laid
-// over whatever the camera sees behind it.
+void main(){}`;
+// Every lamp near her has a picture of her, taken from where it hangs. What the
+// camera sees is held against those pictures and against the lamp's view of the
+// city, so her shadow is as long as the light is low, and climbs walls.
 const shadeVertex = `
 uniform vec4 stand;
 ${view}
 void main(){
     int i=gl_VertexID;
     vec3 c=vec3[14](vec3(-1,1,1),vec3(1,1,1),vec3(-1,-1,1),vec3(1,-1,1),vec3(1,-1,-1),vec3(1,1,1),vec3(1,1,-1),vec3(-1,1,1),vec3(-1,1,-1),vec3(-1,-1,1),vec3(-1,-1,-1),vec3(1,-1,-1),vec3(-1,1,-1),vec3(1,1,-1))[i];
-    gl_Position=clip*vec4(stand.xyz+c*vec3(3.4,3.4,2.3),1.);
+    gl_Position=clip*vec4(stand.xyz+vec3(0.,0.,1.)+c*vec3(11.,11.,5.),1.);
 }`;
+const portrait = `
+#define TILES 4
+uniform highp sampler2DArrayShadow poses;
+uniform mat4 poser[TILES];
+/** How much of a lamp's light she keeps from a point. */
+float blocked(int tile,vec3 p,float soft,float bias,float turn){
+    vec4 q=poser[tile]*vec4(p,1.);
+    if(q.w<=.05)return 0.;
+    vec2 uv=q.xy/q.w*.5+.5;
+    if(uv!=clamp(uv,-.05,1.05))return 0.;
+    float near=.5*(q.w-q.z),ref=1.-near/max(near,q.w-bias),open=0.;
+    for(int i=0;i<10;i++)open+=texture(poses,vec4(uv+around_(i,10.,turn)*soft,float(tile),ref));
+    return 1.-open*.1;
+}
+`;
 const shadeFragment = `
-uniform sampler2D depths,normals,mask;
-uniform mat4 shadow;
-uniform vec4 stand,sun;   // direction to the lamp. w: strength
+uniform sampler2D depths,normals,lights;
+uniform vec4 stand;
 uniform vec2 ring;        // height of the floor, strength
+uniform vec4 casters[4];  // a lamp. w: how far it reaches, 0 for none
+uniform vec4 castHue[4];  // w: its slot, plus how far to trust that, plus 8 when the bake does not know it
 out vec4 pixel;
 ${view}
 ${dither}
+${lamplight}
+${portrait}
 /** A ring on the ground marks the player and points the way they face. */
 float circle(vec2 q,float px){
     float size_=max(.56,px*9.),line=max(.066,px*2.6),r=length(q);
@@ -1782,21 +2008,30 @@ void main(){
         }
     }
     float keep=1.;
-    if(abs(rel.z)<2.2&&dot(rel.xy,rel.xy)<12.){
-        // How far the light has travelled past the body softens the edge.
-        float past=max(0.,-dot(rel-vec3(0.,0.,.9),sun.xyz));
-        vec4 s=shadow*vec4(p,1.);
-        vec2 uv=s.xy*.5+.5;
-        float dark=0.,spread=.006+.02*past,turn=grain()*6.283;
-        for(int i=0;i<12;i++){
-            float r=sqrt((float(i)+.5)/12.),t=float(i)*2.39996+turn;
-            dark+=textureLod(mask,uv+spread*r*vec2(cos(t),sin(t)),0.).r;
+    float off=length(rel.xy);
+    if(off<11.){
+        float turn=grain()*6.2832,lost=0.,E=(exp2(texelFetch(lights,at,0).r*10.2)-1.)*.015625;
+        for(int i=0;i<TILES;i++){
+            if(casters[i].w<=0.)continue;
+            vec3 v=p-casters[i].xyz;
+            float D=dot(castHue[i].rgb,vec3(.25,.6,.15))*falls(v,n,casters[i].w);
+            if(D<=0.)continue;
+            bool loose=castHue[i].w>=8.;
+            float code=castHue[i].w-(loose?8.:0.),trust=fract(code);
+            if(!loose&&D<E*.02)continue;
+            // The farther behind her, the softer the edge.
+            float past=max(0.,length(v)-distance(casters[i].xyz,stand.xyz+vec3(0.,0.,1.)));
+            float dark=blocked(i,lift(p,n,casters[i].xyz),.0025+.007*past,.02,turn);
+            if(dark<=0.&&!loose)continue;
+            D*=trust*reaches(int(code),lift(p,n,casters[i].xyz)-casters[i].xyz,.03);
+            if(loose)E+=D;
+            else D*=1.+KEY;
+            lost+=D*dark;
         }
-        dark*=sun.w/12.*smoothstep(-.9,.1,-dot(rel,sun.xyz))*smoothstep(-.05,.25,dot(n,sun.xyz));
-        dark*=1.-smoothstep(1.8,3.3,length(rel.xy));
+        keep-=min(.94,1.2*lost/max(E,1e-4))*(1.-smoothstep(7.,11.,off));
         // Feet press the light out from under them, wherever it comes from.
         float touch=exp(-dot(rel.xy,rel.xy)*9.)*smoothstep(.5,.0,abs(rel.z))*max(0.,n.z)*.55;
-        keep=(1.-dark)*(1.-touch);
+        keep*=1.-touch;
     }
     if(mark<=0.&&keep>=1.)discard;
     pixel=vec4(vec3(1.,.88,.58)*mark*ring.y,1.-keep*(1.-mark*.6));

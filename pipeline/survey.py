@@ -4,6 +4,8 @@ reachable from Market Walk without a gap, a locked level or a jump."""
 from collections import deque
 from math import atan2, floor, pi
 
+import numpy as np
+
 import mesh
 
 STEP = 0.3
@@ -125,6 +127,38 @@ def survey(x=-0.19, y=-1.65, z=0):
         if not any((q[0] - px) ** 2 + (q[1] - py) ** 2 < 0.5 and abs(q[2] - pz) < 0.8 for q in near):
             orphans.append([round(v, 1) for v in (px, py, pz)])
     return lost, orphans, reached
+
+
+def tram_path(track, rails, floor_):
+    """Sweep the outline of the train round its ring. Lists what stands in the
+    way, and where a rail is missing under the wheels."""
+    faces = np.array([f[:4] for f in mesh.faces], float)
+    faces[..., :2] -= mesh.CENTER[:2]
+    train = np.zeros(len(faces), bool)
+    for start, stop, kind in mesh.sections:
+        train[start:stop] |= kind == 3
+    r = np.hypot(faces[..., 0], faces[..., 1])
+    reach = np.linalg.norm(np.ptp(faces, axis=1), axis=1)
+    near = ~train & (r.min(1) - reach < track + 1.25) & (r.max(1) + reach > track - 1.2)
+    near &= (faces[..., 2].max(1) > floor_ - 0.1) & (faces[..., 2].min(1) < floor_ + 2.85)
+    wrong, found = set(), [set() for _ in rails]
+    for a, b, c, d in faces[near]:
+        n = [min(300, 2 + int(max(np.linalg.norm(p), np.linalg.norm(q)) / 0.05)) for p, q in ((b - a, c - d), (d - a, c - b))]
+        u, v = np.linspace(0, 1, n[0])[:, None, None], np.linspace(0, 1, n[1])[None, :, None]
+        p = (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + c * u) * v
+        r, h = np.hypot(p[..., 0], p[..., 1]), p[..., 2] - floor_
+        turn = np.degrees(np.arctan2(-p[..., 0], p[..., 1])) % 360
+        hit = (r > track - 1.2) & (r < track + 1.25) & (h > 0.09) & (h < 2.85)
+        if hit.any():
+            wrong.add(f"something at {turn[hit][0]:.0f} degrees, {h[hit].min():.1f} m up")
+        for rail, seen in zip(rails, found):
+            on = (abs(r - rail) < 0.04) & (h > -0.008) & (h < 0.02)
+            seen.update(turn[on].astype(int).tolist())
+    for rail, seen in zip(rails, found):
+        if len(seen) < 360:
+            wrong.add(f"no rail at radius {rail:.2f} for {360 - len(seen)} of 360 degrees")
+    print("tram line", "blocked" if wrong else "clear, with rails all the way round")
+    return sorted(wrong)[:12]
 
 
 if __name__ == "__main__":

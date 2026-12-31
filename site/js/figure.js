@@ -199,12 +199,31 @@ async function loadFigure(blob) {
       }
     }
   }
-  /** Bend one leg so its ankle ends `rise` metres higher than animated. */
-  function plant(side, rise) {
+  /** Turn a joint and all it carries about an upright axis. */
+  function twist(j, by) {
+    const c = Math.cos(by), s = Math.sin(by), [px, py] = spot(j);
+    for (const i of family[j])
+      for (let col = 0; col < 4; col++) {
+        const o = i * 12 + col, x = world[o] - (col === 3 ? px : 0), y = world[o + 4] - (col === 3 ? py : 0);
+        world[o] = c * x + s * y + (col === 3 ? px : 0);
+        world[o + 4] = c * y - s * x + (col === 3 ? py : 0);
+      }
+  }
+  /** Bend one leg so its ankle ends `by` away from where it was animated, with
+   * the foot turned by `turn`. Returns how far it fell short. */
+  function plant(side, by, turn = 0) {
     const thigh = id["thigh_" + side], calf = id["calf_" + side], foot = id["foot_" + side],
       hip = spot(thigh), knee = spot(calf), ankle = spot(foot);
     const flat = world.slice(foot * 12, foot * 12 + 12);
-    const goal = [ankle[0], ankle[1], ankle[2] + rise];
+    if (turn) {
+      const c = Math.cos(turn), s = Math.sin(turn);
+      for (let col = 0; col < 3; col++) {
+        const x = flat[col], y = flat[4 + col];
+        flat[col] = c * x + s * y;
+        flat[4 + col] = c * y - s * x;
+      }
+    }
+    const goal = ankle.map((v, i) => v + by[i]);
     const a = size3(minus(knee, hip)), b = size3(minus(ankle, knee)),
       to = minus(goal, hip),
       d = Math.min(a + b - 0.002, size3(to));
@@ -232,6 +251,7 @@ async function loadFigure(blob) {
           world[o + r * 4 + col] = flat[r * 4] * f[0] + flat[r * 4 + 1] * f[1] + flat[r * 4 + 2] * f[2] + off[r];
       }
     }
+    return Math.max(0, l - d);
   }
   function sink(dz) {
     for (let j = 0; j < J; j++) world[j * 12 + 11] += dz;
@@ -249,5 +269,5 @@ async function loadFigure(blob) {
     }
     return bones;
   }
-  return { mesh, clips, joints: J, id, bones, world, clear, mix, settle, overlay, chain, spot, plant, sink, skin };
+  return { mesh, clips, joints: J, id, bones, world, clear, mix, settle, overlay, chain, spot, plant, twist, sink, skin };
 }

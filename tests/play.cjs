@@ -40,6 +40,38 @@ const parts = {
     await wait(900);
     const other = await get(() => state.pitch * 57.2958);
     check("holding the right button orbits", turned > 0.4, turned.toFixed(2));
+    // In the open, so that no wall bends her way.
+    await get(() => { const a = Math.PI / 3 + 0.35; settle(7.85 - 51 * Math.sin(a), 11.55 + 51 * Math.cos(a), 3.16); state.yaw = Math.PI / 2 - a; aim(0); });
+    const way = () => get(() => Math.atan2(me.vx, me.vy));
+    const bend = (p, q) => Math.abs(Math.atan2(Math.sin(p - q), Math.cos(p - q)));
+    await page.mouse.move(640, 300);
+    await page.keyboard.down("w");
+    await wait(700);
+    const straight = await way(), before = await get(() => state.yaw);
+    await page.mouse.down();
+    await page.mouse.move(840, 300, { steps: 6 });
+    await wait(300);
+    const aside = await way(), looked = (await get(() => state.yaw)) - before;
+    await page.mouse.up();
+    await wait(200);
+    const kept = await way();
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(850, 300, { steps: 3 });
+    await wait(700);
+    const steered = await way(), camera = await get(() => state.yaw);
+    await page.mouse.up({ button: "right" });
+    await page.keyboard.up("w");
+    check("left drag looks around and keeps her course", looked > 0.4 && bend(aside, straight) < 0.03 && bend(kept, straight) < 0.03, `camera ${looked.toFixed(2)}, course ${bend(kept, straight).toFixed(3)}`);
+    check("right drag steers", bend(steered, straight) > 0.4 && bend(steered, camera) < 0.05, `${bend(steered, straight).toFixed(2)}, off camera ${bend(steered, camera).toFixed(3)}`);
+    await wait(600);
+    // On the way down a stair the last level floor is above her. The hem must not wait up there.
+    const hem = await get(() => {
+      const cloth = createDrape(drawing.rig), f = { ...me.pose(), ground: undefined, floor: me.z + 1.5 };
+      let last;
+      for (let i = 0; i < 60; i++) last = cloth(f, 1 / 60);
+      return Math.max(...Array.from({ length: 32 }, (_, j) => last[(15 * 32 + j) * 4 + 2]));
+    });
+    check("her skirt hangs to her feet on a stair", hem < 0.35, `${(hem * 100).toFixed(0)} cm`);
     check("tilt stays within 30 to 60", [one, other].every((p) => -p > 29.9 && -p < 60.1), `${-one.toFixed(1)} and ${-other.toFixed(1)}`);
     for (let i = 0; i < 25; i++) await page.mouse.wheel(0, -400);
     await wait(700);

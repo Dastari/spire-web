@@ -56,8 +56,12 @@ function createWalker(rig, ground) {
   };
   let phase = 0, clock = 0, low = 0, lampK = 0, formal = 0, pace = 0,
     lead = 0;
-  const feet = { l: 0, r: 0 },
-    down = { l: true, r: true };
+  // Where each foot is held in the world while it bears weight. `k`: how much
+  // of the hold is left, `z`: the floor under it, `lift`: a small step's arc.
+  const leg = () => ({ held: false, down: true, x: 0, y: 0, yaw: 0, k: 0, ox: 0, oy: 0, oa: 0, z: null, step: 0 });
+  const feet = { l: leg(), r: leg() };
+  let gaze = 0, lastX = 0, lastY = 0;
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   let now = null;      // the action in charge
   const fading = [];   // earlier ones on their way out
   const length = (name) => clips[name]?.length ?? 0.5;
@@ -201,7 +205,7 @@ function createWalker(rig, ground) {
         stride += weights[i] * v * length(name);
         sum += weights[i];
       });
-      const creep = 0.75 * length("Crouch_Fwd_Loop") * 1.35;
+      const creep = 0.718 * length("Crouch_Fwd_Loop");
       stride = (sum ? stride / sum : 1.3) * (1 - low) + creep * low;
       phase = (phase + (pace * dt) / stride) % 1;
       const up = base * (1 - low), down = base * low;
@@ -219,33 +223,22 @@ function createWalker(rig, ground) {
     rig.overlay("Idle_Torch_Loop", clock % length("Idle_Torch_Loop"), lampK * (1 - 0.9 * taken));
     rig.chain();
 
-    // ---------------------------------------------------------- the feet
-    const free = w.airborne || w.seat ? 0 : Math.max(0, 1 - taken * 1.2),
-      c = Math.cos(w.yaw), s = Math.sin(w.yaw);
-    let drop = 0;
-    for (const side of ["l", "r"]) {
-      const f = rig.spot(rig.id["ball_" + side]),
-        h = free ? ground(w.x + c * f[0] + s * f[1], w.y - s * f[0] + c * f[1], w.ground) : null,
-        lifted = f[2] - 0.015; // the ball of a resting foot
-      // A foot is heard when it comes down.
-      if (lifted > 0.075) down[side] = false;
-      else if (lifted < 0.045 && !down[side]) {
-        down[side] = true;
-        if (w.speed > 0.3 && free > 0.5) w.heard?.("step");
-      }
-      const to = h === null ? 0 : Math.max(-0.32, Math.min(0.32, h - w.ground));
-      feet[side] = ease(feet[side], to * free, 16);
-      drop = Math.min(drop, feet[side]);
+    // ---------------------------------------------------------- the gaze
+    // Head, neck and chest share a look to where the player looks.
+    const calm = Math.max(0, 1 - taken * 1.4),
+      wanted = wrap((w.look ?? w.yaw) - w.yaw),
+      seen = Math.abs(wanted) < 2 ? Math.max(-1, Math.min(1, wanted)) : 0;
+    gaze = ease(gaze, seen * calm * (w.speed > 0.1 ? 0.4 : 0.7), 3.2);
+    if (Math.abs(gaze) > 0.004) {
+      rig.twist(rig.id.spine_03, gaze * 0.18);
+      rig.twist(rig.id.neck_01, gaze * 0.34);
+      rig.twist(rig.id.Head, gaze * 0.48);
     }
-    lead = ease(lead, drop, 14);
-    if (Math.abs(lead) > 0.002) rig.sink(lead);
-    for (const side of ["l", "r"]) {
-      const rise = feet[side] - lead;
-      if (Math.abs(rise) > 0.004) rig.plant(side, rise);
-    }
+    stand(dt, w.airborne || w.seat ? 0 : Math.max(0, 1 - taken * 1.2), ease);
+
     // The lamp hangs from the raised hand.
     if (lampK > 0.05) {
-      const h = rig.spot(rig.id.middle_01_r);
+      const h = rig.spot(rig.id.middle_01_r), c = Math.cos(w.yaw), s = Math.sin(w.yaw);
       const flicker = 0.93 + 0.05 * Math.sin(clock * 23) + 0.03 * Math.sin(clock * 41 + 1);
       w.torch = [
         w.x + c * h[0] + s * (h[1] + 0.06),
@@ -256,12 +249,98 @@ function createWalker(rig, ground) {
     } else w.torch = null;
     rig.skin();
   }
+  /**
+   * Legs that stand. A foot that comes down is held to its spot on the floor
+   * until the stride lifts it, whatever the body does above it. In the air it
+   * clears the stair ahead. Hips sink to whichever foot stands lower.
+   */
+  function stand(dt, free, ease) {
+    const c = Math.cos(w.yaw), s = Math.sin(w.yaw),
+      out = (f) => [w.x + c * f[0] + s * f[1], w.y - s * f[0] + c * f[1]],
+      vx = (w.x - lastX) / dt, vy = (w.y - lastY) / dt,
+      // Moved by something else than legs: a lift, a tram, a jump on the map.
+      thrown = Math.hypot(w.x - lastX, w.y - lastY) > 0.5;
+    lastX = w.x;
+    lastY = w.y;
+    // At a run contact is too short to hold on to.
+    const grip = free * Math.max(0, Math.min(1, (4.6 - pace) / 2)),
+      still = w.speed < 0.05 && pace < 0.15;
+    let drop = 0;
+    const plans = [];
+    for (const side of ["l", "r"]) {
+      const f = feet[side], other = feet[side === "l" ? "r" : "l"],
+        ankle = rig.spot(rig.id["foot_" + side]), ball = rig.spot(rig.id["ball_" + side]),
+        [ax, ay] = out(ankle), [bx, by] = out(ball),
+        lifted = ball[2] - 0.015; // the ball of a resting foot
+      // A foot is heard when it comes down.
+      if (lifted > 0.075) f.down = false;
+      else if (lifted < 0.045 && !f.down) {
+        f.down = true;
+        if (w.speed > 0.3 && free > 0.5) w.heard?.("step");
+      }
+      if (thrown || free < 0.05) Object.assign(f, { held: false, k: 0, step: 0, z: null });
+      // ------------------------------------------- hold on, or let go
+      // The ball of the foot is what stays put. The heel rolls off over it.
+      const bearing = lifted < 0.03;
+      if (!f.held && bearing && grip > 0.05 && (f.step ? f.k <= 0.02 : f.k < 0.5)) {
+        // It comes down where the leg has it now, leftovers included.
+        const k = f.k * f.k * (3 - 2 * f.k);
+        Object.assign(f, { held: true, x: bx + f.ox * k, y: by + f.oy * k, yaw: w.yaw + f.oa * k, k: 1, step: 0 });
+      }
+      if (f.held) {
+        f.ox = f.x - bx;
+        f.oy = f.y - by;
+        f.oa = wrap(f.yaw - w.yaw);
+        const stray = Math.hypot(f.ox, f.oy);
+        if (!bearing || grip <= 0.05 || stray > (still ? 0.13 : 0.2) || Math.abs(f.oa) > 0.6) {
+          // Turning on the spot she lifts one foot after the other.
+          if (!still || !other.step) {
+            f.held = false;
+            f.step = still ? 1 : 0;
+          }
+        }
+      }
+      if (!f.held) {
+        f.k = Math.max(0, f.k - dt * (f.step ? 4 : 5.5));
+        f.step = f.step && f.k > 0 ? f.k : 0;
+      }
+      const k = f.held ? 1 : f.k * f.k * (3 - 2 * f.k),
+        ox = f.ox * k * grip, oy = f.oy * k * grip;
+      // ------------------------------------------- the floor below
+      const at = (x, y) => (free ? ground(x + ox, y + oy, w.ground) : null) ?? w.ground,
+        toe = at(bx, by), heel = at(ax, ay);
+      let floor = lifted < 0.05 ? toe : Math.max(toe, heel);
+      // On its way up a stair it rises before it reaches the step.
+      if (!f.held && w.speed > 0.2) {
+        const early = Math.min(0.13, 0.26 / w.speed);
+        floor = Math.max(floor, at(bx + vx * early, by + vy * early));
+      }
+      floor = w.ground + Math.max(-0.34, Math.min(0.34, floor - w.ground));
+      f.z = f.z === null ? w.z : ease(f.z, floor, f.held ? 26 : 17);
+      const rise = (f.z - w.z) * free + (f.step ? Math.sin(Math.PI * f.step) * 0.045 : 0);
+      drop = Math.min(drop, rise);
+      // Back from the street to the body's own directions. The foot turns
+      // about the ankle, so the ankle moves for the ball to stay.
+      const turn = f.oa * k * grip, ct = Math.cos(turn), st = Math.sin(turn),
+        fx = ball[0] - ankle[0], fy = ball[1] - ankle[1];
+      plans.push([
+        side, c * ox - s * oy + fx - (ct * fx + st * fy), s * ox + c * oy + fy - (ct * fy - st * fx), rise, turn, f,
+      ]);
+    }
+    lead = ease(lead, drop, 14);
+    if (Math.abs(lead) > 0.001) rig.sink(lead);
+    for (const [side, x, y, rise, turn, f] of plans) {
+      if (Math.abs(rise - lead) + Math.abs(x) + Math.abs(y) + Math.abs(turn) < 0.002) continue;
+      // A leg stretched to its end lets go.
+      if (rig.plant(side, [x, y, rise - lead], turn) > 0.05 && f.held) f.held = false;
+    }
+  }
   /** What the renderer needs. */
   const pose = (ghost) =>
     rig && {
       x: w.x, y: w.y, z: w.z + w.hop, yaw: w.yaw,
       bones: rig.bones, torch: w.torch, flame: w.flame,
-      base: w.z, floor: w.floor, ghost,
+      base: w.z, floor: w.floor, ground, ghost,
     };
   const busy = () => !!now && !now.free;
   return Object.assign(w, { play, release, jump, roll, drift, update, pose, busy, finish });

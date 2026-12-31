@@ -6,7 +6,7 @@ from gardens import terraces
 from ward import *
 from works import power, waterfront
 from warrens import inner_city
-from survey import survey
+from survey import survey, tram_path
 
 
 def deck(x1, y1, x2, y2, z=0):
@@ -125,16 +125,16 @@ def build():
         (13.52, 18, 0),
         (2.26, 14.76, -2.1),
         (7.8, 20, -2.1),
-        (-9.2, 15, -2.1),
+        (-9.2, 16.1, -2.1),
     ]:
         lantern(x, y, z, 6.1, True)
     for x, y in [
         (-3.5, -4),
-        (-3.66, 7.64),
-        (1.73, 9.3),
+        (-2.36, 7.84),
+        (2.43, 7.6),
         (3.12, 21.9),
-        (-8.4, 15.5),
-        (16.4, 2.71),
+        (-8.4, 16.4),
+        (14.3, 2.7),
         (16.4, 17),
     ]:
         with group(x, y, 0 if x > -4 and y < 20 else -2.1, rand(-0.24, 0.24)):
@@ -143,10 +143,7 @@ def build():
             block(0.12, -0.71, 0.72, 0.61)
             if random() < 0.6:
                 crate(0.16, -0.69, 0.56, 0.58, 0.48, 0.49)
-    # Tram guide rails and seams in the wet stone
-    for x in [-1.47, 0.04]:
-        box(x, 0.35, 0.002, 0.076, 19.22, 0.012, steel)
-        box(x - 0.076, 0.35, 0.002, 0.049, 19.22, 0.006, dark)
+    # Grated gutters along both sides of Market Walk
     for x in [-3.08, 1.77]:
         box(x, 0.35, 0, 0.22, 19.24, 0.021, dark)
         for i in range(170):
@@ -298,6 +295,9 @@ def main():
     lost, orphans, _ = survey()
     if lost or orphans:
         raise SystemExit(f"Unreachable: {lost[:12]} {orphans[:12]}")
+    line = tram_path(TRACK, RAILS, PROMENADE)
+    if line:
+        raise SystemExit(f"The tram line is not clear: {line}")
     pack(lids, int(sys.argv[1]) if len(sys.argv) > 1 else 48)
 
 

@@ -1,0 +1,32 @@
+Lowtown | Footstep recordings
+
+All four recordings are dedicated to the public domain under CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The only derived file is steps.mp3. The slot numbers below start at zero.
+All recordings were trimmed, filtered, level matched, faded and converted
+to mono. The source files are Freesound's public MP3 previews.
+
+00–07  Stone and brick
+Footsteps High Heels - Pavement, walk & run
+Vrymaa (footsteps performed by Françoise) | CC0 1.0
+https://freesound.org/people/Vrymaa/sounds/753290/
+753290_13973196-hq.mp3
+
+08–15  Timber
+Footsteps High Heels - Hardwood, walk & run
+Vrymaa (footsteps performed by Françoise) | CC0 1.0
+https://freesound.org/people/Vrymaa/sounds/753292/
+753292_13973196-hq.mp3
+
+16–23  Metal
+footsteps boots metal 2.wav
+alec_mackay | CC0 1.0
+https://freesound.org/people/alec_mackay/sounds/463666/
+463666_6551032-hq.mp3 (excerpt from the first 30 seconds)
+
+24–31  Water layer on wet ground
+Footsteps, barefoot on wet tile.wav
+SpliceSound | CC0 1.0
+https://freesound.org/people/SpliceSound/sounds/338106/
+338106_1480854-hq.mp3

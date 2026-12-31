@@ -188,7 +188,9 @@ function createDrape(rig) {
         goal[o] = x;
         goal[o + 1] = y;
         goal[o + 2] = path[j + 2] + side * rz + front * fz + dz * bias;
-        let floor = (f.floor ?? f.base ?? f.z) - f.z;
+        // The ground under her feet. f.floor is the last level floor, which on
+        // the way down a stair is far above her.
+        let floor = (f.base ?? f.z) - f.z;
         if (k === H - 1 && f.ground) {
           const h = f.ground(
             f.x + c * x + s * y,
@@ -196,7 +198,7 @@ function createDrape(rig) {
             f.base,
             0.45,
           );
-          if (h !== null) floor = h - f.z;
+          if (h !== null) floor = Math.min(h, f.base + 0.2) - f.z;
         }
         goal[o + 3] = floor + 0.029;
       }
@@ -273,6 +275,127 @@ function createDrape(rig) {
       }
     }
   }
+  // Six guide curves share the two former temple rows. Recover their rest
+  // centres from the mesh once, so a change of haircut needs no JS coordinates.
+  const locks = new Float32Array(60 * 4),
+    lastPoint = new Float64Array(60 * 3),
+    speed = new Float32Array(60 * 3);
+  const { position, detail } = rig.mesh;
+  for (let i = 0; i < detail.length; i += 4) {
+    const tag = detail[i + 3] / 4096,
+      side = Math.floor(tag);
+    if (side !== 2 && side !== 3) continue;
+    const u = (detail[i + 1] * 9) / 65535;
+    if (Math.abs(u - Math.round(u)) > 0.01) continue;
+    const q =
+      ((side - 2) * 30 + Math.round((tag - side) * 4) * 10 + Math.round(u)) * 4;
+    for (let d = 0; d < 3; d++) locks[q + d] += position[i + d] / 8192;
+    locks[q + 3]++;
+  }
+  for (let i = 0; i < locks.length; i += 4) {
+    for (let d = 0; d < 3; d++) locks[i + d] /= Math.max(1, locks[i + 3]);
+  }
+  // Sample each point in world space. This includes head motion even if
+  // the walker is rooted. Express inertia in the figure's rotating frame.
+  function trackHair(f, dt, reset) {
+    const c = Math.cos(f.yaw),
+      s = Math.sin(f.yaw);
+    for (let j = 0; j < 60; j++) {
+      const q = j * 4,
+        o = (18 * W + (j >= 30 ? 2 : 0) + j) * 4;
+      const x = locks[q],
+        y = locks[q + 1],
+        z = locks[q + 2];
+      for (let d = 0; d < 3; d++) {
+        const b = 72 + 4 * d;
+        goal[o + d] =
+          bones[b] * x + bones[b + 1] * y + bones[b + 2] * z + bones[b + 3];
+      }
+      for (let d = 0; d < 3; d++) {
+        const p =
+          d === 0
+            ? f.x + c * goal[o] + s * goal[o + 1]
+            : d === 1
+              ? f.y - s * goal[o] + c * goal[o + 1]
+              : f.z + goal[o + 2];
+        const i = j * 3 + d,
+          v = reset ? 0 : (p - lastPoint[i]) / dt;
+        lastPoint[i] = p;
+        acceleration[j * 3 + d] = Math.max(
+          -42,
+          Math.min(42, (v - speed[i]) / dt),
+        );
+        speed[i] = v;
+      }
+      const i = j * 3;
+      const ax = acceleration[i],
+        ay = acceleration[i + 1];
+      acceleration[i] = c * ax - s * ay;
+      acceleration[i + 1] = s * ax + c * ay;
+    }
+  }
+  const acceleration = new Float32Array(180);
+  function moveHair(windX, windY, reset) {
+    for (let j = 0; j < 60; j++) {
+      const k = j % 10,
+        t = k / 9,
+        family = Math.floor(j / 10) % 3;
+      const o = (18 * W + j + (j >= 30 ? 2 : 0)) * 4;
+      const breeze = (1 + 0.27 * Math.sin(time * 3.2 + family * 2 + t)) * t;
+      for (let d = 0; d < 3; d++) {
+        const i = o + d,
+          x = current[i];
+        const force =
+          (d === 0 ? windX : d === 1 ? windY : 0) * breeze * 1.7 -
+          acceleration[3 * j + d] * step * step * t * 0.62;
+        current[i] =
+          reset || !k
+            ? 0
+            : (x + 0.86 * (x - previous[i]) + force) *
+              (0.76 + 0.18 * t + 0.012 * family);
+        previous[i] = reset ? 0 : x;
+      }
+      if (!k) continue;
+      // Bound curvature relative to the original curl, then project each
+      // segment onto its rest length. Roots never move off the hairline.
+      limit(o, o - 4, 0.0015 + 0.006 * t);
+
+      const x = goal[o] - goal[o - 4],
+        y = goal[o + 1] - goal[o - 3],
+        z = goal[o + 2] - goal[o - 2];
+      const a = x + current[o] - current[o - 4],
+        b = y + current[o + 1] - current[o - 3],
+        c = z + current[o + 2] - current[o - 2];
+      const scale =
+        Math.sqrt((x * x + y * y + z * z) / (a * a + b * b + c * c + 1e-12)) -
+        1;
+      current[o] += a * scale;
+      current[o + 1] += b * scale;
+      current[o + 2] += c * scale;
+      // Resolve the cheek and collar in head space. Keep the offset
+      // outside a tapered cross-section while allowing the curl to slide.
+      const q = j * 4,
+        dx = current[o],
+        dy = current[o + 1],
+        dz = current[o + 2];
+      const px = locks[q] + bones[72] * dx + bones[76] * dy + bones[80] * dz;
+      const py =
+        locks[q + 1] + bones[73] * dx + bones[77] * dy + bones[81] * dz;
+      const pz =
+        locks[q + 2] + bones[74] * dx + bones[78] * dy + bones[82] * dz;
+      const cheek = Math.max(0, Math.min(1, (py - 1.55) * 16));
+      const rx = 0.06 + 0.021 * cheek,
+        rz = 0.063 + 0.042 * cheek;
+      const r2 = (px * px) / (rx * rx) + (pz * pz) / (rz * rz);
+      if (r2 < 1) {
+        const push =
+          (1 / Math.sqrt(Math.max(1e-8, r2)) - 1) * Math.min(1, k * 0.5);
+        for (let d = 0; d < 3; d++)
+          current[o + d] +=
+            push * (px * bones[72 + d * 4] + pz * bones[74 + d * 4]);
+      }
+    }
+  }
   function advance(f, vx, vy, vz, turn, reset) {
     // Match the phase of the gust travelling over the washing lines.
     // Transform the street wind into the wearer's coordinate frame.
@@ -341,20 +464,14 @@ function createDrape(rig) {
       }
     }
     outer(vx, vy, vz, turn, windX, windY, reset);
-    // Loose pieces have a pinned root and eight independent strand
+    moveHair(windX, windY, reset);
+    // Loose pieces have a pinned root and independent strand
     // constraints in local coordinates. The last three lie over the skirt.
     for (let strand = 1; strand <= 8; strand++) {
+      if (strand === 2 || strand === 3) continue;
       const j = (H + strand) * W * 4;
-      const length =
-        strand === 1 ? 0.36 : strand <= 3 ? 0.2 : strand <= 5 ? 0.105 : 0.83;
-      const joint =
-        strand === 1 || strand >= 6
-          ? 2
-          : strand <= 3
-            ? 6
-            : strand === 4
-              ? 9
-              : 33;
+      const length = strand === 1 ? 0.36 : strand <= 5 ? 0.105 : 0.83;
+      const joint = strand === 1 || strand >= 6 ? 2 : strand === 4 ? 9 : 33;
       for (let k = 0; k < 12; k++) {
         const i = j + 4 * k,
           d = k / 11;
@@ -501,6 +618,7 @@ function createDrape(rig) {
         vy = (s * dx + c * dy) * 0.038;
       const turn = Math.sin(f.yaw - lastYaw) * 0.63;
       targets(f);
+      trackHair(f, Math.max(step / 2, elapsed), reset);
       hangers(f, Math.max(step / 2, elapsed), reset);
       elapsed = 0;
       while (carry >= step) {
@@ -605,8 +723,12 @@ void tailor(inout vec3 a,inout vec3 n){
           vec3 edge=fringe(piece-6,v)*vec3(.7,.61,.54);
           a+=edge-face*min(0.,dot(edge,face));
       }
+    }else if(piece==2||piece==3){
+      float t=uv.y*9.;
+      int i=int(fract(tag)*4.)*10+int(t);
+      a+=mix(grid(i,16+piece),grid(i+1,16+piece),fract(t));
     }else if(piece>0 && piece<9){
-      float d=piece==1?(1.032-position.y/8192.)/.43:piece<=3?(1.68-position.y/8192.)/.2:(abs(position.x/8192.)-.415)/.12;
+      float d=piece==1?(1.032-position.y/8192.)/.43:(abs(position.x/8192.)-.415)/.12;
       a+=fringe(piece,d);
     }
 }
@@ -635,6 +757,13 @@ void main(){
     p=vec3(c*a.x+s*a.y,-s*a.x+c*a.y,a.z)+stand.xyz;
     normal=vec3(c*n.x+s*n.y,-s*n.x+c*n.y,n.z);
     rest=q.xyz;restNormal=direction.xyz;part=position.w;
+    if(position.w==6.){
+        vec2 d=vec2(mod(pattern.z,256.),floor(pattern.z/256.))/127.5-1.;
+        vec3 strand=vec3(d,1.-abs(d.x)-abs(d.y));
+        if(strand.z<0.)strand.xy=(1.-abs(d.yx))*sign(d);
+        vec3 dir=vec3(dot(r0.xyz,strand),dot(r1.xyz,strand),dot(r2.xyz,strand));
+        restNormal=normalize(vec3(c*dir.x+s*dir.y,-s*dir.x+c*dir.y,dir.z));
+    }
 #ifdef MASK
     gl_Position=shadow*vec4(p,1.);
 #else
@@ -651,15 +780,30 @@ flat in float part;
 uniform sampler2DArray maps;
 uniform samplerCube around;
 uniform sampler2D paints,normals,depths;
-uniform vec4 lampAt[5];   // w: reach
-uniform vec4 lampHue[5];
+uniform vec4 herLamp[5];  // w: reach
+uniform vec4 herHue[5];   // w: which picture of the city is this lamp's, or -1
+uniform vec4 herTile;     // and which picture of her, for the first four
 uniform vec4 stand;
 uniform float mirror;
 layout(location=0) out vec4 pixel;
 ${view}
 ${airlight}
+${dither}
+${lamplight}
+${portrait}
 uniform sampler2D dye,weave;
 in vec2 uv;
+// Periodic random values across a lock. Interpolation keeps the streaks
+// continuous at its seam. The footprint fades subpixel fibres into the dye.
+float streak(float u,float count,float footprint){
+    float x=u*count;
+    vec2 a=mod(floor(x)+vec2(0.,1.),count);
+    a=fract(a*.1031);
+    a*=a+33.33;
+    a=fract(a*(a+a));
+    return (mix(a.x,a.y,smoothstep(.05,.95,fract(x)))-.5)
+         * (1.-smoothstep(.45,1.36,footprint*count));
+}
 void main(){
     float seen=1.;
     if(mirror>-90.){
@@ -722,13 +866,19 @@ void main(){
     // Fine wires can cover only a fraction of a pixel. Preserve their
     // specular energy through the mip chain using the thread mask.
     if(part==7.){
-        float thread=smoothstep(.035,.72,sample_.b);
-        vec3 wire=coords.x<.058||coords.x>.942?vec3(.71,.36,.095):vec3(.69,.68,.63);
+        float thread=smoothstep(.02,.4,sample_.b);
+        vec3 wire=coords.x<.058||coords.x>.942?vec3(1.,.58,.17):vec3(.95,.95,.92);
         base=mix(base,wire,thread);
         metal=thread;
-        rough=mix(.78,.225,thread);
+        rough=mix(.86,.2,thread);
     }
-    float h=sample_.r*(part==8.?.00007:part==7.?.0011:.0007);
+    // Chased metal: brighter than the picture it was painted from.
+    else if(metal>.5){
+        float v=max(base.r,max(base.g,base.b));
+        base=mix(base,base/max(v,.05)*.92,.6);
+        rough=max(.16,rough*.7);
+    }
+    float h=sample_.r*(part==6.?.00004:part==8.?.00007:part==7.?.0011:.0007);
     vec3 dx=dFdx(p),dy=dFdy(p),r1=cross(dy,N),r2=cross(N,dx);
     float det=dot(dx,r1);
     vec3 bent=abs(det)*N-sign(det)*(dFdx(h)*r1+dFdy(h)*r2);
@@ -737,46 +887,92 @@ void main(){
     bool wool=part==1.||part==2.||part==7.||part==13.||part==14.;
     bool skin=part==0.||part==8.;
     // Blue-black dye, with the wire embroidery left exposed.
-    if(part==6.)base=base.g*vec3(.24,.285,.355);
-    if(wool)base*=mix(vec3(.29,.36,.42),vec3(1.),metal);
-    if(part==3.||part==15.)base*=vec3(.24,.34,.39);
+    // The vertical UV follows the comb direction, even around the bun.
+    vec3 tangent=vec3(0.,0.,1.);
+    float thread=0.;
+    float footprint=fwidth(uv.x)+.16*fwidth(uv.y);
+    if(part==6.){
+        tangent=normalize(restNormal);
+        float az=uv.x*6.2831853;
+        float comb=uv.x+.011*sin(dot(rest,vec3(57.,23.,14.)))+.008*sin(uv.y*13.+az*2.)+.003*sin(uv.y*24.-az*4.);
+        float bundle=streak(comb,17.,footprint);
+        float fine=streak(comb+.002*sin(uv.y*29.+az),47.,footprint);
+        float wisps=streak(comb-.0025*sin(uv.y*23.-az),89.,footprint);
+        thread=.53*bundle+1.46*fine+1.55*wisps;
+        base=base.g*vec3(.15,.169,.195)*max(.23,1.+.83*thread);
+        rough=.62-.095*thread;
+        base+=vec3(.006,.006,.007)*smoothstep(.23,.68,thread);
+        N=normalize(N+cross(N,tangent)*thread*.22);
+        tangent=normalize(tangent+N*(.075*thread+.025*sin(uv.y*18.+az)));
+    }
+    // Black wool: what falls on it stays there. Only the metal answers.
+    if(wool)base*=mix(vec3(.085,.09,.1),vec3(1.),metal);
+    if(part==3.||part==15.)base*=mix(vec3(.11,.13,.15),vec3(1.),metal);
     if(rest.y>=0.&&rest.y<=1.&&wool){
         float edgeLine=1.-smoothstep(.003,.011,abs(uv.y-.981));
         if(part==2.)base*=vec3(1.65,1.6,1.57);
         if(part==13.)base*=.6;
         if(part!=7.){
-            base+=vec3(.014,.011,.008)*edgeLine;
+            base+=vec3(.004,.0032,.0024)*edgeLine;
             rough=mix(rough,.44,edgeLine);
         }
     }
-    vec3 F0=mix(vec3(wool?.008:part==6.?.009:part==9.?.042:skin?.035:.038),base,metal);
+    vec3 F0=mix(vec3(wool?.003:part==6.?.007:part==9.?.042:skin?.035:.038),base,metal);
     vec3 diffuse=base*(1.-metal*.86);
     float open=.71+.29*smoothstep(-.7,.5,N.z);
     vec3 ambient=glow(p+N*.7+vec3(0.,0.,.2))*.15+glow(p-N*.5+vec3(0.,0.,.6))*.05+NIGHT;
     vec3 color=diffuse*ambient*open*1.15;
-    float a=max(.05,rough*rough),ndv=clamp(dot(N,V),.03,1.);
+    float a=max(.05,rough*rough),ndv=clamp(dot(N,V),.03,1.),turn=grain()*6.2832;
+    vec3 geometric=normalize(normal);
+    if(dot(geometric,V)<0.)geometric=-geometric;
     for(int i=0;i<5;i++){
-        vec3 d=lampAt[i].xyz-p;
-        float d2=dot(d,d),r2=lampAt[i].w*lampAt[i].w;
+        vec3 d=herLamp[i].xyz-p;
+        float d2=dot(d,d),r2=herLamp[i].w*herLamp[i].w;
         if(d2>r2)continue;
         vec3 L=d*inversesqrt(d2);
         float ndl=dot(N,L);
         float fade=1.-d2/r2,soft=max(0.,(ndl+.12)/1.12);
-        vec3 E=lampHue[i].rgb*(fade*fade/(d2+.35));
+        vec3 E=herHue[i].rgb*(fade*fade/(d2+.35));
+        if(ndl>-.12){
+            // Posts and railings draw across her, and she shades herself.
+            vec3 off=p+geometric*.02;
+            if(herHue[i].w>=0.)E*=mix(1.,.5*(reaches(int(herHue[i].w),off-herLamp[i].xyz,.05)
+                +reaches(int(herHue[i].w),off+(fract(turn*vec3(1.,3.7,7.1))-.5)*.06-herLamp[i].xyz,.05)),fract(herHue[i].w));
+            if(i<4&&herTile[i]>=0.)E*=1.-blocked(int(herTile[i]),off,.0035,.03,turn);
+        }
         color+=E*soft*diffuse*open;
         if(skin)color+=E*base*vec3(.16,.059,.036)*clamp(.55-abs(ndl),0.,1.);
-        if(part==6.)color+=E*vec3(.029,.034,.042)*pow(max(0.,1.-abs(dot(normalize(L+V),normalize(vec3(-N.x*N.z,-N.y*N.z,1.01-N.z*N.z))))),23.)*soft;
+        if(part==6.){
+            vec3 h=normalize(L+V);
+            float tilt=abs(dot(tangent,h));
+            float sheen=pow(max(0.,1.-tilt*tilt),21.);
+            float glint=sheen*sheen*sheen;
+            color+=E*soft*vec3(.035,.037,.043)*(.61*sheen+.41*glint)
+                 *max(.09,.86+1.09*thread);
+        }
         if(ndl<=0.)continue;
         vec3 H=normalize(L+V);
         float nh=max(0.,dot(N,H)),k=nh*nh*(a*a-1.)+1.;
-        color+=E*ndl*F0*min(14.,a*a/(4.*k*k*max(.1,dot(L,H)*dot(L,H))*(rough+.5)));
+        // Thread and chasing turn every way a little, so metal glitters wide.
+        float gloss=a*a/(4.*k*k*max(.1,dot(L,H)*dot(L,H))*(rough+.5));
+        color+=E*ndl*F0*min(mix(14.,30.,metal),gloss)+E*metal*base*(1.9*pow(nh,9.)+.35)*soft;
     }
     vec3 F=F0+(max(vec3(1.-rough),F0)-F0)*pow(1.-ndv,5.);
     vec3 room=textureLod(around,reflect(-V,N),rough*6.5).rgb;
-    color+=room*F*open*mix(part==6.?.19:wool?.34:.57,1.48,metal);
+    color+=room*F*open*mix(part==6.?.1:wool?.05:.5,2.3,metal);
+    if(part==6.){
+        // Broad sky reflection across the fibres fills the dark side
+        // between lamps. Keep it directional as the head turns.
+        vec3 sky=normalize(V+vec3(.12,-.16,1.05));
+        float alignment=dot(tangent,sky);
+        float band=pow(max(0.,1.-alignment*alignment),5.);
+        float silk=max(.04,.52+.88*thread+.74*smoothstep(.2,.76,thread));
+        color+=min(ambient,vec3(.043))*vec3(.24,.185,.16)*open*(.23+.77*band)*silk;
+    }
     float edge=pow(1.-ndv,2.1);
-    color+=(ambient+.13)*edge*(wool?.24:part==6.?.27:.058)*vec3(.9,.91,1.);
-    color+=base*(skin?.14:.052)+metal*base*.046;
+    // The least hint of an outline, and only where there is light for it.
+    color+=ambient*edge*(wool?.022:part==6.?.05:.12)*vec3(.9,.91,1.);
+    color+=base*(skin?.14:wool||part==6.?.02:.04)+metal*base*(.05+2.4*ambient);
     if(mirror>-90.)pixel=vec4(color*seen,seen*.8);
     else pixel=vec4(color,1.);
 }`;

@@ -334,8 +334,7 @@ def clockhall():
             for s in [-1, 1]:
                 box(dx + s * 0.62, -0.42, 0.01, 0.12, 0.47, 0.49, iron)
         for i in [-4, 4]:
-            lantern(i, -0.51, 0, 5, True)
-            blockers.pop()
+            lantern(i, -0.42, 0, 5, True)
     mark_building(whole)
 
 

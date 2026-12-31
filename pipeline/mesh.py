@@ -221,23 +221,41 @@ def glazing(x, y, z, w, h, nx, nz, style, paint="ffffff", lit=0):
     panel(x, y, z, w, h, paint, "windows", lit, uv, style)
 
 
+# Middles of the planks in the timber texture, in metres. They run along v.
+PLANKS = [0.098, 0.293, 0.473, 0.66, 0.84, 0.992, 1.168, 1.352, 1.523, 1.715, 1.906]
+
+
+def board(a, b, c, d, paint, tex="iron", *mat):
+    """One side of a box. Timber has its grain along the longer edge, and
+    whatever is narrower than a plank is cut from a single one."""
+    if tex != "timber":
+        return q(a, b, c, d, paint, tex, *mat)
+    if length(sub(b, a)) > 1.3 * length(sub(d, a)):
+        a, b, c, d = b, c, d, a
+    wide, long = length(sub(b, a)), length(sub(d, a))
+    u, v = UV.random(), UV.random()
+    if wide < 0.16:
+        u = PLANKS[int(u * len(PLANKS))] - wide / 2
+    q(a, b, c, d, paint, tex, *mat, uv=(u, v, wide, long))
+
+
 def box(x, y, z, w, d, h, *mat, skip=""):
     """`skip` drops hidden sides: f(ront) b(ack) l(eft) r(ight) t(op) u(nder)."""
     l, r = x - w / 2, x + w / 2
     f, b = y - d / 2, y + d / 2
     t = z + h
     if "f" not in skip:
-        q((l, f, z), (r, f, z), (r, f, t), (l, f, t), *mat)
+        board((l, f, z), (r, f, z), (r, f, t), (l, f, t), *mat)
     if "b" not in skip:
-        q((r, b, z), (l, b, z), (l, b, t), (r, b, t), *mat)
+        board((r, b, z), (l, b, z), (l, b, t), (r, b, t), *mat)
     if "l" not in skip:
-        q((l, b, z), (l, f, z), (l, f, t), (l, b, t), *mat)
+        board((l, b, z), (l, f, z), (l, f, t), (l, b, t), *mat)
     if "r" not in skip:
-        q((r, f, z), (r, b, z), (r, b, t), (r, f, t), *mat)
+        board((r, f, z), (r, b, z), (r, b, t), (r, f, t), *mat)
     if "t" not in skip:
-        q((l, f, t), (r, f, t), (r, b, t), (l, b, t), *mat)
+        board((l, f, t), (r, f, t), (r, b, t), (l, b, t), *mat)
     if "u" not in skip:
-        q((l, b, z), (r, b, z), (r, f, z), (l, f, z), *mat)
+        board((l, b, z), (r, b, z), (r, f, z), (l, f, z), *mat)
 
 
 def beam(a, b, w, d, *mat, up=(0, 0, 1)):

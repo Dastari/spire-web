@@ -101,6 +101,7 @@ async function createRenderer(canvas, report = () => {}) {
     shrink: program(screenVertex, shrinkFragment),
     grow: program(screenVertex, growFragment),
     coat: program(screenVertex, coatFragment),
+    streak: program(screenVertex, streakFragment),
     grade: program(screenVertex, gradeFragment),
     finish: program(screenVertex, finishFragment),
     noise: program(screenVertex, noiseFragment),
@@ -125,6 +126,23 @@ async function createRenderer(canvas, report = () => {}) {
     ])
       gl.texParameteri(kind, axis, wrap);
     return t;
+  }
+  /** A stack of depth pictures the shaders can hold a distance against. */
+  function darkroom(size, layers) {
+    const t = texture(gl.TEXTURE_2D_ARRAY);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.DEPTH_COMPONENT16, size, size, layers);
+    return t;
+  }
+  const plate = gl.createFramebuffer();
+  /** Start on one of them. */
+  function develop(t, size, layer) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, plate);
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, t, 0, layer);
+    gl.drawBuffers([gl.NONE]);
+    gl.viewport(0, 0, size, size);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
   }
   let unit = 0;
   function bind(location, t, kind = TEX) {
@@ -606,8 +624,9 @@ async function createRenderer(canvas, report = () => {}) {
   // ---------------------------------------------------------------- the walker
   const rig = await rigged,
     body = gl.createVertexArray(),
-    MASK = 256;
-  let mask, maskBuffer, costume;
+    POSE = 512,
+    TILES = 4; // as in the shaders
+  let poses, costume;
   if (rig) {
     gl.bindVertexArray(body);
     const feed = (i, data, wide, kind, normalized, whole) => {
@@ -626,29 +645,21 @@ async function createRenderer(canvas, report = () => {}) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, rig.mesh.index, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    mask = texture();
-    gl.texStorage2D(TEX, 1, gl.R8, MASK, MASK);
-    maskBuffer = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, maskBuffer);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, TEX, mask, 0);
+    poses = darkroom(POSE, TILES);
   }
-  const lampGrid = new Map();
-  district.lights.forEach((l) => {
-    const key = Math.floor(l[0] / 8) + "," + Math.floor(l[1] / 8);
-    lampGrid.has(key) ? lampGrid.get(key).push(l) : lampGrid.set(key, [l]);
-  });
+  const lampGrid = new Map(); // filled from the burners below
   // The strongest lamps with a clear view of the walker. Each fades in and out,
   // so stepping past a wall never snaps the light.
   const held = new Map();
-  function nearbyLamps(f, dt) {
+  function nearbyLamps(f, dt, time) {
     const x = f.x, y = f.y, z = f.z + 1.1, best = [];
     for (let i = -1; i < 2; i++)
       for (let j = -1; j < 2; j++)
         for (const l of lampGrid.get(Math.floor(x / 8 + i) + "," + Math.floor(y / 8 + j)) || []) {
-          const d2 = (l[0] - x) ** 2 + (l[1] - y) ** 2 + (l[2] - z) ** 2,
-            reach = l[7];
+          const d2 = (l.at[0] - x) ** 2 + (l.at[1] - y) ** 2 + (l.at[2] - z) ** 2,
+            reach = l.reach;
           if (d2 > reach * reach) continue;
-          const power = (l[3] + l[4] + l[5]) * (1 - d2 / reach / reach) ** 2 / (d2 + 0.35);
+          const power = l.power * (1 - d2 / reach / reach) ** 2 / (d2 + 0.35);
           best.push([power, l, Math.sqrt(d2)]);
         }
     best.sort((a, b) => b[0] - a[0]);
@@ -656,8 +667,10 @@ async function createRenderer(canvas, report = () => {}) {
     const now = new Set();
     for (const [, l, d] of best.slice(0, 14)) {
       if (kept > 4) break;
-      const u = [(l[0] - x) / d, (l[1] - y) / d, (l[2] - z) / d];
-      if (clearance(x, y, z, ...u, d - 0.75, 0.3) < d - 0.76) continue;
+      // With a picture of what the lamp sees, every point of her is judged by
+      // itself. Until then one look from her chest has to do.
+      const u = [0, 1, 2].map((n) => (l.at[n] - [x, y, z][n]) / d);
+      if (!(trust(l) > 0.99) && clearance(x, y, z, ...u, d - 0.75, 0.3) < d - 0.76) continue;
       now.add(l);
       kept++;
     }
@@ -666,55 +679,61 @@ async function createRenderer(canvas, report = () => {}) {
       if (!now.has(l)) k - dt * 5 > 0 ? held.set(l, k - dt * 5) : held.delete(l);
     return [...held]
       .map(([l, k]) => {
-        const d2 = (l[0] - x) ** 2 + (l[1] - y) ** 2 + (l[2] - z) ** 2;
-        return [l, k, ((l[3] + l[4] + l[5]) * k * Math.max(0, 1 - d2 / l[7] ** 2) ** 2) / (d2 + 0.35)];
+        const d2 = (l.at[0] - x) ** 2 + (l.at[1] - y) ** 2 + (l.at[2] - z) ** 2;
+        if (l.temper !== undefined) k *= temper(l.temper, time);
+        return [l, k, (l.power * k * Math.max(0, 1 - d2 / l.reach ** 2) ** 2) / (d2 + 0.35)];
       })
       .sort((a, b) => b[2] - a[2]);
   }
-  const sun = [0, 0, 1, 0];
-  function drawWalker(f, frame, scene, dt) {
+  const herLamp = new Float32Array(20),
+    herHue = new Float32Array(20),
+    herTile = new Float32Array(4),
+    casters = new Float32Array(TILES * 4),
+    castHue = new Float32Array(TILES * 4),
+    poser = new Float32Array(TILES * 16);
+  /** A lamp's view of her, as tight as it goes. */
+  function portrait(f, from, out) {
+    const eye = [f.x, f.y, f.z + 0.95],
+      to = eye.map((v, i) => v - from[i]),
+      far = Math.hypot(...to) || 1,
+      d = to.map((v) => v / far),
+      flat = Math.hypot(d[0], d[1]),
+      right = flat > 0.02 ? [d[1] / flat, -d[0] / flat, 0] : [1, 0, 0],
+      up = cross(right, d),
+      wide = 1 / Math.tan(Math.asin(Math.min(0.96, 1.3 / far))),
+      near = Math.max(0.12, far - 1.5);
+    [right.map((v) => v * wide), up.map((v) => v * wide), d, d].forEach((v, r) => {
+      for (let i = 0; i < 3; i++) out[i * 4 + r] = v[i];
+      out[12 + r] = -dot(v, from) - (r === 2 ? 2 * near : 0);
+    });
+  }
+  function drawWalker(f, frame, scene, dt, time) {
     costume.update(f, dt);
-    const lit = nearbyLamps(f, dt),
-      at = new Float32Array(20),
-      hue = new Float32Array(20);
-    let slot = 0, rest = 0;
+    const lit = nearbyLamps(f, dt, time).filter((l) => l[2] > 1e-4),
+      tiles = options.shadows > 1 ? TILES : options.shadows ? 2 : 0;
+    let slot = 0, tile = 0;
+    for (const a of [herLamp, herHue, casters, castHue]) a.fill(0);
+    herTile.fill(-1);
     if (f.torch) {
-      at.set([...f.torch, 7], 0);
-      hue.set(f.flame, 0);
+      herLamp.set([...f.torch, 7], 0);
+      herHue.set([...f.flame.slice(0, 3), -1], 0);
       slot = 1;
     }
-    for (const [l, k, power] of lit) {
-      if (slot < 5) {
-        at.set([l[0], l[1], l[2], l[7]], slot * 4);
-        hue.set([l[3] * k, l[4] * k, l[5] * k], slot * 4);
-        slot++;
+    for (const [l, k] of lit) {
+      if (slot > 4) break;
+      const sure = trust(l),
+        code = sure ? slots.findIndex((s) => s.lamp === l) + Math.min(0.999, sure) : -1,
+        hue = l.hue.map((v) => v * k);
+      herLamp.set([...l.at, l.reach], slot * 4);
+      herHue.set([...hue, code], slot * 4);
+      if (sure && tile < tiles) {
+        if (slot < 4) herTile[slot] = tile;
+        casters.set([...l.at, l.reach], tile * 4);
+        castHue.set([...hue, code + (l.temper === undefined ? 0 : 8)], tile * 4);
+        portrait(f, l.at, poser.subarray(tile * 16, ++tile * 16));
       }
-      rest += power;
+      slot++;
     }
-    // The shadow leans away from the brightest lamp, never too long.
-    const main = lit[0];
-    let aim = [0, 0, 1], strength = 0;
-    if (main) {
-      const l = main[0];
-      aim = [l[0] - f.x, l[1] - f.y, Math.max(1.3, l[2] - f.z - 0.4)];
-      strength = Math.min(0.82, (0.95 * main[2]) / (rest * 0.85 + 0.35));
-    }
-    const size = Math.hypot(...aim), ease = Math.min(1, dt * 6);
-    for (let i = 0; i < 3; i++) sun[i] += (aim[i] / size - sun[i]) * ease;
-    sun[3] += (strength - sun[3]) * ease;
-    const long = Math.hypot(sun[0], sun[1], sun[2]) || 1,
-      d = [sun[0] / long, sun[1] / long, sun[2] / long],
-      right = Math.hypot(d[0], d[1]) > 0.02
-        ? [-d[1] / Math.hypot(d[0], d[1]), d[0] / Math.hypot(d[0], d[1]), 0]
-        : [1, 0, 0],
-      up = cross(d, right),
-      eye = [f.x, f.y, f.z + 0.95],
-      view = new Float32Array(16);
-    [right, up, d].forEach((v, r) => {
-      for (let i = 0; i < 3; i++) view[i * 4 + r] = v[i] / (r < 2 ? 1.35 : 4);
-      view[12 + r] = -dot(v, eye) / (r < 2 ? 1.35 : 4);
-    });
-    view[15] = 1;
     const stand = [f.x, f.y, f.z, f.yaw];
     const paint = (u) => {
       costume.bind(u, bind);
@@ -724,32 +743,38 @@ async function createRenderer(canvas, report = () => {}) {
     };
     gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(body);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, maskBuffer);
-    gl.viewport(0, 0, MASK, MASK);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.disable(gl.DEPTH_TEST);
     let u = programs.mask();
-    gl.uniformMatrix4fv(u.shadow, false, view);
-    paint(u);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    for (let i = 0; i < tile; i++) {
+      develop(poses, POSE, i);
+      gl.uniformMatrix4fv(u.shadow, false, poser.subarray(i * 16, i * 16 + 16));
+      paint(u);
+    }
+    gl.disable(gl.DEPTH_TEST);
+    const lamps = (u) => {
+      bind(u.shades, shades, ARRAY);
+      bind(u.poses, poses, ARRAY);
+      gl.uniformMatrix4fv(u.poser, false, poser);
+    };
     into(frame);
     // Darken what lies behind it.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.CULL_FACE);
-    gl.cullFace(gl.FRONT);
+    gl.cullFace(gl.BACK); // the far sides of the box, also from within
     u = programs.shade();
     unit = 0;
     bind(u.depths, scene.depths);
     bind(u.normals, scene.textures[2]);
-    bind(u.mask, mask);
-    gl.uniformMatrix4fv(u.shadow, false, view);
+    bind(u.lights, scene.textures[3]);
+    lamps(u);
     gl.uniform4f(u.stand, ...stand);
-    gl.uniform4f(u.sun, ...d, sun[3]);
+    gl.uniform4fv(u.casters, casters);
+    gl.uniform4fv(u.castHue, castHue);
     gl.uniform2f(u.ring, f.base, options.ring ? (f.ring ?? 0) : 0);
     gl.bindVertexArray(blank);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 14);
-    gl.cullFace(gl.BACK);
     gl.disable(gl.CULL_FACE);
     if (f.ghost) {
       gl.disable(gl.BLEND);
@@ -763,8 +788,10 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.paints, scene.textures[1]);
     bind(u.normals, scene.textures[2]);
     bind(u.depths, scene.depths);
-    gl.uniform4fv(u.lampAt, at);
-    gl.uniform4fv(u.lampHue, hue);
+    lamps(u);
+    gl.uniform4fv(u.herLamp, herLamp);
+    gl.uniform4fv(u.herHue, herHue);
+    gl.uniform4fv(u.herTile, herTile);
     gl.bindVertexArray(body);
     // First its image in the wet floor, then the walker.
     if (f.floor !== undefined) {
@@ -784,7 +811,7 @@ async function createRenderer(canvas, report = () => {}) {
   function target(name, divide, formats, { depth, mips, filter } = {}) {
     targets[name] = { divide, formats, depth, mips, filter };
   }
-  target("scene", 1, [HDR, gl.RGBA8, gl.RGBA8], { depth: true, filter: gl.NEAREST });
+  target("scene", 1, [HDR, gl.RGBA8, gl.RGBA8, gl.R8], { depth: true, filter: gl.NEAREST });
   target("historyA", 1, [HDR]);
   target("historyB", 1, [HDR]);
   target("frame", 1, [HDR], { depth: true });
@@ -795,10 +822,15 @@ async function createRenderer(canvas, report = () => {}) {
   target("hdr", 1, [HDR]);
   target("ldr", 1, [gl.RGBA8]);
   for (let i = 0; i < 7; i++) target("glow" + i, 2 << i, [HDR]);
+  target("streakA", 8, [HDR]);
+  target("streakB", 8, [HDR]);
   // What the player may choose. See the settings in menu.js.
   const options = {
     resolution: 0, // share of the window's pixels, or 0 to keep up by itself
     fog: 2, reflections: 2, // 0 off, 1 light, 2 full
+    shadows: 2, // 0 off, 1 three lamps, 2 six
+    shafts: 2, // 0 off, 1 coarse, 2 full
+    noir: 0.5, flare: 1,
     detail: 1, bloom: 1, grain: 1, light: 1, view: 1, ring: true,
   };
   let width = 0,
@@ -1238,7 +1270,7 @@ async function createRenderer(canvas, report = () => {}) {
       district.outfalls.slice(0, 4).flatMap((f) => f.slice(3)),
     );
   }
-  function surfaceInputs(u, mirror, polished) {
+  function surfaceInputs(u, mirror, polished, still = false) {
     unit = 0;
     bind(u.maps, maps, ARRAY);
     bind(u.lightmap, lightmap);
@@ -1247,6 +1279,12 @@ async function createRenderer(canvas, report = () => {}) {
     if (u.mirror) bind(u.mirror, mirror || lightmap);
     if (u.polished) gl.uniform1f(u.polished, polished);
     if (u.power) gl.uniform1f(u.power, 1);
+    if (u.shades) {
+      // What moves carries the light it was baked in, so nothing falls on it.
+      bind(u.shades, shades, ARRAY);
+      gl.uniform4fv(u.lampAt, still ? sharpAt : nowhere);
+      gl.uniform3fv(u.lampHue, sharpHue);
+    }
     gl.uniform4f(u.motion, 0, 0, 0, 0);
   }
   /** The static city, seen by any camera. */
@@ -1288,10 +1326,10 @@ async function createRenderer(canvas, report = () => {}) {
     }
     const all = solid.concat(fading);
     let u = (simple ? programs.windowsLite : programs.windows)();
-    surfaceInputs(u, mirror, polished);
+    surfaceInputs(u, mirror, polished, !simple);
     submit(all, 1);
     u = (simple ? programs.solidLite : programs.solid)();
-    surfaceInputs(u, mirror, polished);
+    surfaceInputs(u, mirror, polished, !simple);
     submit(all, 0);
     gl.disable(gl.CULL_FACE);
     submit(all, 2);
@@ -1342,6 +1380,122 @@ async function createRenderer(canvas, report = () => {}) {
     gl.frontFace(dot(cross(right, up), ahead) > 0 ? gl.CW : gl.CCW);
     drawCity(visible(cam, CUBESIZE, { coarse: 1.6 }), true);
     gl.frontFace(gl.CCW);
+  }
+  // ---------------------------------------------------------------- shadows
+  // Each of the lamps that matter most round the walker keeps a picture of what
+  // it sees: the distance to the city on the six sides of a cube. Surfaces, the
+  // walker and the haze look there which of its light gets through. The city
+  // stands still, so a side is drawn once, one a frame, and a lamp fades in when
+  // its six are ready.
+  const SLOTS = 6, // as in the shaders
+    SHADE = 512,
+    GAP = 0.42; // leaves out the lantern itself
+  const shades = darkroom(SHADE, SLOTS * 6);
+  const nowhere = new Float32Array(SLOTS * 4),
+    sharpAt = new Float32Array(SLOTS * 4), // for surfaces: only lamps the bake knows
+    sharpHue = new Float32Array(SLOTS * 3),
+    slots = Array.from({ length: SLOTS }, () => ({ lamp: null, side: 0, k: 0 })),
+    beamsAt = new Float32Array(SLOTS * 4),
+    beamsHue = new Float32Array(SLOTS * 3);
+  // One lantern is several lights in the bake. Here it is one.
+  const burners = [];
+  {
+    const cells = new Map(),
+      cell = (l, i = 0, j = 0, k = 0) => [Math.floor(l[0]) + i, Math.floor(l[1]) + j, Math.floor(l[2]) + k].join();
+    const add = (l, reach, temper) => {
+      const power = l[3] + l[4] + l[5];
+      for (let i = -1; i < 2; i++)
+        for (let j = -1; j < 2; j++)
+          for (let k = -1; k < 2; k++)
+            for (const b of (temper === undefined && cells.get(cell(l, i, j, k))) || []) {
+              if (Math.hypot(b.at[0] - l[0], b.at[1] - l[1], b.at[2] - l[2]) > 0.8) continue;
+              const share = power / (b.power + power);
+              for (let n = 0; n < 3; n++) {
+                b.at[n] += (l[n] - b.at[n]) * share;
+                b.hue[n] += l[3 + n];
+              }
+              b.power += power;
+              b.reach = Math.max(b.reach, reach);
+              return;
+            }
+      const b = { at: l.slice(0, 3), hue: l.slice(3, 6), power, reach, temper };
+      burners.push(b);
+      const key = cell(l);
+      if (temper === undefined) cells.has(key) ? cells.get(key).push(b) : cells.set(key, [b]);
+    };
+    for (const l of district.lights) add(l, l[7]);
+    district.faulty.forEach((l, i) => add(l, l[6], i));
+    for (const b of burners) {
+      const key = Math.floor(b.at[0] / 8) + "," + Math.floor(b.at[1] / 8);
+      lampGrid.has(key) ? lampGrid.get(key).push(b) : lampGrid.set(key, [b]);
+    }
+  }
+  /** How far a lamp's picture may be relied on, 0 to 1. */
+  function trust(lamp) {
+    const s = slots.find((s) => s.lamp === lamp);
+    return s && s.side > 5 ? s.k : 0;
+  }
+  function shadeSide(slot, i) {
+    const [ahead, right, up] = faces[i],
+      eye = slot.lamp.at,
+      matrix = lens(eye, right, up, ahead, 0, 1, 1);
+    matrix[14] += 0.09 - GAP * 2.0004; // its own near plane
+    const cam = { eye, ahead, right, up, ortho: 0, kx: 1, ky: 1, matrix };
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LEQUAL);
+    develop(shades, SHADE, slots.indexOf(slot) * 6 + i);
+    setView(cam, SHADE, SHADE, 0, 0, eye, -99);
+    gl.bindVertexArray(city);
+    const u = programs.depth(),
+      list = visible(cam, SHADE);
+    gl.uniform4f(u.motion, 0, 0, 0, 0);
+    submit(list, 0);
+    submit(list, 1);
+  }
+  function castShades(cam, dt, time) {
+    const most = Math.max(options.shadows, options.fog && options.shafts),
+      n = cam.ortho > 20 ? 0 : most > 1 ? SLOTS : most ? 3 : 0,
+      c = hero[3] || cam.ortho ? hero : add(cam.eye, cam.ahead, 5),
+      x = c[0] + cam.ahead[0] * 3, y = c[1] + cam.ahead[1] * 3, z = c[2] + 2;
+    const best = [];
+    if (n)
+      for (const b of burners) {
+        const d2 = (b.at[0] - x) ** 2 + (b.at[1] - y) ** 2 + (b.at[2] - z) ** 2 * 2;
+        // Whoever has a slot keeps it until another lamp is clearly better.
+        if (d2 < 600)
+          best.push([(b.power / (14 + d2)) * (slots.some((s) => s.lamp === b) ? 1.5 : 1) * (held.has(b) ? 1.6 : 1), b]);
+      }
+    const wanted = new Set(best.sort((a, b) => b[0] - a[0]).slice(0, n).map(([, b]) => b));
+    for (const s of slots) wanted.delete(s.lamp) && (s.stays = true);
+    const waiting = [...wanted],
+      before = sharpHue.join();
+    let drawn = false;
+    slots.forEach((s, i) => {
+      if (!s.stays) {
+        s.k = Math.max(0, s.k - dt * 2.5);
+        if (!s.lamp || Math.hypot(s.lamp.at[0] - x, s.lamp.at[1] - y) > 40) s.k = 0;
+        if (!s.k) {
+          s.lamp = waiting.shift() || null;
+          s.side = 0;
+        }
+      }
+      s.stays = false;
+      if (s.lamp && s.side < 6 && !drawn) {
+        shadeSide(s, s.side++);
+        drawn = true;
+      } else if (s.lamp && s.side > 5 && !waiting.includes(s.lamp)) s.k = Math.min(1, s.k + dt * 1.6);
+      const b = s.lamp,
+        k = b && s.side > 5 ? s.k * (b.temper === undefined ? 1 : temper(b.temper, time)) : 0;
+      beamsAt.set(k ? [...b.at, b.reach] : [0, 0, 0, 0], i * 4);
+      beamsHue.set(k ? b.hue.map((v) => v * k) : [0, 0, 0], i * 3);
+      const known = k && b.temper === undefined && options.shadows;
+      sharpAt.set(known ? [...b.at, b.reach] : [0, 0, 0, 0], i * 4);
+      sharpHue.set(known ? b.hue.map((v) => v * k) : [0, 0, 0], i * 3);
+    });
+    // A picture at rest is taken up again while a shadow comes or goes.
+    if (settled > 1 && before !== sharpHue.join()) settled = 1;
   }
   const cross = (a, b) => [
     a[1] * b[2] - a[2] * b[1],
@@ -1507,6 +1661,7 @@ async function createRenderer(canvas, report = () => {}) {
       if (settled > 1) settled = 1;
     }
 
+    castShades(cam, dt, time);
     mark("probe");
 
     // The still city. Once the camera rests, a few dozen jittered frames are
@@ -1582,7 +1737,8 @@ async function createRenderer(canvas, report = () => {}) {
       glowing = bulbs.data;
     district.faulty.forEach(([lx, ly, lz, r, g, b, reach], i) => {
       const k = temper(i, time);
-      data.set([lx, ly, lz, reach, r * k, g * k, b * k, -1, 0, 0, 0], i * 11);
+      const own = options.shadows ? slots.findIndex((s) => s.side > 5 && s.lamp?.temper === i) : -1;
+      data.set([lx, ly, lz, reach, r * k, g * k, b * k, -1, own + 1, own < 0 ? 0 : slots[own].k, 0], i * 11);
       glowing[i * bulbs.size + 7] = 4.5 * k;
     });
     district.beacons.forEach(([, , , phase], i) => {
@@ -1621,15 +1777,15 @@ async function createRenderer(canvas, report = () => {}) {
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
-    gl.cullFace(gl.FRONT);
+    gl.cullFace(gl.BACK); // the far sides of the box, also from within
     let u = programs.lamp();
     unit = 0;
+    bind(u.shades, shades, ARRAY);
     bind(u.depths, scene.depths);
     bind(u.paints, scene.textures[1]);
     bind(u.normals, scene.textures[2]);
     gl.bindVertexArray(lamps.vao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, lampCount);
-    gl.cullFace(gl.BACK);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
 
@@ -1653,7 +1809,7 @@ async function createRenderer(canvas, report = () => {}) {
     });
     gl.uniform1f(u.power, 1);
     gl.uniform4f(u.motion, 0, 0, 0, 0);
-    if (rig && v.figure) drawWalker(v.figure, frame, scene, dt);
+    if (rig && v.figure) drawWalker(v.figure, frame, scene, dt, time);
 
     gl.disable(gl.CULL_FACE);
     if (dials.count) {
@@ -1756,6 +1912,14 @@ async function createRenderer(canvas, report = () => {}) {
     gl.uniform1f(u.blend, !airReady ? 1 : moved ? 0.16 : 0.07);
     bind(u.wake, wake.maps[wake.now]);
     gl.uniform4f(u.stirrer, wake.x, wake.y, wake.z, wake.on);
+    bind(u.shades, shades, ARRAY);
+    gl.uniform4fv(u.lampAt, beamsAt);
+    gl.uniform3fv(u.lampHue, beamsHue);
+    gl.uniform1f(u.shafts, options.shafts ? 0.03 : 0);
+    gl.uniform1i(u.steps, options.shafts > 1 ? 7 : 4);
+    const f = v.figure,
+      here = [f?.x ?? 0, f?.y ?? 0, f?.z ?? 0, f && !f.ghost ? 1 : 0];
+    gl.uniform4fv(u.body, here);
     gl.uniform1f(u.cover, ortho ? Math.max(0, Math.min(1, (ortho - 16) / 34)) * 0.72 : 1);
     const beams = [],
       stands = [];
@@ -1778,6 +1942,8 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.source, frame.textures[0]);
     bind(u.air, air.textures[0]);
     bind(u.depths, frame.depths);
+    bind(u.still, scene.depths);
+    gl.uniform4fv(u.body, here);
     screen();
 
     // ---------------------------------------------- lens
@@ -1792,6 +1958,17 @@ async function createRenderer(canvas, report = () => {}) {
       gl.uniform1f(u.first, i ? 0 : 1);
       screen();
       source = t;
+    }
+    if (options.flare) {
+      u = programs.streak();
+      for (const [to, from, stride, least] of [["streakA", "glow2", 1, 0.9], ["streakB", "streakA", 6, 0]]) {
+        into(targets[to]);
+        unit = 0;
+        bind(u.source, targets[from].textures[0]);
+        gl.uniform1f(u.stride, stride / targets[from].w);
+        gl.uniform1f(u.least, least);
+        screen();
+      }
     }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -1815,6 +1992,9 @@ async function createRenderer(canvas, report = () => {}) {
     // Open the lens for the whole city, stop down for a lit street.
     gl.uniform1f(u.exposure, (ortho ? 1.25 + Math.min(1.5, ortho / 45) : 1) * options.light);
     gl.uniform1f(u.glowing, options.bloom);
+    bind(u.streaks, targets.streakB.textures[0]);
+    gl.uniform1f(u.flare, options.flare);
+    gl.uniform1f(u.noir, options.noir);
     screen();
     into(null);
     u = programs.finish();

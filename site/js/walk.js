@@ -78,7 +78,14 @@ let overhead = true,
   following = false, // the overhead view stays with the walker
   level = null, // chosen storey of the overhead view, or null for all of them
   glide = null, // zoom the overhead view is easing towards
-  swing = null; // where the street camera is turning by itself
+  swing = null, // where the street camera is turning by itself
+  glance = 0, // how far the camera has been turned away from the walker's course
+  idle = 0; // seconds since the player last steered
+/** Turn the camera and leave the walker's course as it is. Someone who stands
+ * still has no course to keep. */
+function lookAside(by) {
+  if (idle < 0.35) glance += by;
+}
 
 // ------------------------------------------------------------- overhead view
 function viewSize() {
@@ -241,6 +248,7 @@ function jump(i) {
   if (riding) leaveSeat();
   settle(v.x, v.y, v.z);
   me.yaw = v.yaw;
+  glance = 0;
   Object.assign(state, { yaw: v.yaw, pitch: v.pitch });
   if (overhead) following = true;
   aim(0);
@@ -270,13 +278,18 @@ function move(dt, yaw) {
     right = held("right") - held("left") + strafe + input.move.x,
     push = Math.min(1, Math.hypot(forward, right));
   if (push > 0.05) stopAuto();
-  if (riding) ride(dt, push, yaw + Math.atan2(right, forward));
+  // Forward means away from the camera when she sets off. After that only
+  // steering changes it, not a look around.
+  idle = push > 0.05 ? 0 : idle + dt;
+  if (idle >= 0.35) glance = 0;
+  const course = yaw - glance;
+  if (riding) ride(dt, push, course + Math.atan2(right, forward));
   else if (journey?.auto && !busy) follow(dt);
   else {
     let want = 0,
       heading = me.yaw;
     if (push > 0.05 && !busy && me.release()) {
-      heading = yaw + Math.atan2(right, forward);
+      heading = course + Math.atan2(right, forward);
       // A stick pushed halfway walks slower still.
       want = (me.crouch ? CREEP : running() || hurry ? RUN : me.formal ? MARCH : WALK) * clamp(push * 1.1, 0.5, 1);
     }
@@ -302,6 +315,8 @@ function move(dt, yaw) {
     const rise = me.ground - me.z;
     me.z = Math.abs(rise) > 1.2 || Math.abs(rise) < 0.0005 ? me.ground : me.z + rise * Math.min(1, dt * 15);
   }
+  // She looks where the player looks, as far as a neck goes.
+  me.look = overhead || riding ? undefined : yaw;
   me.lamp = lampWish ?? (overhead && following && settings.lamp);
   me.update(dt);
   if (journey) track();
@@ -368,8 +383,10 @@ function update(dt) {
     away = held("further") - held("closer");
   if (turn) swing = null;
   if (swing !== null) {
-    const left = angle(swing - state.yaw);
-    state.yaw += left * Math.min(1, dt * 7);
+    const left = angle(swing - state.yaw),
+      by = left * Math.min(1, dt * 7);
+    state.yaw += by;
+    lookAside(by);
     if (Math.abs(left) < 0.01) swing = null;
   }
   state.yaw += dt * turn;
@@ -448,6 +465,7 @@ function alight() {
   sound.event("alight");
   settle(p.x, p.y, p.z);
   me.yaw = state.yaw = -now.angle;
+  glance = 0;
   if (journey) {
     const leg = journey.legs[journey.leg];
     if (leg?.tram && leg.tram[1] === now.stop) nextLeg();
@@ -796,7 +814,7 @@ input.changed = () => {
   menu.refresh();
 };
 /** Put changed settings to work and keep them. */
-const PICTURE = ["resolution", "fog", "reflections", "detail", "bloom", "light", "grain", "view", "ring"];
+const PICTURE = ["resolution", "fog", "shadows", "shafts", "reflections", "detail", "noir", "bloom", "flare", "light", "grain", "view", "ring"];
 function apply(changes) {
   const seen = PICTURE.filter((k) => k in changes);
   if (seen.length) drawing?.set(Object.fromEntries(seen.map((k) => [k, settings[k]])));
@@ -820,8 +838,9 @@ addEventListener("blur", () => {
   advance = strafe = 0;
   drag = null;
 });
-// Hold any mouse button and drag to orbit. Shift or the middle button pans the
-// overhead view. Two fingers zoom.
+// Hold the left button and drag to look around. The right one steers too: she
+// turns to walk where the camera points. So does a finger. Shift or the middle
+// button pans the overhead view. Two fingers zoom.
 let still = true; // no drag yet, so it may be a click
 canvas.onpointerdown = (e) => {
   if (e.pointerType === "touch") input.touch();
@@ -851,19 +870,25 @@ canvas.onpointermove = (e) => {
     } else reachOut(Math.log(len(old) / len(e)) * 1.4);
     return;
   }
+  const steers = e.pointerType !== "mouse" || !(e.buttons & 1) || e.buttons & 2,
+    turn = dx * (overhead ? 0.006 * settings.mouse : (2.5 * settings.mouse) / Math.max(480, innerHeight));
   if (overhead) {
     const walking = ["forward", "back", "left", "right"].some(input.held);
     if ((e.shiftKey && !walking) || e.buttons & 4) {
       following = false;
       pan(dx, dy);
     } else {
-      districtView.yaw += dx * 0.006 * settings.mouse;
+      if (steers) glance = 0;
+      else lookAside(turn);
+      districtView.yaw += turn;
       districtView.pitch = tilt(districtView.pitch - dy * 0.004 * settings.mouse * upright());
     }
     return;
   }
   const rate = (2.5 * settings.mouse) / Math.max(480, innerHeight);
-  state.yaw += dx * rate;
+  if (steers) glance = 0;
+  else lookAside(turn);
+  state.yaw += turn;
   state.pitch = nod(state.pitch - dy * rate * upright());
 };
 canvas.onlostpointercapture = (e) => {

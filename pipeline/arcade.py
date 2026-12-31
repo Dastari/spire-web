@@ -16,6 +16,8 @@ pale = "b9ad93"
 soot = "4e4a44"
 brickred = "8a4a36"
 AXES = [i * pi / 3 for i in range(6)]
+TRACK = 47  # middle of the tram line
+RAILS = (TRACK - 0.72, TRACK + 0.72)
 amber = "e2d984"
 
 
@@ -25,6 +27,7 @@ def polar(r, a):
 
 def around(a):
     """Local frame on a radius of the city. +Y points outward."""
+    assert world((0, 0, 0))[:2] == (0, 0), "already inside a frame, so this would shift twice"
     return group(*CENTER, 0, a)
 
 
@@ -375,15 +378,15 @@ def kiosk(x, y, z, yaw=0):
 
 
 def tram_line():
-    """Sunken track along the edge of the promenade, with setts between rails."""
-    with around(0):
-        sector(45.62, 48.42, PROMENADE - 0.02, 0, 2 * pi, 144, "7f776c", "setts", 2)
-        for r in (46.28, 47.72):
-            kerb(r - 0.05, r + 0.05, PROMENADE - 0.05, 0.055, 0, 2 * pi, 144, silver, "chrome")
-            sector(r - 0.13, r - 0.05, PROMENADE - 0.012, 0, 2 * pi, 144, dark, "iron")
-        kerb(48.42, 48.86, PROMENADE - 0.2, 0.215, 0, 2 * pi, 144, pale, "ashlar")
-        kerb(48.5, 48.62, PROMENADE + 0.004, 0.018, 0, 2 * pi, 144, "d8c27c", "plate")
-        kerb(45.2, 45.62, PROMENADE - 0.3, 0.32, 0, 2 * pi, 144, pale, "ashlar")
+    """Sunken track along the edge of the promenade, with setts between rails.
+    Drawn in the frame of the promenade, which already sits on the column."""
+    sector(45.62, 48.42, PROMENADE - 0.02, 0, 2 * pi, 144, "7f776c", "setts", 2)
+    for r in RAILS:
+        kerb(r - 0.05, r + 0.05, PROMENADE - 0.05, 0.055, 0, 2 * pi, 144, silver, "chrome")
+        sector(r - 0.13, r - 0.05, PROMENADE - 0.012, 0, 2 * pi, 144, dark, "iron")
+    kerb(48.42, 48.86, PROMENADE - 0.2, 0.215, 0, 2 * pi, 144, pale, "ashlar")
+    kerb(48.5, 48.62, PROMENADE + 0.004, 0.018, 0, 2 * pi, 144, "d8c27c", "plate")
+    kerb(45.2, 45.62, PROMENADE - 0.3, 0.32, 0, 2 * pi, 144, pale, "ashlar")
 
 
 def concourse():
@@ -403,7 +406,7 @@ def concourse():
             if i % 4 == 0 and not stairs_here:
                 with group(0, 0, GROUND, a + pi / 72):
                     lantern(0, 41.6, 0, 7, True)
-            if i % 12 in (3, 8):
+            if i % 12 in (3, 9):  # clear of the Warren lifts
                 with group(0, 0, GROUND, a):
                     bench(0, 39.8, 0, pi)
         for k, a in enumerate(AXES):
@@ -416,6 +419,15 @@ def concourse():
             for s in (-0.42, 0.42):
                 with group(0, 0, GROUND, a + s):
                     steam((0, 44.5, 0.05), 0.5)
+
+
+def fence_arc(r, thick, a0, a1, z, h):
+    """Keeps walkers out of a curved wall that is only drawn."""
+    n = max(1, ceil(abs(a1 - a0) * r / 0.7))
+    for i in range(n):
+        step = (a1 - a0) / n
+        with group(0, 0, 0, a0 + (i + 0.5) * step):
+            block(0, r, abs(step) * r + 0.04, thick, h, z)
 
 
 def arc_flight(r0, r1, a0, a1, z, top, risers, solid=True, underside=False, lamps_on=False):
@@ -439,6 +451,12 @@ def arc_flight(r0, r1, a0, a1, z, top, risers, solid=True, underside=False, lamp
                 drum(r - 0.06 if inward else r + 0.06, z, h - rise - z, l, k, 1, stone, "ashlar", inward)
         if underside:
             sector(r0, r1, h - 0.13, l, k, 1, iron, "iron", flip=True)
+    # Nobody steps in through the side of a stair, nor under its low end.
+    for j in range(0, risers, 3):
+        high = j * rise
+        if high > 0.45 and (solid or high < 2):
+            r, thick = (r0 - 0.1, 0.12) if solid else ((r0 + r1) / 2, r1 - r0)
+            fence_arc(r, thick, a0 + da * j, a0 + da * min(risers, j + 3), z, high)
     for r in (r0 - 0.08, r1 + 0.08):
         n = max(2, risers // 3)
         for j in range(n):
@@ -462,11 +480,13 @@ def imperial_stair():
         a, b = sorted((foot - s * going, foot - s * (going + rest)))
         sector(r0 - 0.16, r1 + 0.3, middle, a, b, 2, "a59f93", "flagstone")
         drum(r0 - 0.16, GROUND, STOREY / 2, a, b, 2, stone, "ashlar")
+        fence_arc(r0 - 0.1, 0.12, a, b, GROUND, STOREY / 2)
         balustrade_ring(r0 - 0.08, middle, a, b, False)
         walk_ring(r0 + 0.24, r1 - 0.24, middle, a - 0.008, b + 0.008)
         arc_flight(r0, r1, s * (half + going), s * half, middle, PROMENADE, 15)
         a, b = sorted((s * (half + going), s * half))
         drum(r0 - 0.15, GROUND, STOREY / 2, a, b, 6, stone, "ashlar")
+        fence_arc(r0 - 0.1, 0.12, a, b, GROUND, STOREY / 2)
         # The blank triangle under the lower flight closes at its foot.
     a = half + 0.004
     sector(r0 - 0.16, 45.7, PROMENADE, -a, a, 6, "a59f93", "flagstone")
@@ -841,7 +861,7 @@ def tramway():
     start = len(faces)
     for j in range(6):
         with around(pi / 6 + (j - 2.5) * 0.1075):
-            with group(0, 47, PROMENADE + 0.04):
+            with group(0, TRACK, PROMENADE + 0.04):
                 car(j)
     mark_section(start, 3)
 

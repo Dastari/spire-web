@@ -83,6 +83,13 @@ def rooftop(x, y, z, w, d):
                     )
 
 
+# Where the boilers stand, their radius and height.
+BOILERS = [
+    (31.3, 16.5, 2.37, 5), (-15.6, 3.3, 1.8, 5.6), (25, 6, 1.87, 4.38),
+    (11.2, 35.3, 1.9, 4.36), (30.3, 0.6, 1.5, 4.36), (-2.5, 31, 1.7, 2.24),
+]
+
+
 def boiler(x, y, z, r, height):
     with group(x, y, z):
         cylinder(0, 0, -7, r, height + 7, green, n=32)
@@ -305,9 +312,10 @@ def perimeter():
                 with group(0, 0, GROUND, a):
                     with group(0, 32.3, 0):
                         tenement(i, 5.5, 5.5)
-                    if i % 3 == 0:
+                    # The oldest houses reach on to the quay at 15 and 16.
+                    if i % 3 == 0 and i != 15:
                         lantern(0, 28.05, 0, 6, True)
-                    if i % 6 == 4:
+                    if i % 6 == 4 and i != 16:
                         bench(1.2, 28.5, 0)
             # Water stairs, kept clear of the three link bridges.
             near = min(abs((a - x + pi) % (2 * pi) - pi) for x in links)
@@ -322,15 +330,8 @@ def perimeter():
         gaps = sorted([(x % (2 * pi), 1.72 / 27.6) for x in links] + [(x, 1.7 / 27.6) for x in steps])
         for (x, g), (y, h) in zip(gaps, gaps[1:] + [(gaps[0][0] + 2 * pi, gaps[0][1])]):
             balustrade_ring(27.62, GROUND, x + g, y - h, False)
-    # The radial service courts behind the street.
-    for x, y, r, h in [
-        (-16, -5, 2.37, 5),
-        (-17, 2.1, 2.89, 8.74),
-        (25, 6, 1.87, 4.38),
-        (9, -17, 3.3, 9.2),
-        (3, -17, 1.64, 4.36),
-        (-4, -15, 1.94, 2.24),
-    ]:
+    # Boilers stand in the canal that cools them, clear of quay and bridges.
+    for x, y, r, h in BOILERS:
         boiler(x, y, -1.91, r, h)
     for x, y, z, w, d in [
         (-8, 1, -2.38, 6, 22),
@@ -347,19 +348,21 @@ def perimeter():
     ]:
         box(x, y, -5.7, w, d, 5.7 + z, steel, "paving")
         for s in [-1, 1]:
-            rail((x - w * 0.5, y + d * 0.49 * s), (x + w * 0.5, y + d * 0.49 * s), z, 6)
-            light((x, y + d * 0.5 * s, z + 2), 9, 5)
+            # The courts end where the quay begins.
+            edge = y + d * 0.49 * s
+            half = sqrt(max(0, 27.2**2 - (edge - CENTER[1]) ** 2))
+            a, b = max(x - w * 0.5, CENTER[0] - half), min(x + w * 0.5, CENTER[0] + half)
+            if b - a > 1.5:
+                rail((a, edge), (b, edge), z, max(1, round((b - a) / 1.7)))
+                lantern((a + b) / 2, edge, z, 7, True)
 
 
 def utilities():
     # A trunk with flange bands and a 90 degree elbow down into the paving.
     for x, y, z, yaw, run in [
-        (-16, -5, 0.58, 0, 5.8),
-        (-17, 2.1, 2.58, 0, 6.74),
-        (-17, 2.1, 4.4, pi / 2, 6.8),
-        (9, -17, 3.43, pi / 2, 8.4),
-        (9, -17, 0.22, pi, 5.58),
-        (25, 6, 1.41, pi / 2, 6.66),
+        (x, y, h * 0.6 - 1.91, atan2(y - CENTER[1], x - CENTER[0]) + turn, r * 1.1 + 0.35)
+        for x, y, r, h in BOILERS
+        for turn in (0, 2.2)
     ]:
         with group(x, y, z, yaw):
             for dy in [-0.33, 0.33]:

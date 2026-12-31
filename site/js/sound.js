@@ -230,7 +230,6 @@ function createSound() {
   }
 
   function acoustics() {
-    bands.heels = Array.from({ length: 5 }, heelSample);
     bands.city = texture(40, 124);
     bands.wind = texture(138, 725);
     bands.water = texture(230, 1540);
@@ -311,6 +310,7 @@ function createSound() {
       if (master) {
         if (!document.hidden && ctx.state !== "running") visibility();
         else loadScore();
+        loadSteps();
         return;
       }
       const Audio = window.AudioContext || window.webkitAudioContext;
@@ -346,6 +346,7 @@ function createSound() {
       falls.push(...(d.outfalls || []));
       clocks.push(...(d.clocks || []));
       master = out;
+      loadSteps();
       document.addEventListener("visibilitychange", visibility);
       visibility();
     } catch {
@@ -404,101 +405,63 @@ function createSound() {
     hit("noise", 1900, 0.18 * v, 0.16, p, 0.17);
   }
 
-  // The small hard heel excites short, inharmonic modes in the shoe and
-  // the stone. Reuse each strike for its returns from the two facades.
-  function heelStrike(brick, weight, pitch, pan) {
-    const t = ctx.currentTime, rate = pitch * (brick ? 1.08 : 1) * (1 + foot * 0.025);
-    const walls = state?.space?.walls;
-    const reflect = (0.19 + 0.11 * alley + 0.07 * cover) * (1 - 0.86 * high);
-    const sample = bands.heels[(random() * 5) | 0];
-    for (let i = 0; i < 3; i++) {
-      const side = i === 1 ? -1 : 1;
-      const d = Math.min(18, walls?.[i === 1 ? 6 : 2] ?? 10);
-      const delay = i ? (i === 1 ? 0.044 : 0.134) + d * 2 / 343 : 0;
-      const out = ctx.createStereoPanner(), node = ctx.createBufferSource();
-      out.pan.value = i ? side * 0.61 : pan;
-      out.connect(i ? effects : scene);
-      const volume = gain(out, weight * (i ? reflect * (i === 1 ? 1 : 0.48) : 1));
-      node.buffer = sample;
-      node.playbackRate.value = rate;
-      if (i) {
-        const wall = ctx.createBiquadFilter();
-        wall.type = "lowpass";
-        wall.frequency.value = i === 1 ? 3450 : 2240;
-        node.connect(wall).connect(volume);
-      } else node.connect(volume);
-      node.start(t + delay);
+  // Eight half-second slots per surface, with silence around every cut.
+  // The water track is a quiet layer so the underlying shoe stays audible.
+  const paving = 0, boards = 8, gantry = 16, waterStep = 24;
+  const lastStep = new Int8Array(4).fill(-1);
+  let steps, fetchingSteps = false, foot = 1;
+
+  async function loadSteps() {
+    if (steps || fetchingSteps) return;
+    fetchingSteps = true;
+    try {
+      const embedded = window.district?.steps;
+      const response = await fetch(embedded ? "data:audio/mpeg;base64," + embedded : "data/steps.mp3");
+      if (!response.ok) return;
+      steps = await ctx.decodeAudioData(await response.arrayBuffer());
+    } catch {
+      // Leave footfalls silent until a later gesture can load them.
+    } finally {
+      fetchingSteps = false;
     }
   }
 
-  function heelSample() {
-    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.125), ctx.sampleRate);
-    const data = buffer.getChannelData(0), tune = 0.955 + 0.09 * random();
-    let low = 0;
-    for (let i = 0; i < data.length; i++) {
-      const t = i / ctx.sampleRate, a = 2 * Math.PI * t * tune;
-      const n = random() * 2 - 1;
-      low += (n - low) * 0.47;
-      data[i] = Math.min(1, t * 2500) * (
-        0.31 * low * Math.exp(-295 * t) +
-        0.14 * Math.sin(2180 * a) * Math.exp(-245 * t) +
-        0.13 * Math.sin(1267 * a) * Math.exp(-171 * t) +
-        0.105 * Math.sin(716 * a) * Math.exp(-116 * t) +
-        0.084 * Math.sin(286 * a) * Math.exp(-71 * t)
-      );
-    }
-    return buffer;
+  function playStep(bank, rate, level, pan, when) {
+    const previous = lastStep[bank / 8];
+    let index = Math.floor(random() * (previous < 0 ? 8 : 7));
+    if (previous >= 0 && index >= previous) index++;
+    lastStep[bank / 8] = index;
+    const node = ctx.createBufferSource(), side = ctx.createStereoPanner();
+    node.buffer = steps;
+    node.playbackRate.value = rate;
+    side.pan.value = pan;
+    side.connect(scene);
+    node.connect(gain(side, level));
+    node.start(when, (bank + index) * 0.5, 0.49);
   }
 
-  let foot = 1;
+  function step(detail) {
+    if (!steps) return;
+    const surface = detail.surface;
+    const bank = surface === "metal" || surface === "iron" || surface === "plate" ? gantry :
+      surface === "timber" || surface === "wood" ? boards : paving;
+    const run = clamp(((detail.speed || 0) - 1.4) / 3.8);
+    foot = -foot;
+    const pan = foot * 0.105;
+    const level = (0.39 + 0.33 * run) * (state?.walker?.crouch ? 0.32 : 1) *
+      (0.94 + 0.12 * random() + 0.026 * foot);
+    const pitch = (surface === "brick" || surface === "setts" ? 0.99 : bank === paving ? 0.91 : 0.955)
+      + 0.11 * run + foot * 0.012 + (random() - 0.5) * 0.056;
+    const now = ctx.currentTime;
+    playStep(bank, pitch, level, pan, now);
+    if (detail.wet || surface === "wet") playStep(waterStep, pitch, level * 0.29, pan, now + 0.028);
+  }
+
   function event(name, detail = {}) {
     if (!master || document.hidden || levels.muted || ctx.state === "closed") return;
     const pitch = 0.92 + random() * 0.16;
     switch (name) {
-      case "step": {
-        const surface = detail.surface, run = clamp(((detail.speed || 0) - 2) / 3);
-        const v = (0.7 + run * 0.42) * (state?.walker?.crouch ? 0.48 : 1);
-        const metal = surface === "metal" || surface === "iron" || surface === "plate";
-        const wood = surface === "timber" || surface === "wood";
-        const brick = surface === "brick" || surface === "setts";
-        // A heel strike, then the sole coming down. Running shortens the
-        // interval. A little asymmetry keeps a long walk from sounding looped.
-        foot = -foot;
-        const pan = foot * 0.095, toe = 0.074 - run * 0.037 + random() * 0.013;
-        const weight = v * (0.92 + random() * 0.12 + foot * 0.04);
-        const paving = !wood && !metal;
-        if (paving) {
-          heelStrike(brick, weight, pitch, pan);
-          hit("sine", 146 * pitch, 0.052 * weight, 0.11, pan, 0, 83);
-          hit("noise", 1380 * pitch, 0.146 * weight, 0.115, pan, toe, 0, 0.002);
-          hit("noise", 580 * pitch, 0.12 * weight, 0.14, pan, toe);
-        } else {
-          hit("sine", (wood ? 162 : 112) * pitch, 0.13 * weight, 0.18, pan, 0, 51);
-          hit("noise", (brick ? 1350 : wood ? 510 : 825) * pitch, 0.36 * weight, 0.16, pan);
-          hit("noise", (brick ? 3800 : 2100) * pitch, 0.13 * v, 0.18, pan, toe);
-          hit("noise", 470 * pitch, 0.2 * weight, 0.19, pan, toe, 0, 0.014);
-        }
-        if (metal) {
-          // A plate rings briefly under the boot, damped by the sole.
-          hit("sine", 319 * pitch, 0.044 * v, 0.31, pan);
-          hit("sine", 857 * pitch, 0.023 * v, 0.19, pan);
-          hit("noise", 2970, 0.15 * weight, 0.085, pan);
-        } else if (wood) {
-          hit("triangle", 213 * pitch, 0.038 * v, 0.25, pan, 0.027, 186);
-          hit("sine", 372 * pitch, 0.031 * v, 0.13, pan, toe, 331);
-        } else if (brick) {
-          for (let i = 0; i < 3; i++)
-            hit("noise", 1700 + random() * 2600, 0.066 * v, 0.058, pan, toe + random() * 0.071);
-        }
-        if (detail.wet || surface === "wet") {
-          hit("noise", 3270, (paving ? 0.065 : 0.19) * v, 0.32, pan, 0.02, 0, 0.032);
-          for (let i = 0; i < 3; i++) {
-            const hz = 480 + random() * 540;
-            hit("sine", hz, (paving ? 0.005 : 0.012) * v, 0.074, pan, toe + random() * 0.103, hz * 1.8);
-          }
-        }
-        break;
-      }
+      case "step": step(detail); break;
       case "jump": hit("noise", 900, 0.37, 0.32, 0, 0, 0, 0.045); break;
       case "land":
       case "roll":

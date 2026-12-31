@@ -312,7 +312,6 @@ def warrens():
                 start = len(faces)
                 if j % 3 == 0 and not on_axis:
                     lantern(-1.6, KERB1 - 0.34, 0, 5.5, True)
-                    blockers.pop()
                 if covered:
                     box(0, 37.1, 2 * STOREY - 0.72, 0.34, KERB1 - KERB0, 0.3, "4f4a44", "iron", skip="t")
                 if j % 5 == 3 and not covered and not stairs:
@@ -368,8 +367,9 @@ def warrens():
             with group(0, 0, HIGH, a):
                 for s in (-1, 1):
                     lantern(s * 3.4, 39.6, 0, 7, True)
-                horns(0, 41.2, 3.4)
-                cylinder(0, 41.2, 0, 0.09, 3.4, iron, n=8)
+                horns(2.6, 41.1, 3.4)
+                cylinder(2.6, 41.1, 0, 0.09, 3.4, iron, n=8)
+                block(2.6, 41.1, 0.3, 0.3)
                 kiosk(0, 39.9, 0)
         # ------------------------------------------------ lifts through every level
         for x in EVEN:
@@ -521,8 +521,7 @@ def stilts():
                                 beam((-s * 0.3 + t, 1.3, 0), (-s * 0.3 + t, 0, -1.4), 0.1, 0.12, oak, "timber")
                     mark_section(start, 1)
                     mark_building(start)
-                    lantern(s * (W / 2 - 0.35), 3.15, 0, 5, True)
-                    blockers.pop()
+                    lantern(s * (W / 2 - 0.2), 3.3, 0, 5, True)
     # Lodgings on the old service courts, beside the boilers.
     for x, y, turn, w, d, floors, k in (
         (25.0, -1.6, pi / 2, 4.6, 4.2, 5, 1), (25.0, 12.6, pi / 2, 4.8, 4.2, 4, 6),

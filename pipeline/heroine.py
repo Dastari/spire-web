@@ -137,6 +137,13 @@ class Tailor:
         if closed:
             dx[:,0]=dx[:,-1]=p[:,1]-p[:,-2]
         norm=unit(np.cross(dx,np.gradient(p,axis=0)))*(-1 if flip else 1)
+        if mat==HAIR:
+            # The spare pattern coordinate holds an octahedral comb direction.
+            tangent=unit(np.gradient(p,axis=0))
+            d=tangent/np.maximum(1.e-9,abs(tangent).sum(axis=2,keepdims=True))
+            uv=d[:,:,:2]
+            octant=np.where(d[:,:,2:]<0,(1-abs(uv[:,:,::-1]))*np.sign(uv),uv)
+            packed=np.rint((octant*.5+.5)*255)
         base=len(self.vertices)
         for j in range(h):
             wt=joints[j] if isinstance(joints,list) else joints
@@ -147,6 +154,8 @@ class Tailor:
             for i in range(w):
                 u,v=i/(w-1),j/(h-1)
                 a,b=motion(u,v) if motion else (0,self.swing)
+                if mat==HAIR:
+                    a=(packed[j,i,0]+256*packed[j,i,1])/65535
                 self.vertices.append((*p[j,i],mat,*norm[j,i],0,*ids,*weights,u,v,a,b))
                 if i*j:
                     k=base+j*w+i
@@ -268,55 +277,86 @@ class Tailor:
         for t in np.linspace(0,1,17):
             row=[]
             for a in np.linspace(-pi,pi,49):
-                lat=1.56*t+(1-t)*(.94*cos(a)-.47+.053*sin(5*a))
-                row.append(((.094+.002*sin(a*19-t*6))*cos(lat)*sin(a),1.647+.143*sin(lat),-.004+.127*cos(lat)*cos(a)))
+                lat=pi*.5*t+(1-t)*(.94*cos(a)-.47+.053*sin(5*a))
+                x=(.095+.002*sin(a*19-t*6))*cos(lat)*sin(a)
+                y=1.647+.144*sin(lat)
+                z=-.004+.13*cos(lat)*cos(a)
+                # Cover the high temples where the forehead is flatter than
+                # the ellipsoid. Ease the extra volume out over the crown.
+                if cos(a)>0 and 1.649<y<1.774:
+                    z=max(z,front(x,y)+.004)
+                row.append((x,y,z))
             rows.append(row)
         self.grid(rows,HAIR,6)
-        self.orb((0,1.588,-.125),(.075,.081,.072),HAIR,6,24,12)
-        for j in range(6):
-            path=[(.061*sin(t),1.588+.05*cos(t),-.127-.019*sin(t*2+j)-.003*j)
-                  for t in np.linspace(j,j+4,24)]
-            self.cord(path,.016,HAIR,6,8)
-        for s in [-1,1]:
+        # Coils sweep into a low chignon. The core stays under the rolled
+        # locks, whose offsets keep the silhouette irregular in profile.
+        self.orb((0,1.596,-.124),(.062,.058,.059),HAIR,6,18,10)
+        for j in range(7):
+            path=[]
+            for a in np.linspace(0,1,23):
+                t=2*pi*j/7+a*4.55
+                r=.061-.038*a*a+.005*sin(2*t+j)
+                path.append((r*sin(t),1.595+.96*r*cos(t),-.118-.066*sin(a*1.81)+.007*sin(3*t)))
+            self.cord(path,np.interp(np.linspace(0,1,23),[0,.29,.8,1],[.007,.019,.014,.003]),HAIR,6,6)
+        # Fold the forelock over the part, then tuck the crown into
+        # the chignon. Stagger the crests to break up the comb lines.
+        for j in range(9):
+            t=(j-4)/4
+            h=.003*sin(j*2.5)-.026*t*t-.004
+            x=.059*t
+            path=[(.014+x*.28,1.701,.093),
+                  (.011+x*.66,1.750+h,.101-.017*t*t),
+                  (x+.001,1.778+h,.064-.01*t),
+                  (x-.011,1.793+h,.014-.022*t),
+                  (x+.002,1.785+h,-.047),
+                  (x+.007,1.758+h,-.092),
+                  (x+.009,1.711+h,-.124),
+                  (x*.82,1.653,-.133),
+                  (x*.48,1.611,-.116)]
+            self.cord(path,[.003,.013,.017,.018,.019,.018,.016,.012,.004],HAIR,6,5,22)
+        for s in (-1,1):
+            # Fan out from the off-centre part over the crown to the bun.
+            for j in range(11):
+                t=j/10
+                k=sin(t*pi)
+                wave=.004*sin(4.2*j+s)
+                # The root turns back below the crown, so the outer
+                # arc flows continuously from the brow to the temple.
+                path=[(.014-.021*t,1.713+.062*t+.028*k,.105-.131*t**1.55),
+                      (.012-.007*t+s*(.019+.014*k),1.721+.035*k+.031*t-.003*s+wave*.56,.104-.109*t*t),
+                      (s*(.058+.011*k),1.688+.062*t+.031*k+wave,.087-.144*t*t),
+                      (s*(.080+.014*k-.022*t*t),1.662+.077*t+.012*k+wave,.043-.137*t),
+                      (s*(.088+.008*k-.034*t*t),1.656+.046*t-wave,-.019-.098*t),
+                      (s*(.082-.038*t*t),1.639+.035*t+wave,-.078-.049*t),
+                      (s*(.031+.02*k),1.604-.027*t,-.132)]
+                self.cord(path,[.009,.018,.018,.017,.017,.016,.007],HAIR,6,6,20)
+                if j%2==0:
+                    self.cord([(x+s*.007,y+.012,z+.007) for x,y,z in path],
+                              [.0002,.0014,.0012,.001,.0015,.0008,.0001],HAIR,6,3,16)
+            # Smaller nested waves fall behind the ear and loop up at the nape.
             for j in range(4):
-                b=.011*j
-                self.cord([(.017,1.737,.024-b),(s*.032,1.774,.036-b),
-                    (s*.061,1.751,.002-b),(s*.078,1.704,-.051-b*.5),
-                    (s*.06,1.645,-.095),(s*.024,1.59,-.141)],
-                    [.004,.013,.014,.014,.017,.011],HAIR,6,6,17)
-            for j in range(14):
-                t=j/13
-                b=.049*t
-                curl=.004*sin(1.2*j+s)
-                self.cord([(.019-b*.15,1.694+b+.004*s,.062-b*.81),
-                    (s*(.035+curl)+.018,1.712+b*1.12-.006*s+.005*sin(j*.6),.102-b*.75),
-                    (s*(.067+.017*sin(pi*t)),1.66+b*1.40+curl,.074-b*1.06),
-                    (s*(.085+.008*cos(j*.9)),1.643+b*1.52+curl,.021-b*1.48),
-                    (s*.081,1.63+b*.62,-.059-b),(s*.046,1.612-b*.54,-.114),
-                    (s*.01,1.569,-.137)],
-                    [.008,.016,.015,.014,.015,.016,.009],HAIR,6,6,20)
-            for j in range(6):
-                b=.006*j
-                self.cord([(.018-b*.2,1.715+b,.058-b),(s*.046,1.716+b-.011*s,.105-b),
-                     (s*.086,1.682+b,.07-b),(s*.093,1.655+b,.008-b*2),
-                     (s*.081,1.62+b,-.086)], [.001,.002,.0015,.001,.0003],HAIR,6,4,16)
-            # Short flyaways follow the grain of the sweep. Offset the
-            # roots so no continuous seam forms across the part.
-            for j in range(5):
-                q=j*.005
-                self.cord([(.018,1.71+q,.052-q),
-                           (s*.022+.017,1.715+q,.105-q),
-                           (s*.055,1.672+q,.09-q*.6),
-                           (s*.084,1.650+q,.056-q),
-                           (s*.09,1.657+q,-.025-q)], [.0005,.0013,.001,.0008,.0001],HAIR,6,4,13)
-            self.swing=2 if s>0 else 3
-            for j in range(3):
-                self.cord([(s*.056,1.695,.065),(s*.054,1.666,.082+j*.006),
-                     (s*(.069+j*.002),1.63,.075),(s*.058,1.589,.079),
-                     (s*.07,1.563-j*.005,.057),(s*.071,1.522-j*.005,.041)],
-                     [.004,.002,.0014,.0009,.0006,.0002],HAIR,6,4,21)
+                q=.008*j
+                self.cord([(s*.068,1.67,.048),(s*.089,1.65+q,.025),
+                           (s*.091,1.617+q,-.018),(s*.083,1.589+q,-.073),
+                           (s*.057,1.593+q,-.125),(s*.031,1.622,-.129)],
+                          [.006,.012,.013,.014,.009,.003],HAIR,6,5,17)
+            # Three guide curves per side. The fractional tag selects a
+            # chain. UV height gives arc progression, including turned ends.
+            curls=[
+                [(.043,1.704,.081),(.052,1.675,.088),(.071,1.642,.077),
+                 (.062,1.609,.083),(.058,1.584,.085),(.074,1.558,.064),(.071,1.527,.055)],
+                [(.071,1.676,.044),(.085,1.646,.035),(.078,1.611,.031),
+                 (.087,1.581,.032),(.082,1.55,.018),(.075,1.531,.028),(.08,1.509,.031)],
+                [(.077,1.63,-.054),(.082,1.605,-.068),(.073,1.574,-.082),
+                 (.079,1.554,-.07),(.074,1.531,-.057),(.066,1.516,-.063),(.07,1.493,-.07)]]
+            for family,path in enumerate(curls):
+                self.swing=(2 if s>0 else 3)+family*.25
+                for j in range(3):
+                    strand=[(s*(x+.0016*j*sin(i*1.7+j)),y+.0017*s*i-.0008*j*i,
+                             z+.0018*j*cos(i+j)) for i,(x,y,z) in enumerate(path)]
+                    radius=np.array([.003,.0025,.0017,.0015,.0012,.0007,.00012])
+                    self.cord(strand,radius*(1 if not j else .41),HAIR,6,4,19)
             self.swing=0
-
     def bodice(self):
         self.loft([(1.42,.065,.065,0),(1.48,.049,.05,0),(1.545,.045,.048,.002),
                    (1.6,.059,.056,.007)],SKIN,[4,5,5,6])
