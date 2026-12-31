@@ -29,7 +29,18 @@ exports.hands = (page) => {
     const n = ui.find(flags === null ? name : RegExp(name, flags), role);
     if (!n) throw Error("Not on show: " + name);
     ui.reveal(n);
-    return new Promise((ok) => setTimeout(() => ok({ x: n.memo.node.ax + n.w / 2, y: n.memo.node.ay + n.h / 2, l: n.memo.node.ax, t: n.memo.node.ay, w: n.w, h: n.h }), n.ay < 0 || n.ay + n.h > innerHeight - 60 ? 500 : 40));
+// Lists glide to where they are sent. Wait until it has stood still for some frames.
+    return new Promise((ok) => {
+      const t = performance.now();
+      let was = "", still = 0;
+      requestAnimationFrame(function look() {
+        const { ax, ay, w, h } = n.memo.node, now = [ax, ay, w, h].map(Math.round).join();
+        still = now === was ? still + 1 : 0;
+        was = now;
+        if (still < 5 && performance.now() - t < 2000) return requestAnimationFrame(look);
+        ok({ x: ax + w / 2, y: ay + h / 2, l: ax, t: ay, w, h });
+      });
+    });
   }, [name.source ?? name, name.flags ?? null, role]);
   return {
     at,

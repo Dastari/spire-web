@@ -1,9 +1,8 @@
 // What she wears and carries, and the screen where it changes. Names and
 // numbers stand in for the real ones; nothing in the city reads them yet,
 // except that a lamp in her hand gives light.
-// Left out until it is settled how armour goes with clothing. `true` brings its
-// places, things and numbers back.
-const ARMOUR = false;
+// `false` leaves armour out: its places, things and numbers.
+const ARMOUR = true;
 const ITEMS = (() => {
   // name, what it is, where it goes, its numbers
   const list = {
@@ -332,7 +331,7 @@ function createCharacter({ input, me, wall, lamp }) {
           ? box("absolute inset-0 flex justify-between px-8 pt-[76]", { key: "worn" },
             box("flex gap-8 items-start", {}, column(all.slice(0, -1), size), box("w-[176] pt-7", {}, numbers("body"))),
             box("flex gap-8 items-start", {}, box("w-[176] pt-7", {}, numbers("skills")), column(["Clothing"], size, true)))
-          : box("absolute inset-0 flex justify-between px-8 pt-[76] pb-8", { key: "carried" },
+          : box(cx("absolute inset-0 flex justify-between px-8 pt-[76]", keys && room ? "pb-[72]" : "pb-8"), { key: "carried" },
             box("w-[466] h-full overflow-y-auto -ml-2 pl-2 pr-3", {}, bag()), box("w-[258]", {}, grid(all, false, "left"))),
         box(cx("absolute bottom-8 flex justify-center", tab === "Character" ? "inset-x-0" : "left-[490] right-[330]"), { key: "name" }, plate()),
         keys && room && box("absolute left-8 bottom-5", { key: "tips" }, tips(input, tab === "Character" ? [["Del", 2, "Unequip"]] : [])),
