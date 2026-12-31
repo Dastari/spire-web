@@ -63,6 +63,7 @@ function createWalker(rig, ground) {
     stride: 0,       // how far she is through two steps, 0 to 1
     hop: 0, rising: 0, airborne: false,
     bones: rig?.bones, torch: null, flame: [5.2, 4.3, 2.3],
+    parts: { feet: true, head: true, hands: true }, // what is worked out on top of the clips: feet on the floor, the look, arms that hold
     calm: { left: 1, right: 1 }, // how far each arm may hang by itself: when she stands or walks and has nothing in it
     playing: "",
   };
@@ -258,14 +259,14 @@ function createWalker(rig, ground) {
     // Head, neck and chest share a look to where the player looks.
     const calm = Math.max(0, 1 - taken * 1.4),
       wanted = wrap((w.look ?? w.yaw + twist) - w.yaw - twist),
-      seen = Math.abs(wanted) < 2 ? Math.max(-1, Math.min(1, wanted)) : 0;
+      seen = w.parts.head && Math.abs(wanted) < 2 ? Math.max(-1, Math.min(1, wanted)) : 0;
     gaze = ease(gaze, seen * calm * (w.speed > 0.1 ? 0.4 : 0.7), 3.2);
     if (Math.abs(gaze) > 0.004) {
       rig.twist(rig.id.spine_03, gaze * 0.18);
       rig.twist(rig.id.neck_01, gaze * 0.34);
       rig.twist(rig.id.Head, gaze * 0.48);
     }
-    stand(dt, w.airborne || w.seat ? 0 : Math.max(0, 1 - taken * 1.2), ease);
+    stand(dt, w.airborne || w.seat || !w.parts.feet ? 0 : Math.max(0, 1 - taken * 1.2), ease);
 
     w.slack += ((busy() || w.playing || w.crouch || w.airborne || w.speed > 2.2 ? 0 : 1) - w.slack) * Math.min(1, dt * 7);
     const has = w.hold?.(dt), free = (side) => 1 - Math.min(1, Math.max(0, has?.[side] || 0));

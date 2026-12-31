@@ -45,9 +45,9 @@ what E does. That can be turned off under Gameplay.
 | Safe, single or automatic, stock, one hand or two, look at it | 2, 3, 4, 5 | |
 | Look where she looks | L | |
 | Overhead view, first person | C, V | down, R3 |
-| Free camera, and back | N | *Views*, or bind a button |
+| Free camera, and back | N | *Developer*, *Views*, or bind a button |
 | Menu, character | Esc, I | Menu, View |
-| Directory, movements | G, T | *Menu*, up |
+| Directory, poses | G, T | *Menu*, up |
 
 A click captures the mouse. Esc, the menu and her own screen give it back, and
 *Capture the mouse* under Gameplay turns this off.
@@ -61,6 +61,18 @@ Every key and button can be changed under *Controls*. The camera tilts between
 is in the way. *Directory* finds any door,
 stop or square and draws a line to it. *Walk there* does the walking,
 including the tram. Settings are kept in the browser's local storage.
+
+*Developer* in the menu holds what is for trying things out:
+
+| | |
+| --- | --- |
+| Poses | Every movement she has, and her stances |
+| Rig | Her bones, or those the clips move, drawn over the picture. Feet on the floor, head follows the view and hands on the gun, each on or off |
+| Views | The whole district, one storey at a time, the free camera, and others |
+| Components | The interface kit |
+| Ammunition | *Physicalised ammo* swaps between the two ways below. *Refill* |
+| Skin | The temperature of the air, −10 to 45 °C, and wetness |
+| Time | Full, half or a tenth of the speed. The frame rate |
 
 ## Getting about
 
@@ -102,11 +114,25 @@ followed to the first wall, floor or water in its line. The bolt, the magazine
 with the rounds in it, the selector and the folding stock all move, cases fly out
 of the top and roll about, and an empty gun keeps its bolt back.
 
-There are 100 rounds: 20 in the gun, two magazines in her pockets and a box of 50.
-Changing takes the fullest magazine from her pockets, and the old one goes back
+### Ammunition
+
+On trial: rounds are a number she has, not things in her pockets. There are kinds
+of them, and each gun uses one. She can hold 200 light, 50 heavy and 6 explosive,
+and what she wears can change that. The Škorpion uses light rounds.
+
+| In `site/js/items.js` | |
+| --- | --- |
+| `STOCK.ammo` | The kinds: name and how many she can hold. A new kind is one more line |
+| `ammo: "light"` on a gun | The kind it uses |
+| `carry: { light: 40, heavy: -10 }` on anything worn | More or less of a kind |
+
+With *Physicalised ammo* on, under *Developer*, they are things again: 20 in the
+gun, two magazines in her pockets and a box of 50. Changing takes the fullest magazine from her pockets, and the old one goes back
 there with what is left in it. When none is better than the one in the gun, she
 puts the gun away and presses cartridges from the box into the empty ones, one by
-one. `site/js/ammo.js` keeps the count. It starts anew with every visit.
+one.
+
+`site/js/ammo.js` keeps the count both ways. It starts anew with every visit.
 
 | File | What it does |
 | --- | --- |
@@ -121,7 +147,7 @@ It loads after the first picture. Through her own eyes you see her own hands.
 All of the interface is drawn in the canvas. The page holds no other element than
 the canvas, apart from an unseen text field for typing and an unseen line for
 screen readers. The guide shows every component in every state, with its code. It
-opens from *Components* in the menu, or on its own at `ui/`.
+opens from *Components* under *Developer*, or on its own at `ui/`.
 
 ```js
 ui.show(() =>

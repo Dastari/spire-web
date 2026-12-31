@@ -750,12 +750,14 @@ async function createRenderer(canvas, report = () => {}) {
   // Sable as she is now. The first figure of her stands in until she is ready,
   // and stays where the graphics card cannot draw her. See pipeline/sable.py.
   let sable = null, wearing = "";
+  const bones = {};
+  const sky = {}; // the air round her
   const small = matchMedia("(pointer: coarse)").matches; // telephones have little memory for pictures
   const herself = !rig || typeof SABLE === "undefined" ? Promise.resolve(false) : SABLE.createHeroine(gl, {
     base: "", rig, lamplight, detail: small ? "low" : "medium", // for the street. See draw.portrait for close up
     airlight: `precision highp sampler3D;\nconst vec2 CENTER=vec2(7.85,11.55);\n${airlight}`,
     load: async (name) => new Blob([decode(await district["sable-" + name.split("/").pop()])]).arrayBuffer(),
-  }).then((her) => !!(sable = her)).catch((e) => (console.warn("Sable could not be drawn:", e), false));
+  }).then((her) => (her?.weather(sky), !!(sable = her))).catch((e) => (console.warn("Sable could not be drawn:", e), false));
   /** The breeze that moves the washing lines, in metres a second squared. */
   function breeze(f) {
     const t = f.windTime ?? 0, a = 0.09 * f.x + 0.05 * f.y,
@@ -2305,6 +2307,17 @@ async function createRenderer(canvas, report = () => {}) {
     gl.uniform1f(u.grit, options.grain);
     gl.uniform1f(u.sharp, quality < 0.99 ? 0.6 * (1 - quality) + 0.1 : 0);
     screen();
+    if (options.skeleton && rig && v.figure) {
+      // Her own bones, or those the clips move and hers follow.
+      const own = options.skeleton === "body" && sable?.view.body, which = own ? "body" : "clips";
+      if (!bones[which]) {
+        bones[which] = createSkeleton(gl, program, own
+          ? { joints: own.plan.joints, parents: own.plan.par, spot: (i) => own.frame(own.plan.joints[i]).at }
+          : { joints: Object.keys(rig.id), parents: rig.parents, spot: rig.spot });
+        pending.splice(0).forEach((f) => f());
+      }
+      bones[which](clear, v.figure, canvas.width, canvas.height);
+    }
     mark("lens");
   }
   draw.route = (strip) => {
@@ -2392,7 +2405,7 @@ async function createRenderer(canvas, report = () => {}) {
   draw.herself = herself;
   draw.sable = () => sable;
   /** Degrees round her, and how much she has run. Her skin shows both. */
-  draw.weather = (o) => sable?.weather(o);
+  draw.weather = (o) => sable?.weather(Object.assign(sky, o));
   draw.steam = district.steam;
   draw.gl = gl;
   draw.clearance = clearance;

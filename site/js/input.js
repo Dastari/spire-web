@@ -36,7 +36,7 @@ const ACTIONS = {
   menu: ["Menu", "Escape", 9, "Interface"],
   character: ["Character", "KeyI", 8, "Interface"],
   directory: ["Directory", "KeyG", null, "Interface"],
-  moves: ["Movements", "KeyT", 12, "Interface"],
+  moves: ["Poses", "KeyT", 12, "Interface"],
   mute: ["Mute", "KeyM", null, "Interface"],
   hud: ["Hide or show the interface", "KeyH", null, "Interface"],
   fullscreen: ["Fullscreen", "KeyF", null, "Interface"],

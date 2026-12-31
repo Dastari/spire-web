@@ -21,7 +21,7 @@ const PLACES = Object.fromEntries([
 
 const pictureOf = (id) => ITEMS[id]?.picture || id;
 
-function createCharacter({ input, me, wall, lamp, wears, loaded }) {
+function createCharacter({ input, me, wall, lamp, wears, loaded, physical }) {
   const STORE = "lowtown.worn", SEEN = "lowtown.things", // what she wears, and what there was when that was kept
     KIND = { Weapons: "weapon", Armour: "armour", Clothing: "clothing", Pockets: "use" },
     ARM = ["Damage", "Speed", "Range"], GUARD = ["Cuts", "Blows", "Heat"],
@@ -123,7 +123,7 @@ function createCharacter({ input, me, wall, lamp, wears, loaded }) {
     return true;
   }
 
-  const ammo = createAmmo({ worn: () => worn, change });
+  const ammo = createAmmo({ worn: () => worn, change, way: physical });
 
   // ------------------------------------------------------------- the camera
   let open = false,
@@ -230,6 +230,8 @@ function createCharacter({ input, me, wall, lamp, wears, loaded }) {
     const it = ITEMS[id], old = place && worn[place] !== id ? ITEMS[worn[place]] : null, rows = [], same = !place || worn[place] === id;
     const row = (label, value, was, show) => rows.push({ label, value, show: show?.(value), diff: same ? 0 : value - was });
     if (it.arm) ARM.forEach((n, i) => row(n, it.arm[i], old?.arm?.[i] || 0));
+    for (const { id: k, name } of ammo.kinds) if (k === it.ammo) rows.push({ label: "Ammunition", show: name });
+    for (const { id: k, name } of ammo.kinds) if (it.carry?.[k] || old?.carry?.[k]) row(name, it.carry?.[k] || 0, old?.carry?.[k] || 0, kit.signed);
     if (it.guard) GUARD.forEach((n, i) => row(n, it.guard[i], old?.guard?.[i] || 0));
     if (it.drag || (it.guard && old?.drag)) row("Speed", -(it.drag || 0), -(old?.drag || 0), kit.signed);
     if (it.skill) SKILLS.forEach((n, i) => (it.skill[i] || old?.skill?.[i]) && row(n, it.skill[i], old?.skill?.[i] || 0, kit.signed));
@@ -278,12 +280,18 @@ function createCharacter({ input, me, wall, lamp, wears, loaded }) {
   function numbers(which) {
     const now = sums(worn), to = trying ? sums(put(worn, ...trying) || worn) : now;
     const bars = (names, key) => names.map((label, i) => kit.stat({ key: label, label, value: now[key][i], other: to[key][i], children: kit.bar({ value: now[key][i], other: to[key][i], max: 100, size: "sm" }) }));
-    const d = to.defence - now.defence;
+    const d = to.defence - now.defence, then = trying ? put(worn, ...trying) || worn : worn;
+    /** Rounds of each kind, and how many she can hold. */
+    const rounds = ({ id, name }) => {
+      const most = ammo.most(id), other = ammo.most(id, then);
+      return kit.stat({ key: id, label: name, value: most, other, show: (n) => `${ammo.left(id, then)} / ${n}`, children: kit.bar({ value: ammo.left(id, then), max: Math.max(most, other, 1), size: "sm" }) });
+    };
     return which === "body"
       ? box("gap-3 text-shadow", { key: "body" },
         ARMOUR && box("gap-1", {}, text("Defence", "text-sm text-bone-2 leading-tight"), text(to.defence, cx("text-4xl font-medium leading-none tabular", d > 0 ? "text-brass-4" : d < 0 ? "text-error-4" : ""))),
         ARMOUR && box("h-1"), bars(ARM, "arm"), ARMOUR && [box("h-1"), bars(GUARD, "guard")])
-      : box("gap-3 text-shadow", { key: "skills" }, SKILLS.map((label, i) => kit.stat({ key: label, label, value: now.skill[i], other: to.skill[i], show: kit.signed, children: kit.pips({ value: now.skill[i], other: to.skill[i], of: 10, size: 5 }) })));
+      : box("gap-3 text-shadow", { key: "skills" }, SKILLS.map((label, i) => kit.stat({ key: label, label, value: now.skill[i], other: to.skill[i], show: kit.signed, children: kit.pips({ value: now.skill[i], other: to.skill[i], of: 10, size: 5 }) })),
+        ammo.kinds.length > 0 && [box("h-1"), text("Ammunition", "text-sm text-bone-2 leading-tight"), ammo.kinds.map(rounds)]);
   }
   const plate = (cls = "") =>
     box(cx("items-center gap-4", cls), { key: "plate" }, text("Sable Marrow", "text-3xl font-medium leading-none text-shadow"),
@@ -326,7 +334,7 @@ function createCharacter({ input, me, wall, lamp, wears, loaded }) {
     if (!open) return null;
     const form = shape(), wide = form === "wide", [w, h] = ui.size, pad = input.device === "pad", keys = input.device !== "touch",
       size = h >= 860 ? "lg" : h >= 720 ? "md" : "sm",
-      room = h >= { lg: 860, md: 740, sm: 610 }[size] && (tab === "Carried" || w >= 1240); // for a line below the places, beside the pockets
+      room = h >= { lg: 860, md: 740, sm: 610 }[size] && (tab === "Carried" || w >= 1400); // for a line below the places, beside the pockets
     const tabs = box("flex items-center gap-4", { key: "tabs" },
       wide && keys && (pad ? kit.pad(4, input.family(), input.glyph(4)) : kit.key("Q")),
       kit.tabs({ name: "Pages", value: tab, options: ["Character", "Carried"], onChange: page, skip: true }),

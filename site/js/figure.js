@@ -294,5 +294,5 @@ async function loadFigure(blob) {
     }
     return bones;
   }
-  return { mesh, clips, joints: J, id, bones, world, inverse, clear, mix, settle, overlay, chain, spot, plant, twist, spin, between, sink, skin };
+  return { mesh, clips, joints: J, id, parents: parent, bones, world, inverse, clear, mix, settle, overlay, chain, spot, plant, twist, spin, between, sink, skin };
 }

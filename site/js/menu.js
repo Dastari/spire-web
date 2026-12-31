@@ -7,6 +7,7 @@ const DEFAULTS = {
   music: 0.65, effects: 0.8, muted: false,
   mouse: 1, capture: true, stick: 1, invert: false, deadzone: 0.16, distance: 5.2,
   alwaysRun: false, ring: true, hints: true, rumble: true, route: true,
+  physical: false, speed: 1, skeleton: "", feet: true, head: true, hands: true, air: 16, wet: 0, // for developers
 };
 // What each quality sets. Automatic lets the resolution follow the frame rate.
 const QUALITIES = {
@@ -37,7 +38,7 @@ function createStore() {
       timer = setTimeout(() => {
         try {
           // Only what was changed, so better defaults still reach everybody.
-          const own = Object.fromEntries(Object.entries(settings).filter(([k, v]) => v !== DEFAULTS[k]));
+          const own = Object.fromEntries(Object.entries(settings).filter(([k, v]) => v !== DEFAULTS[k] && k !== "speed"));
           localStorage.setItem(STORE, JSON.stringify({ settings: own, bindings: bindings() }));
         } catch {}
       }, 200);
@@ -122,8 +123,8 @@ function createMenu({ settings, input, apply, game }) {
   const pages = {
     Lowtown: () => [
       directions(),
-      ...[["Continue"], ["Character", "Directory", "Views", "Movements"], ["Graphics", "Sound", "Gameplay", "Controls"], ["Components", "Credits"]].map((names) =>
-        group(...names.map((name) => link(name, { Continue: close, Character: () => (close(), game.character()), Components: () => (close(), game.components()) }[name] || (() => show(name)), { size: "lg", autofocus: name === "Continue" })))),
+      ...[["Continue"], ["Character", "Directory"], ["Graphics", "Sound", "Gameplay", "Controls"], ["Developer", "Credits"]].map((names) =>
+        group(...names.map((name) => link(name, { Continue: close, Character: () => (close(), game.character()) }[name] || (() => show(name)), { size: "lg", autofocus: name === "Continue" })))),
     ],
     Directory: () => {
       const found = game.places(words);
@@ -142,11 +143,33 @@ function createMenu({ settings, input, apply, game }) {
       link("The power column", () => look(game.power)),
       link("The whole city", () => look(game.overview)),
     ],
-    Movements: () => {
-      const me = game.me();
+    Developer: () => [
+      group(...["Poses", "Rig", "Views"].map((name) => link(name, () => show(name), { autofocus: name === "Poses" })), link("Components", () => (close(), game.components()))),
+      heading("Ammunition"),
+      flip("Physicalised ammo", "physical"),
+      link("Refill", game.refill),
+      heading("Skin"),
+      slider("Temperature", "air", -10, 45, 1, (v) => v + " °C"),
+      slider("Wetness", "wet", 0, 1, 0.25, percent),
+      heading("Time"),
+      pick("Speed", "speed", [[1, "Full"], [0.5, "Half"], [0.1, "Tenth"]]),
+      flip("Show frame rate", "rate"),
+      restore(["physical", "air", "wet", "speed", "rate", "skeleton", "feet", "head", "hands"]),
+    ],
+    Rig: () => [
+      pick("Skeleton", "skeleton", [["", "Off"], ["body", "Body"], ["clips", "Clips"]]),
+      flip("Feet on the floor", "feet"),
+      flip("Head follows the view", "head"),
+      flip("Hands on the gun", "hands"),
+    ],
+    Poses: () => {
+      const me = game.me(), gun = game.gun();
       return [
+        heading("Stance"),
         toggle("Crouch", !!me.crouch, (v) => (me.crouch = v)),
         toggle("March", !!me.formal, (v) => (me.formal = v)),
+        gun && toggle("Gun drawn", gun.drawn, gun.draw),
+        gun?.drawn && [toggle("Both hands", gun.both, () => gun.play("hold")), toggle("Stock", gun.stock, () => gun.play("stock"))],
         ...Object.entries(MOVES).map(([name, moves]) => [
           heading(name),
           box("grid grid-cols-2 gap-x-1", { key: name }, Object.entries(moves).map(([label, steps]) => link(label, () => game.play(steps), { on: steps.includes(me.playing) }))),
@@ -170,9 +193,8 @@ function createMenu({ settings, input, apply, game }) {
       pick("Field of view", "view", [[0.85, "Narrow"], [1, "Normal"], [1.15, "Wide"], [1.3, "Very wide"]]),
       heading("Frames"),
       pick("Frame limit", "cap", [[0, "None"], [60, "60"], [30, "30"]]),
-      flip("Show frame rate", "rate"),
       document.fullscreenEnabled && toggle("Fullscreen", !!document.fullscreenElement, game.fullscreen),
-      restore(["quality", "resolution", "fog", "shadows", "shafts", "reflections", "detail", "light", "noir", "bloom", "flare", "grain", "view", "cap", "rate"]),
+      restore(["quality", "resolution", "fog", "shadows", "shafts", "reflections", "detail", "light", "noir", "bloom", "flare", "grain", "view", "cap"]),
     ],
     Sound: () => [
       toggle("Sound", !settings.muted, (v) => change({ muted: !v })),
@@ -278,7 +300,8 @@ function createMenu({ settings, input, apply, game }) {
   return {
     view,
     open(name = "Lowtown") {
-      trail = name === "Lowtown" ? [] : [["Lowtown", name]];
+      const over = { Poses: "Developer", Rig: "Developer", Views: "Developer" }[name];
+      trail = name === "Lowtown" ? [] : over ? [["Lowtown", over], [over, name]] : [["Lowtown", name]];
       show(name, true);
     },
     close,
@@ -295,6 +318,6 @@ function createMenu({ settings, input, apply, game }) {
       ui.update();
     },
     /** Twice a second: what the walker does may have changed by itself. */
-    tick: () => page === "Movements" && ui.update(),
+    tick: () => page === "Poses" && ui.update(),
   };
 }

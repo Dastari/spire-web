@@ -4,11 +4,13 @@
 //   guard  [cuts, blows, heat]                 drag     what it costs in speed
 //   skill  [command, warmth, front, nerve, insight, standing]
 //   pockets  how many a belt has              rounds   how many a magazine takes, or with `box` a box has
+//   ammo    the kind of round a gun fires    carry    how many more of a kind she can hold: { light: 40 }
 // Its picture has the same key in THINGS, site/ui/icons.js, or the one in `picture`.
 const STOCK = {
+  ammo: { light: ["Light", 200], heavy: ["Heavy", 50], explosive: ["Explosive", 6] }, // kinds of rounds: name, how many she can hold
   worn: { main: "skorpion", p1: "magazine20", p2: "magazine10", p3: "cartridgebox", loaded: "magazine20b", outfit: "suit", belt: "straps", shoes: "heels" }, // place: thing, to begin with
   things: {
-    skorpion: ["Škorpion vz. 61", "Machine pistol, one hand", "pistol", { arm: [38, 85, 50] }],
+    skorpion: ["Škorpion vz. 61", "Machine pistol, one hand", "pistol", { arm: [38, 85, 50], ammo: "light" }],
     magazine20: ["Magazine, 20 rounds", "7.65 × 17 mm", "use", { rounds: 20 }],
     magazine20b: ["Magazine, 20 rounds", "7.65 × 17 mm", "use", { rounds: 20, picture: "magazine20" }],
     magazine10: ["Magazine, 10 rounds", "7.65 × 17 mm", "use", { rounds: 10 }],

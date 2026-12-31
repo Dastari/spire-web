@@ -181,10 +181,10 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
     });
     // ---- her arms
     const home = M.back(house);
-    arms.right = now.right.on;
-    arms.left = now.left.on;
-    if (now.right.on > 0.001) hold("right", M.mul(home, now.right.wrist), now.right.fingers, now.right.on);
-    if (now.left.on > 0.001) hold("left", M.mul(home, now.left.wrist), now.left.fingers, now.left.on);
+    arms.right = me.parts.hands ? now.right.on : 0;
+    arms.left = me.parts.hands ? now.left.on : 0;
+    if (arms.right > 0.001) hold("right", M.mul(home, now.right.wrist), now.right.fingers, now.right.on);
+    if (arms.left > 0.001) hold("left", M.mul(home, now.left.wrist), now.left.fingers, now.left.on);
     kick *= Math.exp(-dt * 11);
     glow = Math.max(glow * Math.exp(-dt * 7), now.flash ? 0.75 : 0);
     if (spark && (spark.left -= dt) <= 0) spark = null;
@@ -199,11 +199,7 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
     filling = null;
     gun.gun.leave();
   }
-  /** The fullest magazine in her pockets, if it has more than the one in the gun. */
-  function better() {
-    const next = ammo().next;
-    return next && next.rounds > gun.gun.rounds ? next : null;
-  }
+  const better = () => ammo().better(gun.gun.rounds, gun.gun.size);
 
   // ---------------------------------------------------------------- shots
   const WATER = -2.52;
@@ -258,14 +254,14 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
     }
     const h = gun.gun;
     if (name === "pouch" && h.clip?.name.startsWith("reload")) {
-      // The old magazine goes where the new one comes from. Is there none any more, it goes back in.
-      const next = better(), got = next && ammo().swap(next.id, h.rounds);
+      // Is there no better one any more, the old one goes back in.
+      const got = better() && ammo().next(h.rounds, h.size);
       h.fresh = got ? got.rounds : h.rounds;
       if (got) h.size = got.size;
     }
     if (name === "loads" && !ammo().press(taken)) stop();
     if (name === "begins filling") taken = filling;
-    if (name === "ends filling" && filling === taken) filling = (after && ammo().short?.id) || null;
+    if (name === "ends filling" && filling === taken) filling = (after && ammo().short) || null;
     heard(name, more, at);
   }
 
@@ -281,7 +277,7 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
     /** Her eyes in the world. */
     get eyes() { return M.point(place(), lens); },
     get kick() { return kick; },
-    /** Shots left, how many the magazine takes, how the gun is set, and what else is in her pockets. */
+    /** Shots left, how many the magazine takes, how the gun is set, and how many she has besides. */
     get rounds() { return gun && [gun.gun.loaded, gun.gun.size, gun.gun.setting, ammo().spare]; },
     /** She presses cartridges into a magazine. */
     get filling() { return !!filling; },
@@ -326,15 +322,16 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
       if (name === "hold") return !lamp && !!(gun.gun.asked = gun.gun.asked === "two" ? "one" : "two");
       return gun.gun.play(name);
     },
-    /** The next magazine. When none in her pockets has more than the one in the
-     * gun, she fills those from the box, one after another. Once more: enough. */
+    /** The next magazine. Where magazines count and none in her pockets has more
+     * than the one in the gun, she fills those from the box, one after another.
+     * Once more: enough. */
     reload() {
       if (!this.ready) return false;
       const was = filling;
       if (was) stop();
       if (this.drawn && better()) return gun.gun.drawn ? gun.gun.play("reload") : true;
       const short = !was && ammo().short;
-      return !!short && this.fill(short.id, true);
+      return !!short && this.fill(short, true);
     },
     /** Fill a magazine from the box, and then the others too. */
     fill(id, all = false) {

@@ -1,10 +1,11 @@
 // Made-up things for the checks to try the character screen with. The game has
 // its own in site/js/items.js.
 const STOCK = {
+  ammo: { light: ["Light", 200], heavy: ["Heavy", 50], explosive: ["Explosive", 6], flare: ["Flare", 3] },
   worn: { main: "dagger", side: "revolver", sheath: "dirk", body: "jack", arms: "bracers", legs: "gaiters", hat: "cloche", neck: "locket", outfit: "dress", belt: "belt", gloves: "kid", legwear: "stockings", shoes: "boots", ring: "band", p1: "bandage", p2: "vial" },
   things: {
-    drumgun: ["Drum gun", "Long gun, both hands", "long", { arm: [40, 88, 62], two: true }],
-    revolver: ["Service revolver", "Pistol, one hand", "pistol", { arm: [58, 44, 48] }],
+    drumgun: ["Drum gun", "Long gun, both hands", "long", { arm: [40, 88, 62], two: true, ammo: "light" }],
+    revolver: ["Service revolver", "Pistol, one hand", "pistol", { arm: [58, 44, 48], ammo: "heavy" }],
     dagger: ["Gilt dagger", "Blade, one hand", "blade", { arm: [46, 78, 22] }],
     dirk: ["Boot dirk", "Blade, one hand", "blade", { arm: [34, 90, 14] }],
     baton: ["Watch baton", "Club, one hand", "club", { arm: [54, 58, 34] }],
@@ -35,7 +36,7 @@ const STOCK = {
     workcoat: ["Stair-blue work coat", "Coat", "outfit", { skill: [0, 1, 2, 0, 0, -1] }],
     greatcoat: ["Watch greatcoat", "Coat", "outfit", { skill: [4, -3, 1, 1, 0, 0] }],
     belt: ["Tool belt", "Belt, four pockets", "belt", { skill: [0, 0, 1, 0, 0, -1], pockets: 4 }],
-    rope: ["Rope belt", "Belt, two pockets", "belt", { skill: [0, 0, 2, 0, 0, -2], pockets: 2 }],
+    rope: ["Rope belt", "Belt, two pockets", "belt", { skill: [0, 0, 2, 0, 0, -2], pockets: 2, carry: { light: 40, explosive: -2 } }],
     kid: ["White-cuffed gloves", "Gloves", "gloves", { skill: [1, 0, 0, 0, 0, 2] }],
     gauntlet: ["Leather gauntlets", "Gloves", "gloves", { skill: [1, -1, 0, 1, 0, -1] }],
     mitts: ["Fingerless mitts", "Gloves", "gloves", { skill: [0, 1, 1, 0, 0, -1] }],

@@ -2,7 +2,8 @@ const stamp = new URL(document.querySelector("script[src*=boot]")?.src || locati
 const canvas = document.querySelector("canvas");
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 const CENTER = [7.85, 11.55];
-const seconds = () => performance.now() / 1000;
+let lag = 0; // milliseconds the game is behind the clock, once it has run slower
+const seconds = () => (performance.now() - lag) / 1000;
 /** A point given by distance from the column and angle, like the city plan. */
 const polar = (r, a, z) => ({
   x: CENTER[0] - r * Math.sin(a),
@@ -1026,7 +1027,7 @@ const PRESSED = {
   levelDown: () => overhead && showLevel((level ?? LEVELS.length) - 1),
   menu: () => performance.now() - escaped > 250 && (character?.open ? character.close() : menu.toggle()),
   directory: () => (character?.close(), menu.toggle("Directory")),
-  moves: () => (character?.close(), menu.toggle("Movements")),
+  moves: () => (character?.close(), menu.toggle("Poses")),
   mute: () => menu.change({ muted: !settings.muted }),
   hud: () => ((bare = !bare), ui.update()),
   fullscreen: () => fullscreen(),
@@ -1040,7 +1041,7 @@ input.changed = () => {
   menu.refresh();
 };
 /** Put changed settings to work and keep them. */
-const PICTURE = ["resolution", "fog", "shadows", "shafts", "reflections", "detail", "noir", "bloom", "flare", "light", "grain", "view", "ring"];
+const PICTURE = ["resolution", "fog", "shadows", "shafts", "reflections", "detail", "noir", "bloom", "flare", "light", "grain", "view", "ring", "skeleton"];
 function apply(changes) {
   const seen = PICTURE.filter((k) => k in changes);
   if (seen.length) drawing?.set(Object.fromEntries(seen.map((k) => [k, settings[k]])));
@@ -1048,6 +1049,8 @@ function apply(changes) {
   input.deadzone = settings.deadzone;
   if ("distance" in changes && !ownEyes()) state.dist = settings.distance;
   if ("route" in changes) chalk();
+  if (me) Object.assign(me.parts, { feet: settings.feet, head: settings.head, hands: settings.hands });
+  if ("air" in changes || "wet" in changes) drawing?.weather({ air: settings.air, wet: settings.wet });
   store.save(input.save);
 }
 ui.onPress = () => sound.event("ui");
@@ -1193,18 +1196,18 @@ const triggerPad = {
 /** What the gun has to show for itself: the rounds in it and in her pockets, how it is set, and while she aims where. */
 const SETTINGS = { 0: "Safe", 1: "Single", 20: "Automatic" };
 // Through her own eyes the dot is there as long as the gun is out.
-const gunState = () => (arms?.ready ? (arms.drawn || arms.filling ? [...arms.rounds, !overhead && !flying && (arms.aiming || ownEyes())].join() : "worn") : "");
+const gunState = () => (arms?.ready ? (arms.drawn || arms.filling ? [...arms.rounds, settings.physical, !overhead && !flying && (arms.aiming || ownEyes())].join() : "worn") : "");
 let gunShown = "";
 function gunHud(touch) {
   if (!arms?.ready || riding || flying) return null;
-  const { drawn, filling } = arms, [rounds, size, setting, spare] = arms.rounds, round = "rounded-full bg-black/30 text-shadow";
+  const { drawn, filling } = arms, [rounds, size, setting, spare] = arms.rounds, { kind } = character.ammo, round = "rounded-full bg-black/30 text-shadow";
   return [
     gunState().endsWith("true") && box("absolute inset-0 items-center justify-center", { key: "sight" }, box("size-[7] rounded-full bg-bone-4/90 border border-black/60")),
     (drawn || filling) && box("absolute right-6 flex items-center gap-5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds" },
       box("w-[104] h-[58] text-bone-4", { draw: (P, x, y, w, h, look) => P.mark(size ? "skorpion" + size : "skorpion", x, y - (w - h) / 2, w, look.color) }),
       box("items-end gap-0.5 min-w-[70]", {},
         box("flex items-baseline gap-1.5", {}, text(String(rounds), cx("text-3xl font-medium leading-none tabular", !rounds && "text-error-4")), text("/ " + spare, "text-sm text-bone-2 tabular")),
-        text(SETTINGS[setting] ?? "", "text-xs text-bone-2"))),
+        box("flex gap-2 text-xs text-bone-2", {}, kind && text(kind.name, "text-bone-4"), text(SETTINGS[setting] ?? "")))),
     touch && drawn && box("absolute right-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/30 items-center justify-center", { key: "fire", role: "button", label: "Fire", skip: true, drag: triggerPad },
       box("size-[34] rounded-full bg-bone-3/45")),
     touch && drawn && box("absolute right-[134] bottom-6", { key: "reload" }, kit.button({ icon: "refresh", name: "Reload", variant: "ghost", size: "lg", skip: true, cls: round, onPress: () => PRESSED.reload() })),
@@ -1353,6 +1356,8 @@ const menu = createMenu({
       reset();
     },
     me: () => me,
+    gun: () => (arms?.ready ? { drawn: arms.drawn, both: arms.gun.gun.hold === "two", stock: arms.gun.gun.stock > 0.5, draw: (on) => arms.draw(on), play: (name) => arms.play(name) } : null),
+    refill: () => (character?.ammo.fill(), ui.update()),
     character: () => character?.show(),
     components: showGuide,
     play(steps) {
@@ -1388,7 +1393,7 @@ createRenderer(canvas)
     me = createWalker(draw.rig, (x, y, z) => cityNav.stand(x, y, z, 0.6));
     me.heard = heard;
     arms = createArms({ draw, me, ammo: () => character.ammo, stand: (x, y, z) => cityNav.stand(x, y, z, 0.6), heard: (name, more, at) => gunHeard(name, more, at), rumble: (...a) => settings.rumble && input.rumble(...a) });
-    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp, wears: carries, loaded: () => arms.gun?.gun.loaded });
+    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp, wears: carries, loaded: () => arms.gun?.gun.loaded, physical: () => settings.physical });
     draw.standing = (x, y, z) => cityNav.stand(x, y, z, 0.7) !== null;
     apply(settings);
     reset();
@@ -1396,7 +1401,7 @@ createRenderer(canvas)
     jump(0);
     let last = performance.now(),
       counted = [last, 0],
-      ready = false, close = false, whole = false, quiet = 0, stood = "";
+      ready = false, close = false, whole = false, quiet = 0, waited = 0, stood = "";
     function frame(now) {
       requestAnimationFrame(frame);
       show(now);
@@ -1406,14 +1411,15 @@ createRenderer(canvas)
       if (now - last < least - 3) return;
       input.poll();
       captured.mind();
-      const delta = clamp((now - last) / 1000, 0.001, 0.1);
+      const delta = clamp((now - last) / 1000, 0.001, 0.1) * settings.speed;
+      lag += (now - last) * (1 - settings.speed);
       if (flying) fly(delta);
       else if (overhead) orbit(delta);
       else update(delta);
       // Aboard and between floors there is no room for a camera in front of her.
       const facing = character.open && !riding && !busy,
         v = facing ? character.look(delta) : flying ? flight : overhead ? districtView : state,
-        t = now / 1000;
+        t = (now - lag) / 1000;
       v.tram = cityNav.tram(t).angle;
       v.lifts = [0, 1, 2, 3].map((i) => cityNav.lift(i, t));
       v.hands = clockHands();
@@ -1422,12 +1428,14 @@ createRenderer(canvas)
       // From close by she is drawn in full.
       const away = facing || (overhead && !flying) ? 99 : Math.hypot(v.x - me.x, v.y - me.y, v.z - me.z - 1.2);
       if (ready) draw.beside((close = away < (close ? 3.9 : 3.4)));
-      // Her finest pictures are made ready while nothing moves, or behind the menu.
+      // Her finest pictures are made ready while nothing moves, behind the menu, or
+      // after a while in any case.
       if (!ready) {
         const still = `${me.x} ${me.y} ${me.yaw} ${v.yaw} ${v.pitch}`;
         quiet = still === stood ? quiet + delta : 0;
         stood = still;
-        if (whole && (quiet > 1.5 || menu.open)) draw.prepare(ready = true);
+        if (whole) waited += delta;
+        if (whole && (quiet > 1.5 || waited > 20 || menu.page())) draw.prepare(ready = true);
       }
       if (v.figure) {
         v.figure.ground = cityNav.stand;

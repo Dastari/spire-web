@@ -285,14 +285,16 @@ const parts = {
     await wait(500);
     await page.keyboard.up("w");
     check("no walking while it is open", still === (await get(() => [me.x, me.y].join())));
-    for (const name of ["Directory", "Views", "Movements", "Graphics", "Sound", "Gameplay", "Controls", "Credits"]) {
+    for (const name of ["Directory", "Graphics", "Sound", "Gameplay", "Controls", "Credits", "Developer", "Poses", "Rig", "Views"]) {
+      const from = await title();
       await click(name);
       await wait(120);
       const wide = await get(() => Math.max(...ui.all().map((n) => n.ax + n.w)));
       check(name + " opens", (await title()) === name && wide <= 400, wide > 400 ? wide + " px wide" : "");
       if (shots) await page.screenshot({ path: `${shots}/menu-${name.toLowerCase()}.png` });
+      if (name === "Developer") continue; // the last three lie below it
       await press("Escape");
-      check(name + " goes back", (await title()) === "Lowtown" && (await focus()) === name);
+      check(name + " goes back", (await title()) === from && (await focus()) === name);
     }
     // The guide to every component lies one row away.
     await click("Components");
@@ -315,7 +317,7 @@ const parts = {
     }
     await page.evaluate(() => menu.change({ quality: "auto" }));
     const offered = [];
-    for (const name of ["Movements", "Gameplay", "Controls"]) offered.push(await page.evaluate((n) => (menu.open(n), ui.words()), name));
+    for (const name of ["Poses", "Gameplay", "Controls"]) offered.push(await page.evaluate((n) => (menu.open(n), ui.words()), name));
     check("the hand lamp is no menu matter", !/lamp/i.test(offered.join()));
     await get(() => menu.open("Views"));
     const ways = [];
@@ -492,19 +494,19 @@ const parts = {
       show = async () => (await get(() => character.show()), await page.waitForTimeout(700));
     await show();
     const clothes = { Body: "The Apocathary Suit", Waist: "Double Strap Belt", Feet: "Heeled Combat Boots" };
-    const armed = { "Main weapon": "Škorpion vz. 61", "Pocket 1": "Magazine, 20 rounds", "Pocket 2": "Magazine, 10 rounds" }, ALL = "heels magazine10 magazine20 skorpion straps suit", BARE = "magazine10 magazine20 skorpion";
-    const names = ["Sidearm", "Blade", "Other hand", ...["Head", "Body", "Arms", "Legs"].map((n) => n + ", armour"), ...["Head", "Neck", "Hands", "Legs", "Ring"].map((n) => n + ", clothing"), "Pocket 3", "Pocket 4"];
+    const armed = { "Main weapon": "Škorpion vz. 61", "Pocket 1": "Magazine, 20 rounds", "Pocket 2": "Magazine, 10 rounds", "Pocket 3": "Cartridges, box of 50" }, ALL = "cartridgebox heels magazine10 magazine20 magazine20b skorpion straps suit", BARE = "cartridgebox magazine10 magazine20 magazine20b skorpion";
+    const names = ["Sidearm", "Blade", "Other hand", ...["Head", "Body", "Arms", "Legs"].map((n) => n + ", armour"), ...["Head", "Neck", "Hands", "Legs", "Ring"].map((n) => n + ", clothing"), "Pocket 4"];
     const full = await get((names) => names.filter((n) => ui.find(n, "slot")?.p.value !== "empty"), names);
     check("every other place is there and empty", !full.length, full.join(", "));
     const on = await get((c) => Object.entries(c).filter(([n, v]) => ui.find(n + ", clothing", "slot")?.p.value !== v).map(([n]) => n), clothes);
     check("she starts in her suit, belt and boots", !on.length && (await worn()) === ALL, on.join(", "));
     const has_ = await get((c) => Object.entries(c).filter(([n, v]) => ui.find(n, "slot")?.p.value !== v).map(([n]) => n), armed);
-    check("with a gun and two magazines", !has_.length, has_.join(", "));
+    check("with a gun, two magazines and a box", !has_.length, has_.join(", "));
     const drawn = () => get(() => { const { width } = drawing.info(), c = document.querySelector("canvas"); return width / c.width; });
     await get(() => drawing.set({ resolution: 0.6 }));
     const close = await drawn();
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => Math.abs(drawing.info().width / document.querySelector("canvas").width - 0.6) < 0.01, null, { timeout: 8000 }).catch(() => {});
     check("she is drawn in full here, whatever the street has", close >= 1 && Math.abs((await drawn()) - 0.6) < 0.01, `${close.toFixed(2)} and ${(await drawn()).toFixed(2)}`);
     await get(() => drawing.set({ resolution: 0 }));
     await show();
@@ -523,7 +525,7 @@ const parts = {
       await page.waitForTimeout(250);
       check(place + ": the spare stays where it is", (await at()) === was, was);
       await click(thing, "slot");
-      check(thing + " comes off and goes on again", off && left.split(" ").length === 5 && (await worn()) === ALL, left);
+      check(thing + " comes off and goes on again", off && left.split(" ").length === 7 && (await worn()) === ALL, left);
     }
     await click("Main weapon", "slot", { button: "right" });
     const without = await get(() => !arms.ready);
@@ -728,6 +730,7 @@ const parts = {
     const until = (f, ms = 6000) => page.waitForFunction(f, null, { timeout: ms, polling: 30 }).then(() => true, () => false);
     const front = () => get(() => angle(me.yaw + me.turn - sight.yaw));
     check("the gun arrives", await until(() => arms?.gun, 20000));
+    await get(() => menu.change({ physical: true })); // magazines and a box. See ammo() for the other way
     await get(() => { window.heardGun = []; arms.gun.on((name) => heardGun.push(name)); });
     check("she wears it and it is not in her hand", await get(() => arms.ready && !arms.drawn && !!arms.shown));
     check("nothing on the picture tells of it", (await get(() => ui.all().map(ui.name).join())) === "Menu");
@@ -789,9 +792,10 @@ const parts = {
     await wait(200);
     const shots = set[0] - (await get(() => arms.rounds[0]));
     check("2 turns the selector", set[2] !== "20" && shots === +(set[2] === "1"), `${set[2]}: ${shots} shots`);
+    await get(() => { window.drawnAt = seconds(); (function on() { drawnAt = seconds(); requestAnimationFrame(on); })(); });
     await page.keyboard.down("ShiftRight");
     const up = await until(() => arms.aiming);
-    const why = await get(() => JSON.stringify({ down: [...input.down], steering: input.steering(), busy, hers: me.busy(), page: menu.page(), drawn: arms.drawn, filling: arms.filling, clip: arms.gun.gun.clip?.name }));
+    const why = await get(() => JSON.stringify({ down: [...input.down], steering: input.steering(), busy, hers: me.busy(), page: menu.page(), drawn: arms.drawn, filling: arms.filling, clip: arms.gun.gun.clip?.name, held: input.held("aim"), way: [flying, riding, !!journey?.auto, overhead, character.open], me: [me.raised, me.speed], late: Math.round(performance.now() - lag - 1000 * drawnAt) }));
     await page.keyboard.press("Escape");
     check("the menu lowers it", up && (await until(() => !arms.aiming && input.steering())), `${up} ${why}`);
     await page.keyboard.up("ShiftRight");
@@ -815,6 +819,83 @@ const parts = {
     check("taken off it is gone", await get(() => !arms.ready && !arms.shown && !document.hidden));
     check("gun: no errors", !errors.length, errors.join(" | "));
     await browser.close();
+  },
+  /** Rounds by kind, and the page for developers that switches to magazines. */
+  async ammo() {
+    await Promise.all([
+      (async () => {
+        const { browser, page, errors } = await open({ viewport: { width: 960, height: 640 } });
+        const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { words, click } = hands(page);
+        const until = (f, ms = 8000) => page.waitForFunction(f, null, { timeout: ms, polling: 30 }).then(() => true, () => false);
+        const said = async () => [].concat(await words()).join(" "), held = () => get(() => character.ammo.kinds.map((k) => character.ammo.left(k.id)).join());
+        await until(() => arms?.gun, 20000);
+        await get(() => { window.shotsFired = 0; arms.gun.on((name) => (shotsFired += name === "shot")); });
+        check("she starts with all she can hold", (await held()) === "200,50,6", await held());
+        await page.keyboard.press("1");
+        await until(() => arms.gun.gun.drawn && !arms.gun.gun.clip);
+        check("the gun shows its rounds, their kind and the rest", /20 \/ 200.*Light/s.test(await said()), await said());
+        await page.keyboard.down("Enter");
+        await until(() => arms.rounds[0] <= 12);
+        await page.keyboard.up("Enter");
+        await until(() => !arms.gun.gun.cycle);
+        await page.keyboard.press("r");
+        await until(() => arms.gun.gun.clip);
+        check("R fills it up again", await until(() => !arms.gun.gun.clip && arms.rounds[0] === 21, 12000));
+        check("out of the light ones, and none is lost", await get(() => arms.rounds[0] + character.ammo.left("light") === 220 - shotsFired), await held());
+        // The last five.
+        await get(() => { character.ammo.take("light", 999); character.ammo.add("light", 5); });
+        await page.keyboard.down("Enter");
+        await until(() => arms.rounds[0] === 0, 12000);
+        await page.keyboard.up("Enter");
+        await wait(300);
+        await page.keyboard.press("r");
+        await until(() => arms.gun.gun.clip?.name.startsWith("reload"));
+        check("the last ones do not fill it", await until(() => !arms.gun.gun.clip && arms.rounds[0] === 5, 12000), await get(() => arms.rounds.join()));
+        await page.keyboard.press("r");
+        await wait(500);
+        check("and then there is nothing to reload", await get(() => !arms.gun.gun.clip && !arms.filling && arms.rounds[3] === 0));
+        await get(() => menu.open("Developer"));
+        await click("Refill");
+        check("refilled", (await held()) === "200,50,6", await held());
+        await click("Physicalised ammo", "switch");
+        check("switched over, her magazines count", await get(() => arms.rounds[3] === 30 && !character.ammo.kinds.length && character.ammo.of("cartridgebox") === 50), await get(() => arms.rounds.join()));
+        await click("Physicalised ammo", "switch");
+        check("and back again", await get(() => arms.rounds[3] === 200 && arms.rounds[0] === 5));
+        await click("Tenth", "radio");
+        const slow = await get(async () => { const a = seconds(), b = performance.now(); await new Promise((ok) => setTimeout(ok, 900)); return (seconds() - a) / ((performance.now() - b) / 1000); });
+        check("time runs slower", slow < 0.35, slow.toFixed(2));
+        await click("Full", "radio");
+        await get(() => menu.change({ air: 38 }));
+        check("her skin feels the temperature", await until(() => drawing.sable()?.character.values.air === 38, 20000));
+        await get(() => menu.open("Rig"));
+        await click("Clips", "radio");
+        await wait(300);
+        await click("Body", "radio");
+        for (const name of ["Feet on the floor", "Head follows the view", "Hands on the gun"]) await click(name, "switch"), await wait(200);
+        check("the rig shows and its parts can be left out", await get(() => settings.skeleton === "body" && !me.parts.feet && !me.parts.head && !me.parts.hands && !arms.arms.right && !canvas.getContext("webgl2").getError()));
+        if (shots) await page.screenshot({ path: shots + "/rig.png" });
+        await get(() => menu.open("Developer"));
+        await click("Restore defaults");
+        check("restored", await get(() => !settings.skeleton && me.parts.feet && me.parts.hands && settings.air === 16));
+        check("ammo: no errors", !errors.length, errors.join(" | "));
+        await browser.close();
+      })(),
+      (async () => {
+        const { browser, page, errors } = await open({ items: true, viewport: { width: 1280, height: 720 } });
+        const get = (f, a) => page.evaluate(f, a), { words } = hands(page), most = () => get(() => character.ammo.kinds.map((k) => character.ammo.left(k.id) + "/" + character.ammo.most(k.id)).join());
+        check("another kind is one more line", (await most()) === "200/200,50/50,6/6,3/3", await most());
+        await get(() => character.change("belt", "rope"));
+        check("what she wears changes how many she can hold", (await most()) === "200/240,50/50,4/4,3/3", await most());
+        await get(() => character.change("belt", "belt"));
+        check("nothing is lost by taking it off and on", (await most()) === "200/200,50/50,6/6,3/3", await most());
+        await page.keyboard.press("i");
+        await page.waitForTimeout(600);
+        check("her screen shows them", /Light.*200 \/ 200.*Explosive.*6 \/ 6.*Flare/s.test([].concat(await words()).join(" ")));
+        if (shots) await page.screenshot({ path: shots + "/ammo.png" });
+        check("kinds: no errors", !errors.length, errors.join(" | "));
+        await browser.close();
+      })(),
+    ]);
   },
   /** The same gun with a controller, and with two thumbs. */
   async triggers() {
@@ -916,6 +997,7 @@ const parts = {
     await tap("Menu");
     await wait(400);
     if (shots) await page.screenshot({ path: shots + "/touch-menu.png" });
+    await tap("Developer");
     await tap("Views");
     await tap("The Quay");
     await wait(300);
