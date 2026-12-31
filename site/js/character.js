@@ -1,6 +1,9 @@
 // What she wears and carries, and the screen where it changes. Names and
 // numbers stand in for the real ones; nothing in the city reads them yet,
 // except that a lamp in her hand gives light.
+// Left out until it is settled how armour goes with clothing. `true` brings its
+// places, things and numbers back.
+const ARMOUR = false;
 const ITEMS = (() => {
   // name, what it is, where it goes, its numbers
   const list = {
@@ -54,14 +57,16 @@ const ITEMS = (() => {
     key: ["Key, number 419", "Papers and keys", "paper"],
     letter: ["Sealed letter", "Papers and keys", "paper"],
   };
-  return Object.fromEntries(Object.entries(list).map(([id, [name, kind, fits, more]]) => [id, { id, name, kind, fits, ...more }]));
+  return Object.fromEntries(Object.entries(list).filter(([, [, , , more]]) => ARMOUR || !more?.guard).map(([id, [name, kind, fits, more]]) => [id, { id, name, kind, fits, ...more }]));
 })();
 /** Where things go: group, name, what fits, the outline of an empty one. */
 const PLACES = Object.fromEntries([
   ["main", "Weapons", "Main weapon", "blade club pole", "dagger"], ["off", "Weapons", "Other hand", "lamp blade club", "lamp"],
   ["sheath", "Weapons", "Hidden blade", "blade", "dirk"],
-  ["head", "Armour", "Head", "head", "cap"], ["body", "Armour", "Body", "body", "vest"],
-  ["arms", "Armour", "Arms", "arms", "bracers"], ["legs", "Armour", "Legs", "legs", "greaves"],
+  ...(ARMOUR ? [
+    ["head", "Armour", "Head", "head", "cap"], ["body", "Armour", "Body", "body", "vest"],
+    ["arms", "Armour", "Arms", "arms", "bracers"], ["legs", "Armour", "Legs", "legs", "greaves"],
+  ] : []),
   ["hat", "Clothing", "Head", "hat", "cloche"], ["neck", "Clothing", "Neck", "neck", "locket"],
   ["outfit", "Clothing", "Body", "outfit", "dress"], ["belt", "Clothing", "Waist", "belt", "belt"],
   ["gloves", "Clothing", "Hands", "gloves", "kid"], ["legwear", "Clothing", "Legs", "legwear", "trousers"],
@@ -80,6 +85,7 @@ function createCharacter({ input, me, wall, lamp }) {
 
   // ------------------------------------------------------------- what she wears
   let worn = { main: "dagger", sheath: "dirk", body: "jack", arms: "bracers", legs: "gaiters", hat: "cloche", neck: "locket", outfit: "dress", belt: "belt", gloves: "kid", legwear: "stockings", shoes: "boots", ring: "band", p1: "bandage", p2: "vial" };
+  for (const p in worn) if (!PLACES[p]) delete worn[p];
   const pockets = (of) => ITEMS[of.belt]?.pockets || 1,
     shut = (place, of = worn) => PLACES[place].group === "Pockets" && +place[1] > pockets(of),
     /** A pole takes both hands. */
@@ -261,8 +267,8 @@ function createCharacter({ input, me, wall, lamp }) {
     const d = to.defence - now.defence;
     return which === "body"
       ? box("gap-3 text-shadow", { key: "body" },
-        box("gap-1", {}, text("Defence", "text-sm text-bone-2 leading-tight"), text(to.defence, cx("text-4xl font-medium leading-none tabular", d > 0 ? "text-brass-4" : d < 0 ? "text-error-4" : ""))),
-        box("h-1"), bars(ARM, "arm"), box("h-1"), bars(GUARD, "guard"))
+        ARMOUR && box("gap-1", {}, text("Defence", "text-sm text-bone-2 leading-tight"), text(to.defence, cx("text-4xl font-medium leading-none tabular", d > 0 ? "text-brass-4" : d < 0 ? "text-error-4" : ""))),
+        ARMOUR && box("h-1"), bars(ARM, "arm"), ARMOUR && [box("h-1"), bars(GUARD, "guard")])
       : box("gap-3 text-shadow", { key: "skills" }, SKILLS.map((label, i) => kit.stat({ key: label, label, value: now.skill[i], other: to.skill[i], show: kit.signed, children: kit.pips({ value: now.skill[i], other: to.skill[i], of: 10, size: 5 }) })));
   }
   const plate = (cls = "") =>
@@ -301,26 +307,30 @@ function createCharacter({ input, me, wall, lamp }) {
   const turn = (by) => (tab = tab === "Character" ? "Carried" : "Character") && ((choosing = trying = null), by);
   function view() {
     if (!open) return null;
-    const form = shape(), wide = form === "wide", [, h] = ui.size, pad = input.device === "pad", keys = input.device !== "touch",
+    const form = shape(), wide = form === "wide", [w, h] = ui.size, pad = input.device === "pad", keys = input.device !== "touch",
       size = h >= 860 ? "lg" : h >= 720 ? "md" : "sm",
-      room = h >= { lg: 860, md: 740, sm: 610 }[size]; // for a line below the places
+      room = h >= { lg: 860, md: 740, sm: 610 }[size] && (tab === "Carried" || w >= 1240); // for a line below the places, beside the pockets
     const tabs = box("flex items-center gap-4", { key: "tabs" },
       wide && keys && (pad ? kit.pad(4, input.family(), input.glyph(4)) : kit.key("Q")),
       kit.tabs({ name: "Pages", value: tab, options: ["Character", "Carried"], onChange: turn, skip: true }),
       wide && keys && (pad ? kit.pad(5, input.family(), input.glyph(5)) : kit.key("E")));
     const shutter = kit.button({ key: "close", icon: "close", name: "Close", variant: "ghost", skip: true, cls: wide ? "" : "bg-black/45", onPress: close });
-    const all = ["Weapons", "Armour", "Clothing"];
+    const side = (w >= 1400 ? 314 : 232) + 240, reach = tab === "Character" ? [side, side] : [498, 290],
+      fade = Math.round(Math.min(120, Math.max(30, w / 2 - side - 40)));
+    const all = ["Weapons", ARMOUR && "Armour", "Clothing"].filter(Boolean);
     return box("absolute inset-0 enter-fade duration-base cursor-grab", {
       solid: true, scope: true, skip: true, label: "Sable Marrow", onBack: close, onTurn: turn,
       onKey: (e) => (e.code === "KeyQ" || e.code === "KeyE") && !e.repeat && (turn(1), true),
       drag: { wait: 4, move: (e) => ((spin -= (e.dx - (view.dx || 0)) * 0.008), (view.dx = e.dx)), end: () => (view.dx = 0) },
     },
       wide ? [
-        box("absolute inset-y-0 left-0 w-[42%] from-black/90 to-black/0 angle-90", { key: "l" }), box("absolute inset-y-0 right-0 w-[42%] from-black/0 to-black/90 angle-90", { key: "r" }),
+        // Dark enough to read on as far as the columns reach, then gone before it reaches her.
+        box("absolute inset-y-0 left-0 flex", { key: "l" }, box(`w-[${reach[0]}] from-black/90 to-black/60 angle-90`), box(`w-[${fade}] from-black/60 to-black/0 angle-90`)),
+        box("absolute inset-y-0 right-0 flex", { key: "r" }, box(`w-[${fade}] from-black/0 to-black/60 angle-90`), box(`w-[${reach[1]}] from-black/60 to-black/90 angle-90`)),
         box("absolute inset-x-0 bottom-0 h-[34%] from-black/0 to-black/85", { key: "b" }), box("absolute inset-x-0 top-0 h-[110] from-black/80 to-black/0", { key: "t" }),
         tab === "Character"
           ? box("absolute inset-0 flex justify-between px-8 pt-[76]", { key: "worn" },
-            box("flex gap-8 items-start", {}, column(["Weapons", "Armour"], size), box("w-[176] pt-7", {}, numbers("body"))),
+            box("flex gap-8 items-start", {}, column(all.slice(0, -1), size), box("w-[176] pt-7", {}, numbers("body"))),
             box("flex gap-8 items-start", {}, box("w-[176] pt-7", {}, numbers("skills")), column(["Clothing"], size, true)))
           : box("absolute inset-0 flex justify-between px-8 pt-[76] pb-8", { key: "carried" },
             box("w-[466] h-full overflow-y-auto -ml-2 pl-2 pr-3", {}, bag()), box("w-[258]", {}, grid(all, false, "left"))),

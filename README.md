@@ -66,10 +66,10 @@ tram, or if a stretch of its line has no rails.
 
 *Character* shows what she wears and carries, over the street she stands in.
 Choose a place to see what fits it, or drag things about. Weapons give combat
-numbers, armour gives defence, clothing gives social skills. The numbers are
-placeholders and nothing in the game reads them yet. The hand lamp is the one
-thing that works: it lights when it is in the other hand. The figure in the street
-does not change with the clothes.
+numbers and clothing gives social skills. The numbers are placeholders and nothing
+in the game reads them yet. The hand lamp is the one thing that works: it lights
+when it is in the other hand. The figure in the street does not change with the
+clothes. Armour is left out for now, behind `ARMOUR` in `site/js/character.js`.
 
 ## Interface kit
 

@@ -414,8 +414,7 @@ const parts = {
     check("a hat dragged to her head is worn", (await worn()).hat === "cap2");
     await drag("Reading glasses", "Feet, clothing", "character-drag-bad");
     check("glasses are no shoes", (await worn()).shoes === "boots" && (await worn()).hat === "cap2");
-    await drag("Head, clothing", "Head, armour");
-    check("a hat is no helmet", !(await worn()).head && (await worn()).hat === "cap2");
+    check("armour is left out", await get(() => !/armour|defence|steel cap/i.test(ui.words()) && !ui.find("Head, armour", "slot") && !ui.find("Steel cap", "slot")));
     await drag("Head, clothing", "Gilt dagger");
     check("dragged to the bag it comes off", !(await worn()).hat);
     await click("Waist, clothing", "slot", { button: "right" });
@@ -432,7 +431,7 @@ const parts = {
     await entered(page);
     check("what she wears is kept", await get(() => character.worn.main === "hook" && !character.worn.belt && !character.worn.hat));
     // What an earlier version kept, when a coat, a face and a belt had places of their own.
-    await get(() => localStorage.setItem("lowtown.worn", JSON.stringify({ dress: "frock", main: "baton", belt: "rope", hat: "veil", face: "mask", coat: "greatcoat", shoes: "clogs", p1: "vial", p3: "bandage" })));
+    await get(() => localStorage.setItem("lowtown.worn", JSON.stringify({ dress: "frock", main: "baton", body: "jack", belt: "rope", hat: "veil", face: "mask", coat: "greatcoat", shoes: "clogs", p1: "vial", p3: "bandage" })));
     await page.reload();
     await entered(page);
     check("older clothes find their new places", JSON.stringify(await worn()) === JSON.stringify({ outfit: "frock", main: "baton", belt: "rope", hat: "veil", shoes: "clogs", p1: "vial" }), JSON.stringify(await worn()));
