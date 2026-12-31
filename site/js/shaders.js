@@ -8,6 +8,7 @@ layout(std140) uniform View {
     vec4 sideY;    // w: frame number
     vec4 size;     // pixels and their reciprocals
     vec4 focus;    // point of interest. w: clip plane height
+    vec4 hero;     // floor under the player. w: radius of the view kept clear, 0 for none
 };
 vec3 toward(vec3 p){return eye.w>0.?-ahead.xyz:normalize(eye.xyz-p);}
 float footprint(vec3 p){return eye.w>0.?ahead.w:ahead.w*length(eye.xyz-p);}
@@ -18,6 +19,27 @@ vec3 locate(vec2 ndc,float depth){
 }
 const vec2 CENTER=vec2(7.85,11.55);
 const float PI=3.14159265;
+/** How much is cut from things between the lens and the player, 0 to 1. What
+    the lens nearly touches goes altogether, a sign or a stair is stippled.
+    Floors, kerbs and railings stay. Houses are dealt with whole. */
+float veil(vec3 p){
+    if(hero.w<=0.)return 0.;
+    vec3 c=vec3(hero.xy,hero.z+1.),V=toward(c),d=p-c;
+    float along=dot(d,V),across=length(d-V*along),open=0.;
+    if(eye.w<=0.){
+        float far=distance(eye.xyz,c);
+        across/=max(.08,1.-along/far);
+        open=1.-smoothstep(far*.2,far*.34,distance(eye.xyz,p));
+    }
+    float front=dot(d.xy,normalize(V.xy+1e-5));
+    open=max(open,.78*(1.-smoothstep(hero.w*.62,hero.w,across)));
+    return smoothstep(.85,1.1,p.z-hero.z)*smoothstep(.12,.45,front)*open;
+}
+/** A fixed grid of dots, coarser on dense screens. */
+float stipple(vec2 at){
+    ivec2 q=ivec2(at/max(1.,floor(size.y/640.)))&3,r=q^q.yx;
+    return (float((r.x&1)<<3|(q.y&1)<<2|(r.x&2)|(q.y&2)>>1)+.5)/16.;
+}
 `;
 
 // Interleaved gradient noise, shifted every frame so the resolve averages it out.
@@ -44,16 +66,14 @@ const vec3 NIGHT=vec3(.0065,.0098,.0145);
 `;
 
 const solidVertex = `
-// Whole numbers in the widths every graphics API reads directly. Anything else
-// is repacked by the driver, which is ruinously slow at this size.
-layout(location=0) in ivec4 aPlace;  // position, layer and style
-layout(location=1) in ivec4 aCoord;  // texture, light atlas
-layout(location=2) in vec4 aPaint;
-layout(location=3) in uvec2 aFrame;  // normal and tangent, ten bits an axis
-layout(location=4) in uvec4 aCell;
-vec3 axis(uint n){
-    ivec3 v=ivec3(n<<22,n<<12,n<<2)>>22;
-    return vec3(v)*(1./511.);
+// The mesh holds every face once, in a texture. See mesh.js for the layout.
+precision highp isampler2D;
+uniform isampler2D faces;
+vec3 unfold(int n){
+    vec2 e=max(vec2(ivec2(n<<24,n<<16)>>24)/127.,-1.);
+    vec3 v=vec3(e,1.-abs(e.x)-abs(e.y));
+    if(v.z<0.)v.xy=(1.-abs(e.yx))*vec2(e.x<0.?-1.:1.,e.y<0.?-1.:1.);
+    return normalize(v);
 }
 uniform vec4 motion; // turn, lift, 0, fade
 uniform vec2 atlasSize;
@@ -66,10 +86,31 @@ flat out vec2 vCell;
 #endif
 out vec2 vUv;
 flat out ivec2 vKind;
+#ifdef HOLES
+uniform sampler2D houses; // how far every house has stepped aside
+flat out float vAway;
+#endif
 ${view}
 invariant gl_Position;
 void main(){
-    vec3 p=vec3(aPlace.xyz)*${(1 / 390).toFixed(12)};
+    int face=gl_VertexID>>2,corner=gl_VertexID&3;
+    ivec2 at=ivec2(face%${FACES_ROW}*${FACE_TEXELS},face/${FACES_ROW});
+#define TEXEL(k) texelFetch(faces,at+ivec2(k,0),0)
+    // Where on the face this corner lies.
+    ivec2 q=ivec2(corner==1||corner==2,corner>1);
+    ivec4 origin=TEXEL(0),U=TEXEL(1),V=TEXEL(2),skin=TEXEL(5);
+    ivec3 spot=origin.xyz+q.x*U.xyz+q.y*V.xyz;
+    if(corner==2)spot+=TEXEL(3).xyz;
+    vKind=ivec2(origin.w&255,origin.w>>8&255);
+#ifdef HOLES
+    int owner=TEXEL(3).w;
+    vAway=texelFetch(houses,ivec2(owner&255,owner>>8),0).r;
+#endif
+    bool facade=(vKind.x&63)==40;
+    // Rings carry their own measures there instead of a second corner.
+    vUv=vec2(skin.xy+(vKind.y!=0&&!facade?ivec2(0):ivec2(q.x,1-q.y)*skin.zw))*.00390625;
+    const float METRE=${(1 / 390).toFixed(12)};
+    vec3 p=vec3(spot)*METRE;
     mat2 turn=mat2(1.);
     if(motion.x!=0.){
         turn=mat2(cos(motion.x),sin(motion.x),-sin(motion.x),cos(motion.x));
@@ -77,31 +118,73 @@ void main(){
     }
     p+=vec3(CENTER,motion.y);
     gl_Position=clip*vec4(p,1.);
-    vKind=ivec2(aPlace.w&255,aPlace.w>>8&255);
-    vUv=vec2(aCoord.xy)*.00390625;
 #ifndef DEPTH
     vWorld=p;
-    vNormal=axis(aFrame.x);
-    vTangent=axis(aFrame.y);
+    vec3 along=vec3(U.xyz),up=vec3(V.xyz);
+    vNormal=(vKind.x&64)!=0?unfold(TEXEL(6)[corner]):normalize(cross(along,up));
+    vTangent=normalize(along);
     vNormal.xy=turn*vNormal.xy;
     vTangent.xy=turn*vTangent.xy;
-    vLight=(vec2(aCoord.zw)+.5)/atlasSize;
-    vPaint=vec4(aPaint.rgb,aPaint.a*15.9375);
-    vCell=vec2(aCell.xy)*.03125;
+    ivec4 rect=TEXEL(4);
+    vLight=(vec2(rect.xy+q*(rect.zw-1))+.5)/atlasSize;
+    vPaint=vec4(U.w&255,U.w>>8&255,V.w&255,0)/255.;
+    vPaint.a=float(V.w>>8&255)*.0625;
+    // Facades carry the size of one bay, lit panes their own size.
+    vCell=vec2(0);
+    if(facade||(vKind.x&63)==7){
+        vCell=vec2(length(along),length(up))*METRE;
+        if(facade)vCell/=vec2(skin.zw)*.00390625;
+        vCell=min(vCell,7.96875);
+    }
 #endif
+}`;
+
+// Houses are cut this far above the floor the player stands on. The bake knows
+// their plans at this height. See mesh.py.
+const CUT = "0.95";
+
+// The section through a house that has stepped aside.
+const capVertex = `
+layout(location=0) in vec2 corner;
+uniform float level;
+${view}
+out vec3 p;
+void main(){
+    p=vec3(corner,level);
+    gl_Position=clip*vec4(p,1.);
+}`;
+const capFragment = `
+in vec3 p;
+layout(location=0) out vec4 pixel;
+layout(location=1) out vec4 gAlbedo;
+layout(location=2) out vec4 gNormal;
+void main(){
+    // Hatched the way an architect draws whatever the section cuts through.
+    float at=(p.x+p.y)*1.55,wide=max(fwidth(at),.001);
+    float line=smoothstep(.07+wide,.07,abs(fract(at)-.5))*clamp(.6/wide-.4,0.,1.);
+    pixel=vec4(vec3(.0052,.0053,.0045)+vec3(.0078,.0076,.006)*line,1.);
+    gAlbedo=vec4(.06,.06,.06,1.);
+    gNormal=vec4(.5,.5,1.,0.);
 }`;
 
 const depthFragment = `
 precision highp sampler2DArray;
 in vec2 vUv;
 flat in ivec2 vKind;
+#ifdef HOLES
+flat in float vAway;
+#endif
 uniform sampler2DArray maps;
 uniform vec4 motion;
 ${view}
-${dither}
 void main(){
+#ifdef HOLES
     if(vKind.x==16&&texture(maps,vec3(vUv,16.)).a<.4)discard;
-    if(motion.w>0.&&grain()<motion.w)discard;
+    vec3 p=locate(gl_FragCoord.xy*size.zw*2.-1.,gl_FragCoord.z);
+    float gone=max(motion.w,veil(p));
+    if(p.z>hero.z+${CUT})gone=max(gone,vAway);
+    if(gone>0.&&stipple(gl_FragCoord.xy)<gone)discard;
+#endif
 }`;
 
 // Everything a lit surface needs: the light atlas, probes and one highlight.
@@ -136,6 +219,13 @@ vec3 irradiance(){
     // A little moon finds its way through the vapour and edges the towers.
     float high=smoothstep(4.,34.,vWorld.z);
     float face=max(0.,dot(normalize(vNormal),vec3(-.62,-.33,.71)));
+    // Walls laid bare by a neighbour that stepped aside never saw a lamp. A
+    // breath of light about the player keeps them from being plain black.
+    if(hero.w>0.){
+        vec3 d=vWorld-hero.xyz-vec3(0.,0.,1.5);
+        float bare=1.-smoothstep(.004,.05,dot(E,vec3(.33)));
+        E+=vec3(.36,.35,.27)*bare*exp(dot(d,d)*-.009)*(.35+.65*abs(dot(normalize(vNormal),toward(vWorld))));
+    }
     return E+vec3(.05,.078,.1)*high*(face*face+.12);
 }
 float luma(vec3 c){return dot(c,vec3(.25,.6,.15));}
@@ -208,6 +298,7 @@ float shadowed(vec2 st,vec3 l,vec2 scale,float layer,float lod,float h){
 #endif
 void main(){
     if(vWorld.z<focus.w)discard;
+    if(motion.z>0.&&stipple(gl_FragCoord.xy)<veil(vWorld))discard;
 #ifdef LITE
     if(vKind.x==16&&texture(maps,vec3(vUv,16.)).a<.4)discard;
 #endif
@@ -342,6 +433,11 @@ void main(){
     float back=dot(s.n,V);
     if(back<.04)s.n=normalize(s.n+V*(.05-back));
 #endif
+#ifndef LITE
+    // Where the relief is finer than a pixel its glints widen instead of sparkling.
+    vec3 nx=dFdx(s.n),ny=dFdy(s.n);
+    rough=pow(pow(max(rough,.045),4.)+min(.3*(dot(nx,nx)+dot(ny,ny)),.022),.25);
+#endif
     s.albedo=base;s.rough=clamp(rough,.045,1.);s.metal=metal;
     if(kind==16)E*=1.15;
     vec3 color=shade(s,V,E,tilt);
@@ -360,9 +456,20 @@ void main(){
 #endif
     if(emission>0.){
         vec3 hue=vPaint.rgb*vPaint.rgb;
-        float core=kind==7?.5+.7*pow(max(0.,dot(s.N,V)),2.):1.;
+        float core=1.;
+        if(kind==7){
+            core=.5+.7*pow(max(0.,dot(s.N,V)),2.);
+            // Big panes show the bulbs behind them, soot in the corners and runs of dirt.
+            float broad=smoothstep(.45,1.3,min(vCell.x,vCell.y));
+            vec2 cell=vec2(vUv.x*1.15,vUv.y*.9),at=fract(cell)-.5;
+            float bulb=exp(-dot(at,at)*9.);
+            float filth=texture(maps,vec3(vUv*.31+.17,19.)).b*.6+texture(maps,vec3(vUv.x*.9,vUv.y*.11,19.)).g*.5;
+            vec2 mid=fract(vUv/max(vCell,vec2(.01)))-.5;
+            float lantern=(.2+.95*exp(-dot(mid,mid)*9.))*(1.1-.7*filth);
+            core*=mix(lantern,(.28+1.35*bulb)*(1.15-.85*filth),broad);
+        }
         color+=mix(base,kind==7?hue:hue*tex.rgb*tex.rgb,.6)*emission*core*power;
-        if(emission>4.)color+=vec3(1.,.9,.7)*luma(hue)*emission*power*.1*core;
+        if(emission>4.&&kind!=7)color+=vec3(1.,.9,.7)*luma(hue)*emission*power*.1*core;
     }
     pixel=vec4(color,1.);
     gAlbedo=vec4(sqrt(base*(1.-metal*.6)),s.rough);
@@ -543,8 +650,8 @@ void main(){
                 vec4 a=textureLod(maps,vec3((pick+clamp(uv,.012,.988))*.25,17.),fuzz);
                 surfaceTone=a.rgb*a.rgb;own=a.a;faceN=vec3(0.,0.,1.);
             }else if(t==tx){
-                vec2 uv=vec2(-hit.z/depth,1.-hit.y/tall);
-                vec4 a=textureLod(maps,vec3((vec2(mod(pick.x+2.,4.),pick.y)+clamp(vec2(uv.x*.2+.02,uv.y),.012,.988))*.25,17.),fuzz+1.);
+                vec2 uv=vec2(clamp(-hit.z/depth,0.,1.),1.-hit.y/tall);
+                vec4 a=textureLod(maps,vec3((vec2(mod(pick.x+2.,4.),pick.y)+clamp(vec2(ray.x>0.?uv.x:1.-uv.x,uv.y),.012,.988))*.25,17.),fuzz+.6);
                 surfaceTone=a.rgb*a.rgb*.8;faceN=vec3(-sign(ray.x),0.,0.);
             }else if(ray.y<0.){
                 vec3 a=textureLod(maps,vec3(hit.xz*.5,4.),fuzz+1.).rgb;
@@ -765,8 +872,8 @@ void main(){
     vec3 below=texture(bed,through).rgb;
     float caustic=pow(clamp(.5-.055*texture(ripples,floor_.xy*.23+.1).w+.4*texture(ripples,floor_.yx*.31).z,0.,1.),4.);
     below*=1.+caustic*5.*exp(-deep*.8);
-    vec3 fade=exp(-path*vec3(.92,.42,.36));
-    vec3 body=vec3(.012,.052,.05)*light*2.6+vec3(.0004,.0016,.0019);
+    vec3 fade=exp(-path*vec3(1.7,1.15,1.3));
+    vec3 body=vec3(.0105,.021,.0165)*light*1.25+vec3(.0004,.0011,.0013);
     vec3 color=below*fade+body*(1.-fade);
     float ndv=max(.02,dot(n,V)),F=.021+.979*pow(1.-ndv,5.);
     vec3 R=reflect(-V,n);R.z=abs(R.z);
@@ -881,8 +988,8 @@ void main(){
     vec3 V=toward(p);
     vec3 n=normalize(side*across+cross(side,cross(V,side))*sqrt(max(0.,1.-across*across)));
     vec3 light=glow(p+n*.6)+NIGHT;
-    float shine=pow(1.-abs(across*.8+.1),3.);
-    pixel=vec4(light*(.025+.12*shine),clamp(thin*1.2,.12,1.)*smoothstep(1.,.75,abs(across)));
+    float shine=pow(1.-abs(across*.8+.1),3.),kept=1.-veil(p);
+    pixel=vec4(light*(.025+.12*shine),kept*clamp(thin*1.2,.12,1.)*smoothstep(1.,.75,abs(across)));
 }`;
 const clothVertex = `
 layout(location=0) in vec4 wireA;
@@ -937,8 +1044,10 @@ flat in float wide;
 uniform sampler2DArray maps;
 layout(location=0) out vec4 pixel;
 ${view}
+${dither}
 ${airlight}
 void main(){
+    if(stipple(gl_FragCoord.xy)<veil(p))discard;
     vec3 V=toward(p),n=normalize(normal);
     if(dot(n,V)<0.)n=-n;
     float px=footprint(p);
@@ -995,7 +1104,8 @@ void main(){
     vec3 V=toward(p);
     p+=(normalize(sideX.xyz)*q.x+normalize(sideY.xyz)*q.y)*r+V*.06;
     tone=hue;
-    gl_Position=clip*vec4(p,1.);
+    dim*=1.-veil(p);
+    gl_Position=dim<=0.?vec4(2.,2.,2.,1.):clip*vec4(p,1.);
 }`;
 const bulbFragment = `
 in vec2 q;
@@ -1008,7 +1118,7 @@ void main(){
     float hot=exp(-r*3.2);
     vec3 c=(tone.rgb*(.7+2.4*hot)+hot*hot*1.4)*tone.a;
     float a=smoothstep(1.,.55,r);
-    pixel=vec4(c*a*max(dim,.15),a*min(1.,tone.a)*dim);
+    pixel=vec4(c*a*min(1.,max(dim,.15)),a*min(1.,tone.a)*dim);
 }`;
 
 const dialVertex = `
@@ -1245,13 +1355,17 @@ void main(){
 }`;
 const headingFragment = `
 in vec2 uv;
-uniform sampler2D sheet;
-uniform float rows;
+uniform sampler2D east,north;
+uniform int from;
 out vec4 pixel;
 void main(){
-    ivec2 at=ivec2(gl_FragCoord.xy);
-    pixel=vec4(texelFetch(sheet,at,0).r,texelFetch(sheet,at+ivec2(0,int(rows)),0).r,0.,1.);
+    ivec2 at=ivec2(gl_FragCoord.xy)-ivec2(0,from);
+    pixel=vec4(texelFetch(east,at,0).r,texelFetch(north,at,0).r,0.,1.);
 }`;
+// The air is marched at a third of the resolution with a different offset for
+// every pixel and frame. History and the depth-aware upsampling in the next
+// pass fill in the rest. Samples go where the vapour is: a few through the thin
+// haze, most into the slab above the ground, the others into the ceiling cloud.
 const airFragment = `
 precision highp sampler3D;
 in vec2 uv;
@@ -1267,7 +1381,7 @@ ${view}
 ${dither}
 ${airlight}
 // Condensation gathers under the crown of the towers.
-const float LOW=36.,HIGH=52.;
+const float LOW=36.,HIGH=52.,DEEP=3.4;
 float wisps(vec3 p,float t){
     vec3 q=p*vec3(.0135,.0135,.021)+vec3(t*.0023,t*.0011,-t*.0008);
     // The vapour folds over itself while it drifts.
@@ -1278,6 +1392,31 @@ float wisps(vec3 p,float t){
     float h=(p.z-LOW)/(HIGH-LOW);
     float body=smoothstep(0.,.3,h)*smoothstep(1.,.55,h);
     return max(0.,(shape-.45)*3.1*body-(1.-detail)*.34);
+}
+/** Height of the ground the mist lies on: canal and quays, promenade, terraces. */
+float ground(vec2 q){
+    float r=length(q-CENTER);
+    return -2.45+5.5*smoothstep(43.5,48.,r)+5.1*smoothstep(64.,68.,r);
+}
+/** Banks of mist. x: density, y: how much lies above, for shading. */
+vec2 mist(vec3 p,float t){
+    float h=p.z-ground(p.xy),r=length(p.xy-CENTER);
+    // It creeps along the ground and is slowly turned over.
+    vec3 q=vec3(p.xy*.034+vec2(t*.0052,-t*.0034),p.z*.085-t*.006);
+    q.xy+=(texture(noises,q*.43+.2).rg-.5)*.34;
+    float bank=texture(noises,q).a,curl=texture(noises,q*vec3(3.7,3.7,2.6)-vec3(0.,0.,t*.021)).b;
+    float shape=bank+.34*(curl-.5);
+    // The top of a bank rises and falls with its thickness.
+    float top=.35+2.9*smoothstep(.36,.8,shape);
+    float d=smoothstep(top,top*.25,h)*smoothstep(.33,.66,shape)*smoothstep(-.6,0.,h);
+    d*=mix(.19,.085,smoothstep(29.,46.,r));
+    d+=.03*exp(-max(0.,h)*1.7);
+    // Ankle deep along the high streets.
+    if(p.z>13.&&r>31.8&&r<42.4){
+        float k=p.z>28.6?p.z-28.66:p.z>18.4?p.z-18.46:p.z-13.36;
+        d+=.12*exp(-max(0.,k)*2.9)*step(-.05,k)*smoothstep(.3,.7,shape);
+    }
+    return vec2(d,smoothstep(0.,top+.3,h));
 }
 void main(){
     vec2 ndc=uv*2.-1.;
@@ -1297,10 +1436,11 @@ void main(){
     if(disc<=0.)t1=0.;
     else if(a>1e-5){disc=sqrt(disc);t0=max(t0,(-b-disc)/a);t1=min(t1,(-b+disc)/a);}
     if(t1>t0){
-        // Ceiling cloud first when looking down, last when looking up.
+        bool above=dir.z<0.;
+        // --------------------------------------------- cloud under the crown
         float ca=(LOW-start.z)/dir.z,cb=(HIGH-start.z)/dir.z;
         float c0=max(t0,min(ca,cb)),c1=min(t1,max(ca,cb));
-        const int CLOUD=20,HAZE=22;
+        const int CLOUD=13,HAZE=7,MIST=13;
         vec4 deck=vec4(0.,0.,0.,1.);
         if(c1>c0&&cover>.005){
             float dt=(c1-c0)/float(CLOUD);
@@ -1312,11 +1452,12 @@ void main(){
                     vec3 rel=p-focus.xyz;
                     float off=length(rel-ahead.xyz*dot(rel,ahead.xyz))/eye.w;
                     open=smoothstep(.35,1.15,off);
+                    if(open<=0.)continue;
                 }
                 float d=wisps(p,t)*cover*open;
                 if(d<=.002)continue;
                 // City light from beneath, a cold trace of moon from above.
-                float shade=wisps(p-vec3(0.,0.,2.6),t)+.6*wisps(p-vec3(1.,0.,5.5),t);
+                float shade=1.6*wisps(p-vec3(.4,0.,3.4),t);
                 float over=wisps(p+vec3(1.5,1.,3.),t);
                 vec3 city=glow(vec3(p.xy,LOW-9.));city=city/(1.+4.*city)*1.1+vec3(.02,.019,.014);
                 vec3 s=city*exp(-shade*2.2)*(.35+.65*exp(-(p.z-LOW)*.12))+vec3(.017,.026,.04)*exp(-over*2.4);
@@ -1324,30 +1465,53 @@ void main(){
                     vec3 v=p-stands[k];
                     float along=dot(v,beams[k]),miss=length(v-beams[k]*along);
                     float w=1.2+along*.045;
-                    s+=vec3(.75,.85,1.)*step(0.,along)*exp(-miss*miss/(w*w))*1.5;
+                    s+=vec3(.75,.85,1.)*step(0.,along)*exp(-miss*miss/(w*w))*.42;
                 }
                 float step_=1.-exp(-d*dt*.5);
                 deck.rgb+=deck.a*step_*s;
                 deck.a*=1.-step_;
+                if(deck.a<.02)break;
             }
         }
-        bool above=dir.z<0.;
         if(above){light+=deck.rgb;through*=deck.a;}
-        float h0=t0,h1=t1;
-        float dt=(h1-h0)/float(HAZE);
+        // --------------------------------------------- mist on the ground
+        vec4 low=vec4(0.,0.,0.,1.);
+        float top=ground(above?end.xy:start.xy)+DEEP;
+        // The high streets keep a shallow layer of their own.
+        float ring=length(end.xy-CENTER);
+        if(above&&end.z>13.&&ring>31.8&&ring<42.4)top=max(top,end.z+1.6);
+        float m0=t0,m1=t1,cross_=(top-start.z)/(abs(dir.z)<1e-4?-1e-4:dir.z);
+        if(above)m0=max(m0,cross_);else m1=start.z<top?min(m1,cross_>0.?cross_:m1):0.;
+        m1=min(m1,m0+70.);
+        // From straight above a deep mist would only grey out the streets.
+        float weight=eye.w>0.?mix(.34,1.,smoothstep(6.,40.,eye.w)):1.;
+        if(m1>m0){
+            float dt=m1-m0,bias=eye.w>0.?1.:mix(1.,2.,smoothstep(8.,40.,dt)),was=0.;
+            for(int i=0;i<MIST;i++){
+                float u=pow((float(i)+1.)/float(MIST),bias),s=m0+dt*mix(was,u,jitter),w=dt*(u-was);
+                was=u;
+                vec3 p=start+dir*s;
+                vec2 d=mist(p,t);
+                if(d.x<=.0004)continue;
+                // Lamps strike the crest of a bank. Its foot lies in shade.
+                vec3 lit=glow(p+vec3(0.,0.,.25))*(.3+.95*d.y)+vec3(.0065,.0105,.012)*(.4+.8*d.y);
+                float step_=1.-exp(-d.x*weight*w);
+                low.rgb+=low.a*step_*lit;
+                low.a*=1.-step_;
+                if(low.a<.02)break;
+            }
+        }
+        if(!above){light+=low.rgb;through*=low.a;}
+        // --------------------------------------------- thin haze everywhere
+        float dt=t1-t0;
         for(int i=0;i<HAZE;i++){
-            // Sample densely near the ground, where the haze lies.
             float u=(float(i)+jitter)/float(HAZE);
             float s=eye.w>0.?1.-(1.-u)*(1.-u):u*u;
-            float w=(eye.w>0.?2.*(1.-u):2.*u)*dt;
-            vec3 p=start+dir*mix(h0,h1,s);
-            float r=length(p.xy-CENTER);
-            float swirl=texture(noises,vec3(p.xy*.031+vec2(t*.006,-t*.004),p.z*.05-t*.004)).a;
-            float fine_=texture(noises,vec3(p.xy*.12-vec2(t*.011,t*.007),p.z*.14)).b;
-            float basin=1.-smoothstep(26.,33.,r);
-            float low=exp(-max(0.,p.z+2.3)*.85)*basin*smoothstep(.34,.82,swirl+.25*fine_)*.13;
-            float d=.0016+.0022*swirl+low+.0022*exp(-max(0.,p.z)*.16);
-            vec3 s_=glow(p)*1.2+vec3(.006,.0095,.0115);
+            float w=(eye.w>0.?2.*(1.-u):2.*u)*dt/float(HAZE);
+            vec3 p=start+dir*(t0+dt*s);
+            float d=.0021+.0016*exp(-max(0.,p.z)*.16);
+            if(eye.w>0.)d*=mix(.22,1.,smoothstep(5.,34.,eye.w));
+            vec3 s_=glow(p)*.72+vec3(.006,.0095,.0115);
             for(int k=0;k<3;k++){
                 vec3 v=p-stands[k];
                 float along=dot(v,beams[k]),miss=length(v-beams[k]*along);
@@ -1358,7 +1522,8 @@ void main(){
             light+=through*step_*s_;
             through*=1.-step_;
         }
-        if(!above){light+=through*deck.rgb;through*=deck.a;}
+        if(above){light+=through*low.rgb;through*=low.a;}
+        else{light+=through*deck.rgb;through*=deck.a;}
     }
     vec4 now=vec4(light,through);
     if(blend<1.){
@@ -1370,14 +1535,27 @@ void main(){
     pixel=now;
 }`;
 
+// Bring the air back to full size. Of the four coarse samples round a pixel,
+// those at its own distance count, so mist never bleeds over an edge.
 const mixFragment = `
 in vec2 uv;
-uniform sampler2D source,air;
+uniform sampler2D source,air,depths;
 out vec4 pixel;
 ${view}
+float reach(float d){float n=d*2.-1.;return eye.w>0.?(n+1.)*210.:.09/max(1.0004-n,1e-6);}
 void main(){
-    vec2 e=size.zw*1.6;
-    vec4 a=(texture(air,uv+vec2(e.x,e.y))+texture(air,uv+vec2(-e.x,e.y))+texture(air,uv+vec2(e.x,-e.y))+texture(air,uv-e))*.25;
+    vec2 low=vec2(textureSize(air,0)),g=uv*low-.5,f=fract(g);
+    ivec2 b=ivec2(floor(g));
+    float own=reach(texelFetch(depths,ivec2(gl_FragCoord.xy),0).r),tight=eye.w>0.?.6:12./own;
+    vec4 a=vec4(0.);
+    float total=0.;
+    for(int i=0;i<4;i++){
+        ivec2 k=ivec2(i&1,i>>1),q=clamp(b+k,ivec2(0),ivec2(low)-1);
+        float there=reach(textureLod(depths,(vec2(q)+.5)/low,0.).r);
+        float w=((k.x==1?f.x:1.-f.x)*(k.y==1?f.y:1.-f.y)+.02)/(1.+tight*abs(there-own));
+        a+=texelFetch(air,q,0)*w;total+=w;
+    }
+    a/=total;
     vec3 c=texelFetch(source,ivec2(gl_FragCoord.xy),0).rgb*a.a+a.rgb;
     pixel=vec4(min(c,vec3(60.)),1.);
 }`;
@@ -1414,10 +1592,22 @@ void main(){
     c+=texture(source,uv+texel).rgb+texture(source,uv-texel).rgb+texture(source,uv+vec2(texel.x,-texel.y)).rgb+texture(source,uv+vec2(-texel.x,texel.y)).rgb;
     pixel=vec4(c*strength/16.,1.);
 }`;
+// One face of a cube map, copied level by level.
+const coatFragment = `
+in vec2 uv;
+uniform samplerCube source;
+uniform float level;
+uniform int face;
+out vec4 pixel;
+void main(){
+    vec2 q=uv*2.-1.;
+    vec3 d=face==0?vec3(1.,-q.y,-q.x):face==1?vec3(-1.,-q.y,q.x):face==2?vec3(q.x,1.,q.y):face==3?vec3(q.x,-1.,-q.y):face==4?vec3(q.x,-q.y,1.):vec3(-q.x,-q.y,-1.);
+    pixel=textureLod(source,d,level);
+}`;
 const gradeFragment = `
 in vec2 uv;
 uniform sampler2D source,bloom;
-uniform float exposure;
+uniform float exposure,glowing;
 out vec4 pixel;
 vec3 film(vec3 x){
     // A long toe and a soft shoulder.
@@ -1429,7 +1619,7 @@ void main(){
     float r=dot(q,q);
     vec2 shift=q*r*.0065;
     vec3 c=vec3(texture(source,uv+shift).r,texture(source,uv).g,texture(source,uv-shift).b);
-    vec3 b=texture(bloom,uv).rgb;
+    vec3 b=texture(bloom,uv).rgb*glowing;
     c=mix(c,b*.23,.07)+b*.016;
     c*=exposure*(1.-.95*r);
     float v=dot(c,vec3(.25,.6,.15));
@@ -1440,7 +1630,9 @@ void main(){
     float warm=clamp((c.r-c.b)/(c.r+c.b+1e-4),0.,1.)*clamp(c.g/(c.r+1e-4)*1.9-.35,0.,1.);
     c=mix(c,vec3(dot(c,vec3(.5,.42,.08)))*vec3(1.02,.93,.52),warm*.42);
     c=max(vec3(0.),(c-.0016)*1.06);
-    c=film(c);
+    // Clipped lamps keep some of their colour instead of burning to white.
+    float top=max(c.r,max(c.g,c.b));
+    c=mix(film(c),film(vec3(top))*pow(c/max(top,1e-4),vec3(.8)),.65*smoothstep(.45,1.6,top));
     c=pow(c,vec3(.4545));
     pixel=vec4(c,dot(c,vec3(.3,.59,.11)));
 }`;
@@ -1448,7 +1640,7 @@ const finishFragment = `
 in vec2 uv;
 uniform sampler2D source;
 uniform vec2 texel;
-uniform float seed;
+uniform float seed,sharp,grit;
 out vec4 pixel;
 void main(){
     // Smooth the edges of moving things. Still parts were averaged earlier.
@@ -1465,8 +1657,13 @@ void main(){
         float l=dot(b,vec3(.3,.59,.11));
         c=l<lo||l>hi?a:b;
     }
+    // A picture drawn small gets some of its bite back while it is enlarged.
+    if(sharp>0.){
+        vec3 round_=.25*(texture(source,uv+vec2(texel.x,0.)).rgb+texture(source,uv-vec2(texel.x,0.)).rgb+texture(source,uv+vec2(0.,texel.y)).rgb+texture(source,uv-vec2(0.,texel.y)).rgb);
+        c=clamp(c+(c-round_)*sharp,min(c,round_)*.9,max(c,round_)*1.1+.01);
+    }
     float g=fract(sin(dot(gl_FragCoord.xy+seed,vec2(12.9898,78.233)))*43758.5453)-.5;
-    c+=g*.024*(1.-.6*m.a);
+    c+=g*.024*(1.-.6*m.a)*grit;
     pixel=vec4(c,1.);
 }`;
 
@@ -1492,4 +1689,201 @@ void main(){
     float a=smoothstep(1.,.5,abs(side))*(.22+.78*smoothstep(.0,.12,dash)*smoothstep(.62,.5,dash));
     if(eye.w<=0.)a*=smoothstep(.6,2.,distance(eye.xyz,p));
     pixel=vec4(vec3(1.4,.14,.07)*a,a*.6);
+}`;
+
+// ------------------------------------------------------------ the walker
+
+const figureVertex = `
+layout(location=0) in vec4 position; // 1/8192 m. w: 0 shell, 1 joints
+layout(location=1) in vec4 direction;
+layout(location=2) in uvec4 bone;
+layout(location=3) in vec4 weight;
+uniform vec4 bones[195];
+uniform vec4 stand;  // where it stands. w: heading
+uniform mat4 shadow; // light view, used when it draws the mask
+uniform float mirror;// height of the floor it is mirrored in, or -99
+out vec3 p,normal,rest,restNormal;
+flat out float part;
+${view}
+void main(){
+    vec4 q=vec4(position.xyz/8192.,1.);
+    vec4 r0=vec4(0.),r1=vec4(0.),r2=vec4(0.);
+    for(int i=0;i<4;i++){
+        int b=int(bone[i])*3;float w=weight[i];
+        r0+=bones[b]*w;r1+=bones[b+1]*w;r2+=bones[b+2]*w;
+    }
+    vec3 a=vec3(dot(r0,q),dot(r1,q),dot(r2,q));
+    vec3 n=vec3(dot(r0.xyz,direction.xyz),dot(r1.xyz,direction.xyz),dot(r2.xyz,direction.xyz));
+    float c=cos(stand.w),s=sin(stand.w);
+    p=vec3(c*a.x+s*a.y,-s*a.x+c*a.y,a.z)+stand.xyz;
+    normal=vec3(c*n.x+s*n.y,-s*n.x+c*n.y,n.z);
+    rest=q.xyz;restNormal=direction.xyz;part=position.w;
+#ifdef MASK
+    gl_Position=shadow*vec4(p,1.);
+#else
+    vec3 at=p;
+    if(mirror>-90.)at.z=2.*mirror-at.z;
+    gl_Position=clip*vec4(at,1.);
+#endif
+}`;
+const maskFragment = `
+out vec4 pixel;
+void main(){pixel=vec4(1.);}`;
+const figureFragment = `
+precision highp sampler3D;
+precision highp sampler2DArray;
+in vec3 p,normal,rest,restNormal;
+flat in float part;
+uniform sampler2DArray maps;
+uniform samplerCube around;
+uniform sampler2D paints,normals,depths;
+uniform vec4 lampAt[5];   // w: reach
+uniform vec4 lampHue[5];
+uniform vec4 stand;
+uniform float mirror;
+layout(location=0) out vec4 pixel;
+${view}
+${airlight}
+vec4 wrap(float layer,vec3 q,vec3 w){
+    return texture(maps,vec3(q.zy,layer))*w.x+texture(maps,vec3(q.xz,layer))*w.y+texture(maps,vec3(q.xy,layer))*w.z;
+}
+// Every citizen is numbered. Stencilled between the shoulders.
+float number(vec2 at){
+    if(restNormal.z>-.35||abs(at.x)>.105||abs(at.y)>.03)return 0.;
+    const int marks[10]=int[](63,6,91,79,102,109,125,7,127,111);
+    const int plate[6]=int[](7,-1,0,4,1,3);
+    float cell=(at.x+.105)/.035;
+    int which=plate[clamp(int(cell),0,5)];
+    vec2 q=vec2(fract(cell)-.5,at.y/.05);
+    q.x*=.7;
+    if(which<0)return step(abs(q.x),.16)*step(abs(q.y),.07);
+    int bits=marks[which];
+    float on=0.;
+    for(int k=0;k<7;k++){
+        if((bits>>k&1)==0)continue;
+        vec2 c=k==0?vec2(0.,.44):k==1?vec2(.2,.23):k==2?vec2(.2,-.23):k==3?vec2(0.,-.44):k==4?vec2(-.2,-.23):k==5?vec2(-.2,.23):vec2(0.);
+        vec2 e=abs(q-c)-(k==0||k==3||k==6?vec2(.13,.055):vec2(.05,.16));
+        on=max(on,step(max(e.x,e.y),0.));
+    }
+    return on;
+}
+void main(){
+    float seen=1.;
+    if(mirror>-90.){
+        // Only level, polished floor at the same height shows a reflection.
+        ivec2 at=ivec2(gl_FragCoord.xy);
+        vec4 paint=texelFetch(paints,at,0);
+        vec3 fn=texelFetch(normals,at,0).xyz*2.-1.;
+        vec3 floor_=locate(gl_FragCoord.xy*size.zw*2.-1.,texelFetch(depths,at,0).r);
+        if(p.z<mirror+.004||abs(floor_.z-mirror)>.06||fn.z<.6)discard;
+        float grazing=1.-abs(dot(toward(floor_),vec3(0.,0.,1.)));
+        seen=(.06+.94*pow(grazing,4.))*(1.-smoothstep(.12,.62,paint.a))*exp(-(p.z-mirror)*(.35+3.*paint.a));
+        if(seen<.004)discard;
+    }
+    vec3 N=normalize(normal),V=toward(p);
+    vec3 w=pow(abs(restNormal)+.05,vec3(4.));w/=w.x+w.y+w.z;
+    float shell=1.-part;
+    vec4 cast_=wrap(0.,rest*.9+.3,w),dirt=wrap(19.,rest*.42,w);
+    // Relief of the enamel, from the texture's own height.
+    float px=footprint(p);
+    float bump=(1.-smoothstep(.002,.009,px))*.5;
+    // Derivatives have to be taken outside any branch, or its edge glitters.
+    float h=cast_.a*.012;
+    vec3 dx=dFdx(p),dy=dFdy(p),r1=cross(dy,N),r2=cross(N,dx);
+    float det=dot(dx,r1);
+    vec3 bent=abs(det)*N-bump*sign(det)*(dFdx(h)*r1+dFdy(h)*r2);
+    if(bump>0.&&dot(bent,bent)>1e-20)N=normalize(bent);
+    float worn=smoothstep(.52,.8,dirt.b+.25*cast_.a);
+    float soot=smoothstep(.3,.95,dirt.g)*.6+smoothstep(.55,.0,rest.y)*.45;
+    vec3 base=mix(vec3(.016,.016,.018),vec3(.036,.038,.036),shell);
+    base*=.6+.8*cast_.r;
+    base=mix(base,vec3(.12,.062,.034),shell*worn*.6);
+    base=mix(base,vec3(.34,.31,.2)*(.5+.6*dirt.b),shell*number(vec2(-rest.x,rest.y-1.3))*(1.-.75*worn));
+    base*=1.-.7*clamp(soot,0.,1.)*shell;
+    float rough=mix(.36,.4+.3*dirt.b,shell),metal=mix(.85,.12+.6*worn,shell);
+    vec3 F0=mix(vec3(.032),mix(vec3(.42,.36,.27),base*2.,shell),metal);
+    vec3 diffuse=base*(1.-metal*.8);
+    // Occlusion between the legs and under the arms, from the pose at rest.
+    float open=mix(.55,1.,smoothstep(.02,.16,abs(rest.x)+max(0.,rest.y-1.05)))*(.62+.38*smoothstep(-.7,.5,N.z));
+    vec3 ambient=glow(p+N*.7+vec3(0.,0.,.2))*.15+glow(p-N*.5+vec3(0.,0.,.6))*.05+NIGHT;
+    vec3 color=diffuse*ambient*open*1.15;
+    float a=max(.05,rough*rough),ndv=clamp(dot(N,V),.03,1.);
+    for(int i=0;i<5;i++){
+        vec3 d=lampAt[i].xyz-p;
+        float d2=dot(d,d),r2=lampAt[i].w*lampAt[i].w;
+        if(d2>r2)continue;
+        vec3 L=d*inversesqrt(d2);
+        float ndl=dot(N,L);
+        float fade=1.-d2/r2,soft=max(0.,(ndl+.12)/1.12);
+        vec3 E=lampHue[i].rgb*(fade*fade/(d2+.35));
+        color+=E*soft*diffuse*open;
+        if(ndl<=0.)continue;
+        vec3 H=normalize(L+V);
+        float nh=max(0.,dot(N,H)),k=nh*nh*(a*a-1.)+1.;
+        color+=E*ndl*F0*min(14.,a*a/(4.*k*k*max(.1,dot(L,H)*dot(L,H))*(rough+.5)));
+    }
+    vec3 F=F0+(max(vec3(1.-rough),F0)-F0)*pow(1.-ndv,5.);
+    vec3 room=textureLod(around,reflect(-V,N),rough*6.5).rgb;
+    color+=room*F*open*.8;
+    if(mirror>-90.)pixel=vec4(color*seen,seen*.8);
+    else pixel=vec4(color,1.);
+}`;
+// The shadow is a picture of the walker taken from the brightest lamp, laid
+// over whatever the camera sees behind it.
+const shadeVertex = `
+uniform vec4 stand;
+${view}
+void main(){
+    int i=gl_VertexID;
+    vec3 c=vec3[14](vec3(-1,1,1),vec3(1,1,1),vec3(-1,-1,1),vec3(1,-1,1),vec3(1,-1,-1),vec3(1,1,1),vec3(1,1,-1),vec3(-1,1,1),vec3(-1,1,-1),vec3(-1,-1,1),vec3(-1,-1,-1),vec3(1,-1,-1),vec3(-1,1,-1),vec3(1,1,-1))[i];
+    gl_Position=clip*vec4(stand.xyz+c*vec3(3.4,3.4,2.3),1.);
+}`;
+const shadeFragment = `
+uniform sampler2D depths,normals,mask;
+uniform mat4 shadow;
+uniform vec4 stand,sun;   // direction to the lamp. w: strength
+uniform vec2 ring;        // height of the floor, strength
+out vec4 pixel;
+${view}
+${dither}
+/** A ring on the ground marks the player and points the way they face. */
+float circle(vec2 q,float px){
+    float size_=max(.56,px*9.),line=max(.066,px*2.6),r=length(q);
+    float hoop=1.-smoothstep(line*.5,line*.5+px,abs(r-size_));
+    float front=(dot(q,vec2(sin(stand.w),cos(stand.w)))/max(r,1e-3)-.93)/.07;
+    float tip=(1.-smoothstep(0.,px,abs(r-size_*1.23)-size_*.09*front))*smoothstep(0.,.25,front);
+    return max(hoop,tip);
+}
+void main(){
+    ivec2 at=ivec2(gl_FragCoord.xy);
+    vec3 p=locate(gl_FragCoord.xy*size.zw*2.-1.,texelFetch(depths,at,0).r);
+    vec3 rel=p-stand.xyz,n=normalize(texelFetch(normals,at,0).xyz*2.-1.),V=toward(p);
+    float px=footprint(p),mark=0.;
+    if(ring.y>0.){
+        bool open=abs(p.z-ring.x)<.62;
+        if(open)mark=circle(rel.xy,px)*smoothstep(.6,.8,n.z);
+        else if(p.z>ring.x&&V.z>.05){
+            // Behind a wall or a post it still shows, only fainter.
+            mark=circle(rel.xy-V.xy*((p.z-ring.x)/V.z),px)*.3;
+        }
+    }
+    float keep=1.;
+    if(abs(rel.z)<2.2&&dot(rel.xy,rel.xy)<12.){
+        // How far the light has travelled past the body softens the edge.
+        float past=max(0.,-dot(rel-vec3(0.,0.,.9),sun.xyz));
+        vec4 s=shadow*vec4(p,1.);
+        vec2 uv=s.xy*.5+.5;
+        float dark=0.,spread=.006+.02*past,turn=grain()*6.283;
+        for(int i=0;i<12;i++){
+            float r=sqrt((float(i)+.5)/12.),t=float(i)*2.39996+turn;
+            dark+=textureLod(mask,uv+spread*r*vec2(cos(t),sin(t)),0.).r;
+        }
+        dark*=sun.w/12.*smoothstep(-.9,.1,-dot(rel,sun.xyz))*smoothstep(-.05,.25,dot(n,sun.xyz));
+        dark*=1.-smoothstep(1.8,3.3,length(rel.xy));
+        // Feet press the light out from under them, wherever it comes from.
+        float touch=exp(-dot(rel.xy,rel.xy)*9.)*smoothstep(.5,.0,abs(rel.z))*max(0.,n.z)*.55;
+        keep=(1.-dark)*(1.-touch);
+    }
+    if(mark<=0.&&keep>=1.)discard;
+    pixel=vec4(vec3(1.,.88,.58)*mark*ring.y,1.-keep*(1.-mark*.6));
 }`;

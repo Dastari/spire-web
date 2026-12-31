@@ -16,7 +16,7 @@ pale = "b9ad93"
 soot = "4e4a44"
 brickred = "8a4a36"
 AXES = [i * pi / 3 for i in range(6)]
-amber = "ffad58"
+amber = "e2d984"
 
 
 def polar(r, a):
@@ -63,9 +63,11 @@ def newel(x, y, z, h=1.12, lamp=False):
     box(x, y, z, 0.25, 0.25, 0.2, steel, skip="u")
     box(x, y, z + h, 0.23, 0.23, 0.07, silver, "chrome", skip="u")
     if lamp:
-        cylinder(x, y, z + h + 0.07, 0.05, 0.1, silver, "chrome", n=8)
-        lathe(x, y, z + h + 0.17, [(0.05, 0), (0.15, 0.08), (0.17, 0.17), (0.13, 0.29), (0, 0.34)], "ffd49a", "pane", 7, n=10)
-        light((x, y, z + h + 0.62), 6, 7, (1, 0.56, 0.24), 0.2)
+        cylinder(x, y, z + h + 0.07, 0.05, 0.1, silver, "chrome", n=12)
+        globe = [(0.05, 0), (0.115, 0.035), (0.16, 0.1), (0.172, 0.17), (0.155, 0.24), (0.105, 0.305), (0, 0.342)]
+        with smooth():
+            lathe(x, y, z + h + 0.17, globe, "e6e09a", "pane", 7, n=20)
+        light((x, y, z + h + 0.62), 5.4, 7, (0.84, 0.79, 0.3), 0.2)
 
 
 def balustrade(a, b, posts=None, solid=True):
@@ -138,7 +140,7 @@ def flight(x, y, z, w, n=STEPS, tread=TREAD, rise=STOREY / STEPS, face=pale, tex
     walk(x - w / 2 + 0.3, y, x + w / 2 - 0.3, y + run, z, z + height)
 
 
-def slab(x, y, z, w, d, thick=0.42, top="terrazzo", paint="b8ae9c", edge=iron, under=True):
+def slab(x, y, z, w, d, thick=0.42, top="flagstone", paint="9c968a", edge=iron, under=True):
     q(
         (x - w / 2, y - d / 2, z),
         (x + w / 2, y - d / 2, z),
@@ -256,7 +258,7 @@ def arch_bay(i, w, blocked=False):
             glazing(0, -0.02, 2.46, 0.84, 0.9, 1, 1, GLASS + SHOPS, "ffffff", 0.8)
         if i % 5 == 0:
             tubes(0, 0.5, 2.62, WORDS[i // 5 % len(WORDS)], 0.42, i // 5)
-        light((0, 0.35, 2.7), 6.5, 7, (1, 0.6, 0.29), 0.5)
+        light((0, 0.35, 2.7), 5, 7, (1, 0.66, 0.34), 0.5)
         light((0, -0.9, 2.35), 3.4, 6, (1, 0.55, 0.25), 0.5)
         if kind == "awning":
             with group(0, -0.04, 0):
@@ -458,7 +460,7 @@ def imperial_stair():
         foot = s * (half + 2 * going + rest)
         arc_flight(r0, r1, foot, foot - s * going, GROUND, middle, 15, lamps_on=True)
         a, b = sorted((foot - s * going, foot - s * (going + rest)))
-        sector(r0 - 0.16, r1 + 0.3, middle, a, b, 2, "d9cbb2", "terrazzo")
+        sector(r0 - 0.16, r1 + 0.3, middle, a, b, 2, "a59f93", "flagstone")
         drum(r0 - 0.16, GROUND, STOREY / 2, a, b, 2, stone, "ashlar")
         balustrade_ring(r0 - 0.08, middle, a, b, False)
         walk_ring(r0 + 0.24, r1 - 0.24, middle, a - 0.008, b + 0.008)
@@ -467,7 +469,7 @@ def imperial_stair():
         drum(r0 - 0.15, GROUND, STOREY / 2, a, b, 6, stone, "ashlar")
         # The blank triangle under the lower flight closes at its foot.
     a = half + 0.004
-    sector(r0 - 0.16, 45.7, PROMENADE, -a, a, 6, "d9cbb2", "terrazzo")
+    sector(r0 - 0.16, 45.7, PROMENADE, -a, a, 6, "a59f93", "flagstone")
     balustrade_ring(r0 - 0.08, PROMENADE, -a, a)
     walk_ring(r0 + 0.24, 46.4, PROMENADE, -a - 0.006, a + 0.006)
     drum(r0 - 0.16, GROUND, STOREY - 0.01, -a, a, 6, soot, "ashlar")
@@ -484,12 +486,12 @@ def imperial_stair():
 
 
 def promenade():
-    """First trading floor: terrazzo walk, tram stop, shopfronts under cover."""
+    """First trading floor: flagged walk, tram stop, shopfronts under cover."""
     with around(0):
         tram_line()
-        sector(48.86, 52.85, PROMENADE, 0, 2 * pi, 144, "e8dcc6", "terrazzo", 4)
-        sector(52.85, 55.95, PROMENADE, 0, 2 * pi, 144, "b7a890", "terrazzo", 4)
-        kerb(52.8, 52.9, PROMENADE - 0.03, 0.035, 0, 2 * pi, 144, brass, "chrome")
+        sector(48.86, 52.85, PROMENADE, 0, 2 * pi, 144, "a9a59b", "flagstone", 4)
+        sector(52.85, 55.95, PROMENADE, 0, 2 * pi, 144, "8d7a6d", "brick", 3)
+        kerb(52.72, 52.98, PROMENADE - 0.03, 0.035, 0, 2 * pi, 144, "7f7a72", "ashlar")
         walk_ring(45.85, 55.1, PROMENADE)
         opening = 2.45 / 45.4
         for a in AXES:
@@ -500,7 +502,10 @@ def promenade():
                 # Colonnade carrying the upper gallery.
                 near = min(abs((a - x + pi) % (2 * pi) - pi) for x in AXES)
                 if near > 0.05:
-                    lathe(0, 53.12, 0, [(0.3, 0), (0.3, 0.16), (0.22, 0.24), (0.2, 0.3), (0.185, 3.55), (0.24, 3.62), (0.2, 3.7), (0.31, 3.95), (0.31, 4.1)], pale, "ashlar", n=12)
+                    with smooth():
+                        lathe(0, 53.12, 0.24, [(0.2, 0), (0.19, 1.7), (0.18, 3.31)], pale, "ashlar", n=16)
+                    lathe(0, 53.12, 0, [(0.3, 0), (0.3, 0.16), (0.21, 0.26)], pale, "ashlar", n=16)
+                    lathe(0, 53.12, 3.54, [(0.18, 0), (0.24, 0.08), (0.2, 0.16), (0.31, 0.41), (0.31, 0.56)], pale, "ashlar", n=16)
                     for h in (0.27, 3.6):
                         cylinder(0, 53.12, h, 0.235, 0.05, silver, "chrome", n=12)
                     beam((0, 53.12, 4.1), (0, 52.9, 4.62), 0.24, 0.34, stone, "ashlar")
@@ -509,11 +514,11 @@ def promenade():
                 with group(0, 0, 0, pi / 72):
                     cylinder(0, 54.2, 3.72, 0.022, 0.92, silver, "chrome", n=6)
                     if local.random() < 0.09:
-                        lathe(0, 54.2, 3.36, [(0.02, 0), (0.17, 0.08), (0.2, 0.2), (0.15, 0.34), (0.05, 0.4)], "ffd9a4", "pane", 0.35, n=12)
+                        lathe(0, 54.2, 3.36, [(0.02, 0), (0.17, 0.08), (0.2, 0.2), (0.15, 0.34), (0.05, 0.4)], "dfe3a4", "pane", 0.35, n=20)
                         failing((0, 54.2, 3.5), 11, 7, (1, 0.58, 0.27))
                     else:
-                        lathe(0, 54.2, 3.36, [(0.02, 0), (0.17, 0.08), (0.2, 0.2), (0.15, 0.34), (0.05, 0.4)], "ffd9a4", "pane", 8, n=12)
-                        light((0, 54.2, 3.24), 9, 7.5, (1, 0.58, 0.27), 0.25)
+                        lathe(0, 54.2, 3.36, [(0.02, 0), (0.17, 0.08), (0.2, 0.2), (0.15, 0.34), (0.05, 0.4)], "dfe3a4", "pane", 8, n=20)
+                        light((0, 54.2, 3.24), 7, 7.5, (0.82, 0.82, 0.36), 0.25)
                 stop = abs((a % (pi / 3)) - pi / 6) < 0.2
                 if i % 3 == 1 and near > 0.12 and not stop:
                     lantern(0, 49.35, 0, 6, True)
@@ -572,7 +577,7 @@ def upper_gallery():
     """Second floor. A continuous balcony past the doors of the towers."""
     with around(0):
         z = GALLERY
-        sector(52.62, 55.95, z, 0, 2 * pi, 144, "d9cbb2", "terrazzo", 4)
+        sector(52.62, 55.95, z, 0, 2 * pi, 144, "a59f93", "flagstone", 4)
         sector(52.62, 55.95, z - 0.42, 0, 2 * pi, 72, "6a6257", "relief", 2, flip=True)
         kerb(52.5, 52.66, z - 0.46, 0.5, 0, 2 * pi, 144, stone, "ashlar")
         kerb(52.42, 52.5, z - 0.2, 0.08, 0, 2 * pi, 144, silver, "chrome")
@@ -610,7 +615,7 @@ def grand_stair():
                         glazing(0, -0.02, 2.2 + k * 0.4, 1.3, 1.5, 1, 1, ARCH + WALL["brick"] + FLATS, "8a5a48")
             for k in (2.4, 8):
                 box(X - s * 1.12, k, 3.9, 0.12, 0.3, 0.5, amber, "pane", 5)
-                light((X - s * 1.7, k, 4.0), 7, 8, (1, 0.5, 0.2), 0.3)
+                light((X - s * 1.7, k, 4.0), 5.5, 8, size=0.3)
 
 
 def pylon():
@@ -633,7 +638,7 @@ def pylon():
             with group(2.15, 6.2, z + 2.55, pi):
                 flight(0, 0, 0, 1.55, 15, guards="lr", solid=False)
             level = z + STOREY
-            slab(0, 0.4, level, 6.3, 2.7, 0.34, "terrazzo")
+            slab(0, 0.4, level, 6.3, 2.7, 0.34, "flagstone")
             walk(-2.85, -1.6, 2.85, 1.9, level)
             for s in (-1, 1):
                 balustrade((s * 3.05, -0.9, level), (s * 3.05, 1.7, level), 1)
@@ -678,16 +683,25 @@ def pylon():
         dial(0, -0.47, H + 2.05, 1.32)
 
 
-def sky_bridge(r0, r1, z, w=2.6):
-    """A level bridge on riveted lattice girders, with lamps on every bay."""
+def sky_bridge(r0, r1, z, w=2.6, taken=(), piers=True):
+    """A level bridge on riveted lattice girders, with lamps on every bay.
+    `taken` lists (side, from, to) where a house stands in place of the rail."""
     L = r1 - r0
     y = (r0 + r1) / 2
     n = max(2, round(L / 3.2))
-    slab(0, y, z, w, L, 0.3, "plate", "8b8a84", under=True)
+    # The ring streets carry their own paving across.
+    for a, b in ((r0, min(r1, 32.4)), (41.8, r1)):
+        if b > a:
+            slab(0, (a + b) / 2, z, w, b - a, 0.3, "setts", "8b867d", under=True)
+    taken = list(taken) + [(s, 32.4, 41.8) for s in (-1, 1)]
     walk(-w / 2 + 0.32, r0 - 1.2, w / 2 - 0.32, r1 + 1.2, z)
     for s in (-1, 1):
         X = s * (w / 2 + 0.02)
-        balustrade((X, r0, z), (X, r1, z), n * 2, solid=False)
+        at = r0
+        for _, a, b in sorted(t for t in taken if t[0] == s) + [(s, r1, r1)]:
+            if a - at > 0.15:
+                balustrade((X, at, z), (X, min(a, r1), z), solid=False)
+            at = b
         beam((X, r0, z - 0.42), (X, r1, z - 0.42), 0.16, 0.16, steel)
         beam((X, r0, z - 1.5), (X, r1, z - 1.5), 0.2, 0.2, steel)
         for i in range(n):
@@ -695,16 +709,18 @@ def sky_bridge(r0, r1, z, w=2.6):
             beam((X, a, z - 1.45), (X, (a + b) / 2, z - 0.45), 0.1, 0.12, iron)
             beam((X, (a + b) / 2, z - 0.45), (X, b, z - 1.45), 0.1, 0.12, iron)
             box(X, a, z - 1.5, 0.13, 0.13, 1.1, steel)
-            if i % 2 == s * 0.5 + 0.5 and 0 < i < n:
+            if i % 2 == s * 0.5 + 0.5 and 0 < i < n and not any(t[0] == s and t[1] < a < t[2] for t in taken):
                 newel(X, a, z, lamp=True)
     for i in range(n + 1):
         box(0, r0 + i * L / n, z - 1.5, w, 0.12, 0.12, iron)
     # Compound arches spring from piers in the canal and the tenement ring.
-    for r in (18.5, 33.5):
-        if r0 + 4 < r < r1 - 4:
+    # The outer pair stands on the roof of the gateway, clear of its passage.
+    for r, foot in ((18.5, -5.6), (33.9, GROUND + 7.4)):
+        if piers and r0 + 4 < r < r1 - 4:
             for s in (-1, 1):
-                box(s * 0.8, r, -5.6, 0.52, 0.9, z + 4.2, "554b44", "ashlar", skip="tu")
-                for h in (-1.6, z * 0.35, z * 0.72):
+                box(s * 0.8, r, foot, 0.52, 0.9, z - 1.4 - foot, "554b44", "ashlar", skip="tu")
+                box(s * 0.8, r, max(foot, -1.94), 0.9, 1.3, 0.34, stone, "ashlar", skip="u")
+                for h in (z * 0.55, z * 0.72):
                     box(s * 0.8, r, h, 0.66, 1.04, 0.22, steel)
                 for d in (-1, 1):
                     for k in range(5):
@@ -714,7 +730,7 @@ def sky_bridge(r0, r1, z, w=2.6):
                             for e in (t, u)
                         ]
                         beam(*ends, 0.2, 0.24, steel)
-            box(0, r, z * 0.5, 1.3, 0.36, 0.4, iron)
+            box(0, r, z * 0.6, 1.3, 0.36, 0.4, iron)
 
 
 def crown_landing():
@@ -870,8 +886,17 @@ def car(j):
 
             (y0, z0), (y1, z1) = arc(k / n), arc((k + 1) / n)
             q((-L / 2, y0, z0), (L / 2, y0, z0), (L / 2, y1, z1), (-L / 2, y1, z1), "5d5c58", "chrome")
-    q((-L / 2, W / 2, 2.38), (L / 2, W / 2, 2.38), (L / 2, -W / 2, 2.38), (-L / 2, -W / 2, 2.38), "b08c62", "timber", 0.4)
+    q((-L / 2, W / 2, 2.38), (L / 2, W / 2, 2.38), (L / 2, -W / 2, 2.38), (-L / 2, -W / 2, 2.38), "a4a08b", "iron", 0.25)
+    for x in (-2.17, -0.75, 0.75, 2.17):
+        box(x, 0, 2.335, 0.055, W - 0.08, 0.054, steel, "chrome", skip="t")
+    for y in (-0.86, 0.86):
+        box(0, y, 2.3, L, 0.12, 0.085, "504e45", skip="t")
+    for x in (-1.5, 1.5):
+        box(x, 0, 2.63, 0.78, 0.51, 0.105, steel, skip="u")
+        for i in range(-3, 4):
+            box(x + i * 0.091, 0, 2.734, 0.046, 0.42, 0.027, dark, skip="u")
     for x in (-1.5, 0, 1.5):
+        box(x, 0, 2.325, 1.0, 0.32, 0.06, brass, "chrome", skip="t")
         box(x, 0, 2.28, 0.9, 0.24, 0.08, glow, "pane", 5)
         for y in (-0.5, 0.5):
             box(x, y, 1.85, 0.03, 0.03, 0.52, silver, "chrome", skip="tu")
@@ -922,16 +947,10 @@ def galleria():
             if k % 2 == 0:
                 grand_stair()
                 start = len(faces)
-                sky_bridge(10.3, 50.3, CROWN)
-                mark_section(start, 2)
-                start = len(faces)
                 crown_landing()
                 mark_section(start, 2)
             else:
                 start = len(faces)
                 pylon()
                 mark_section(start, 1)
-                start = len(faces)
-                sky_bridge(10.3, 55.5, SKYWAY)
-                mark_section(start, 2)
     quay_links()

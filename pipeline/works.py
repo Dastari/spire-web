@@ -3,7 +3,7 @@
 from arcade import *
 
 nickel = "afa9a0"
-lamp = "ffab52"
+lamp = "e0d682"
 
 
 def elbow_main(r, offset, first, last):
@@ -281,6 +281,7 @@ def fittings(w, shop, market):
 
 
 def clockhall():
+    whole = len(faces)
     with group(7.9, -8.86, 0, pi):
         box(0, 2.81, -4, 10.65, 7, 4, steel, "brick")
         box(0, 2.96, 0, 9.77, 5.91, 4.37, "64594a", "brick")
@@ -289,10 +290,10 @@ def clockhall():
             box(s * 4.69, 2.95, 5.12, 0.81, 6.26, 0.19, nickel)
             for k in range(3):
                 panel(
-                    s * (2.43 + k * 0.61), -0.108, 1, 0.49, 2.19, "ffaa46", "pane", 1.57
+                    s * (2.43 + k * 0.61), -0.108, 1, 0.49, 2.19, "e6c274", "pane", 1.1
                 )
-            light((s * 2.63, -0.58, 2.4), 8, 6)
-        panel(0, -0.096, 0, 3.85, 3.56, "ffb054", "pane", 2.5)
+            light((s * 2.63, -0.58, 2.4), 5.5, 6)
+        panel(0, -0.096, 0, 3.85, 3.56, "e8c67c", "pane", 1.5)
         for i in range(-4, 5):
             box(i * 0.47, -0.139, 0, 0.068, 0.11, 3.54, iron)
         for h in [0.19, 2.57, 3.48, 4.27]:
@@ -303,7 +304,7 @@ def clockhall():
 
         for i in range(24):
             a, b = arch(i, 0), arch(i + 1, 0)
-            q((a[0], 0, 4.33), a, b, (b[0], 0, 4.33), "ed9549", "pane", 1.38)
+            q((a[0], 0, 4.33), a, b, (b[0], 0, 4.33), "dcb468", "pane", 0.95)
             q(a, arch(i, 6), arch(i + 1, 6), b, steel, "pane", 0.052)
             for y in [0, 1.5, 3, 4.5, 6]:
                 beam(arch(i, y), arch(i + 1, y), 0.133, 0.18, iron)
@@ -335,55 +336,71 @@ def clockhall():
         for i in [-4, 4]:
             lantern(i, -0.51, 0, 5, True)
             blockers.pop()
+    mark_building(whole)
 
 
 def column_decks():
-    """Two ring platforms joined by helical stairs, where the bridges land."""
+    """Three ring platforms around the column, joined by helical stairs. The
+    bridges land here and the Rookery backs on to them."""
+    high = CROWN + 2 * STOREY
     lifts = [pi / 8 + i * pi / 2 + pi for i in range(4)]
-    climb, risers = 0.76, 28
-    starts = [x + 0.15 for x in AXES[1::2]]
-    for level, spokes in ((SKYWAY, AXES[1::2]), (CROWN, AXES[::2])):
-        upper = level == CROWN
-        sector(7.9, 9.3, level, 0, 2 * pi, 72, "a79c8a", "terrazzo")
+    climb, risers, rest = 0.76, 28, 0.12
+    first = [x + 0.15 for x in AXES[1::2]]
+    second = [x + 0.15 for x in AXES[::2]]
+    decks = (
+        (SKYWAY, AXES[1::2], []),
+        (CROWN, AXES[::2], [(x + 0.24, x + climb) for x in first]),
+        (high, AXES[1::2], [(x + climb + rest + 0.36, x + 2 * climb + rest) for x in second]),
+    )
+    for level, spokes, holes in decks:
+        sector(7.9, 9.3, level, 0, 2 * pi, 72, "8f897e", "flagstone")
         sector(7.9, 9.3, level - 0.4, 0, 2 * pi, 72, iron, "iron", flip=True)
         walk_ring(8.25, 9.35, level)
         arcs = [(0, 2 * pi)]
-        if upper:
-            arcs = []
-            for x in starts:
-                arcs.append((x + climb, x + 2 * pi / 3 + 0.24))
+        if holes:
+            arcs = [(a[1], b[0]) for a, b in zip(holes, holes[1:] + [(holes[0][0] + 2 * pi, 0)])]
+            for lo, hi in holes:
                 # Guard the opening over the stair.
-                balustrade_ring(9.32, level, x + 0.24, x + climb, False)
-                l, r = polar(9.32, x + 0.24), polar(10.55, x + 0.24)
+                balustrade_ring(9.32, level, lo, hi, False)
+                l, r = polar(9.32, lo), polar(10.55, lo)
                 balustrade((*l, level), (*r, level), 1, False)
         for a0, a1 in arcs:
             n = max(6, round((a1 - a0) * 11))
-            sector(9.3, 10.6, level, a0, a1, n, "a79c8a", "terrazzo")
+            sector(9.3, 10.6, level, a0, a1, n, "8f897e", "flagstone")
             sector(9.3, 10.6, level - 0.4, a0, a1, n, iron, "iron", flip=True)
-            walk_ring(9.2, 10.25, level, a0 + 0.02, a1 - (0.02 if a1 < 6 or upper else 0))
+            walk_ring(9.2, 10.25, level, a0 + 0.02, a1 - (0.02 if a1 < 6 or holes else 0))
         kerb(10.6, 10.72, level - 0.45, 0.5, 0, 2 * pi, 72, stone, "ashlar")
-        kerb(10.72, 10.78, level - 0.2, 0.08, 0, 2 * pi, 72, silver, "chrome")
         kerb(7.8, 7.92, level - 0.4, 0.44, 0, 2 * pi, 72, steel, "iron")
-        gap = 1.34 / 10.6
         for x in spokes:
-            balustrade_ring(10.6, level, x + gap, x + 2 * pi / 3 - gap)
+            # One plot in five stays open as a lookout.
+            balustrade_ring(10.6, level, x + pi / 3 - 0.19, x + pi / 3 + 0.19)
+            for s in (-1, 1):
+                newel(*polar(10.62, x + s * 0.15), level, lamp=True)
         balustrade_ring(7.95, level, 0, 2 * pi, False)
         for i in range(24):
             with group(0, 0, level, (i + 0.5) * pi / 12):
                 beam((0, 10.5, -0.45), (0, 3.0, -3.4), 0.2, 0.24, steel)
-                if i % 3 == 1:
-                    newel(0, 10.6, 0.03, lamp=True)
                 if i % 4 == 0:
-                    box(0, 9.0, -0.47, 0.3, 0.9, 0.06, "ffdca8", "pane", 4)
-                    light((0, 9.0, -0.7), 6, 7, (1, 0.6, 0.3), 0.4)
+                    box(0, 9.0, -0.47, 0.3, 0.9, 0.06, "e6e2ac", "pane", 4)
+                    light((0, 9.0, -0.7), 6, 7, size=0.4)
         for x in lifts:
             with group(0, 0, level, x):
                 for s in (-1, 1):
                     box(s * 0.95, 7.86, 0, 0.14, 0.16, 2.9, silver, "chrome")
                 box(0, 7.86, 2.75, 2.05, 0.2, 0.32, stone, "ashlar")
-                address("Column lift", ["The Skyway", "High bridges"][upper], 0, 8.7)
-    for x in starts:
+                address("Column lift", {SKYWAY: "The Skyway", CROWN: "High bridges"}.get(level, "The Rookery"), 0, 8.7)
+    for x in first:
         arc_flight(9.42, 10.46, x, x + climb, SKYWAY, CROWN, risers, solid=False, underside=True)
+    for x in second:
+        half = CROWN + STOREY
+        arc_flight(9.42, 10.46, x, x + climb, CROWN, half, risers, solid=False, underside=True)
+        lo, hi = x + climb, x + climb + rest
+        sector(9.34, 10.54, half, lo, hi, 2, "8f897e", "flagstone")
+        sector(9.34, 10.54, half - 0.3, lo, hi, 2, iron, "iron", flip=True)
+        walk_ring(9.66, 10.22, half, lo - 0.02, hi + 0.02)
+        for r in (9.34, 10.54):
+            balustrade_ring(r, half, lo, hi, False)
+        arc_flight(9.42, 10.46, hi, hi + climb, half, high, risers, solid=False, underside=True)
 
 
 def waterfront():
@@ -417,7 +434,7 @@ def waterfront():
         (12, 11, -1.9),
         (-14, -7, -2),
     ]:
-        light((x, y, z), 9, 8, (0.075, 0.83, 0.91))
+        light((x, y, z), 2.6, 6, (0.3, 0.62, 0.4))
     for y in [i * 0.73 - 9 for i in range(26)]:
         for x in [-1.47, 0.04]:
             box(x, y, 0.014, 0.159, 0.093, 0.018, iron)

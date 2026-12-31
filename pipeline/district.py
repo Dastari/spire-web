@@ -5,6 +5,7 @@ from towers import skyline
 from gardens import terraces
 from ward import *
 from works import power, waterfront
+from warrens import inner_city
 from survey import survey
 
 
@@ -173,6 +174,7 @@ def build():
     address("Lower Court", "Old quarter", 0, 18.0, -2.1)
     utilities()
     galleria()
+    inner_city()
     skyline()
     terraces()
     street_only = len(faces)
@@ -193,7 +195,7 @@ def build():
     wire((-5, 2.3, 7.77), (17.5, 4.5, 9.86), 1.72, laundry=True)
     for i in range(8):
         wire(
-            (rand(-5, 6), -10, rand(7, 16)), (rand(1, 12), 22, rand(11, 19)), rand(2, 5)
+            (rand(-5, 6), -10, rand(6, 10)), (rand(1, 12), 22, rand(7, 11)), rand(1, 3)
         )
     for x, y, z, r in [
         (3, 13, -3, 1.6),
@@ -286,7 +288,7 @@ def build():
                 )
     faces.extend(faces[street_only:cutoff])
     del faces[street_only:cutoff]
-    for section in sections:
+    for section in sections + buildings:
         assert section[0] < street_only
     return cutoff - street_only
 

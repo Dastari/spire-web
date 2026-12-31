@@ -45,11 +45,13 @@ def rail(a, b, z, n=1):
     for i in range(n + 1):
         px = x + (u - x) * i / n
         py = y + (v - y) * i / n
-        box(px, py, z, 0.082, 0.082, 1.035, iron)
-        box(px, py, z, 0.16, 0.16, 0.17, steel)
+        box(px, py, z, 0.082, 0.082, 1.035, iron, skip="u")
+        box(px, py, z, 0.16, 0.16, 0.17, steel, skip="u")
         if n < 15:
             box(px, py, z + 0.915, 0.12, 0.12, 0.065, bronze)
             box(px, py, z + 0.26, 0.101, 0.101, 0.062, steel)
+            if i in (0, n):
+                box(px, py, z + 1.035, 0.117, 0.117, 0.055, steel, "chrome", skip="u")
         if i < n and length((u - x, v - y)) / n > 1.19:
             for k in (0.25, 0.5, 0.75):
                 box(
@@ -77,17 +79,18 @@ def lantern(x, y, z, power=5, post=False):
                 n=12,
             )
             for h in (0.6, 1.45, 2.14):
-                cylinder(0, 0, h, 0.1 if h != 0.6 else 0.17, 0.05, steel, "chrome", n=12)
+                cylinder(0, 0, h, 0.1 if h != 0.6 else 0.17, 0.05, steel, "chrome", n=8)
         bottom = 2.32 if post else 0
         with group(0, 0, bottom):
             cylinder(0, 0, 0, 0.167, 0.07, iron, n=8)
-            cylinder(0, 0, 0.07, 0.12, 0.36, "ffad56", "pane", 0.4 if bad else 12, n=8, end=0.16)
+            cylinder(0, 0, 0.07, 0.12, 0.36, "e4dc80", "pane", 0.4 if bad else 11, n=10, end=0.16, cap=False)
+            cylinder(0, 0, 0.32, 0.162, 0.019, bronze, n=10, cap=False)
             for a in range(4):
                 with group(0, 0, 0, a * pi / 2):
                     beam((0.1, 0.1, 0.04), (0.13, 0.13, 0.47), 0.024, 0.024, iron)
             cylinder(0, 0, 0.43, 0.25, 0.045, steel, "chrome", n=8)
             cylinder(0, 0, 0.475, 0.25, 0.14, iron, n=8, end=0.055)
-            cylinder(0, 0, 0.615, 0.048, 0.08, bronze, n=8)
+            cylinder(0, 0, 0.615, 0.048, 0.08, bronze, n=8, end=0.012)
             if bad:
                 failing((0, 0, 0.24), power * 1.6, 7)
             else:
@@ -116,6 +119,12 @@ def wire(a, b, sag, bulbs=False, laundry=False):
 def crate(x, y, z, w=0.71, d=0.57, h=0.56):
     with group(x, y, z):
         box(0, 0, 0.03, w - 0.04, d - 0.04, h - 0.06, oak, "timber")
+        # Tension bands fold over the lid. A stamped dispatch ticket rides between.
+        for s in (-1, 1):
+            box(s * w * 0.28, 0, h - 0.027, 0.041, d + 0.06, 0.035, steel, skip="u")
+            box(s * w * 0.28, -d / 2 - 0.033, 0, 0.041, 0.015, h - 0.01, steel, skip="b")
+        q((-0.12, -0.1, h - 0.022), (0.1, -0.08, h - 0.022), (0.09, 0.07, h - 0.022),
+          (-0.13, 0.05, h - 0.022), "c6b693", "print", 0, (0.003, 0.753, 0.244, 0.244))
         for side in [-1, 1]:
             for i in [0, h - 0.072]:
                 box(0, side * d / 2, i, w, 0.052, 0.072, wood, "timber")
@@ -143,7 +152,7 @@ def barrel(x, y, z, r=0.29, h=0.83):
 def awning(w, length, col, h=3, stripe="cdb48f"):
     """Canvas stretched over ribs, slack between them, with a scalloped valance."""
     ribs = max(2, round(w / 1.15))
-    n, m = max(12, round(w * 6)), 7
+    n, m = ribs * 6, 7
     limp = local.uniform(0.6, 1.25)
     tilt = local.uniform(-0.03, 0.03)
 
@@ -164,7 +173,7 @@ def awning(w, length, col, h=3, stripe="cdb48f"):
 
     def cut(i, drop):
         x, y, z = point(i, m)
-        scallop = 0.055 * abs(sin(pi * i / n * ribs * 3))
+        scallop = 0.079 * abs(sin(pi * i / n * ribs * 2))
         return x, y - 0.015 * sin(i * 1.7) * drop, z - (0.2 + scallop) * drop
 
     def color(i):
@@ -175,7 +184,7 @@ def awning(w, length, col, h=3, stripe="cdb48f"):
             for i in range(n):
                 for j in range(m):
                     p = [point(i, j + 1), point(i + 1, j + 1), point(i + 1, j), point(i, j)]
-                    uv = (i * w / n, j * length / m, w / n, length / m)
+                    uv = ((i + back) * w / n, (m - j - 1) * length / m, (-1 if back else 1) * w / n, length / m)
                     if back:
                         p = [p[1], p[0], p[3], p[2]]
                     q(*p, color(i), "canvas", 0, uv)
@@ -184,7 +193,7 @@ def awning(w, length, col, h=3, stripe="cdb48f"):
                 p = [cut(i, 1), cut(i + 1, 1), point(i + 1, m), point(i, m)]
                 if back:
                     p = [p[1], p[0], p[3], p[2]]
-                q(*p, color(i), "canvas", 0, (i * w / n, 0, w / n, 0.25))
+                q(*p, color(i), "canvas", 0, ((i + back) * w / n, -0.25, (-1 if back else 1) * w / n, 0.25))
     for i in range(n):
         beam(cut(i, 1), cut(i + 1, 1), 0.014, 0.016, ivory, "canvas")
     for k in range(ribs + 1):
@@ -280,7 +289,7 @@ def windows(x, z, w, h, lit, detail=True):
         h,
         max(1, round(w / 2.2)),
         1,
-        GLASS + (SHOPS if not detail or z < 0.8 and w > 2 else FLATS),
+        GLASS + (SHOPS if z < 0.8 and w > 2 else FLATS),
         "ffffff" if lit else "000000",
         lit * 0.8,
     )
@@ -440,6 +449,7 @@ def flat(w, level, shop=-1, market=False):
 def row(n, shops, markets=(), levels=5, w=5.3):
     for i in range(n):
         shop = shops[i % len(shops)]
+        whole = len(faces)
         from ward import rooftop
 
         height = choice([2, 2, 3, 3]) if levels >= 5 else 2
@@ -483,8 +493,9 @@ def row(n, shops, markets=(), levels=5, w=5.3):
                         box(0, -0.21, 2.93, 4.97, 0.59, 0.23, steel)
                         if j == 0:
                             light((0, -0.83, 2.18), 4.4, 4.8)
-                            box(0, -0.22, 2.16, 0.25, 0.36, 0.35, "ffae56", "pane", 4)
+                            box(0, -0.22, 2.16, 0.25, 0.36, 0.35, "e4d47c", "pane", 4)
                             box(0, -0.08, -5.7, 4.97, 0.22, 5.7, iron, "brick")
         with group(i * w, 0, height * 3.34):
             rooftop(0, 2.47, 0, w, 5.14)
         mark_section(upper, 1)
+        mark_building(whole)

@@ -21,6 +21,8 @@ async function createRenderer(canvas, report = () => {}) {
     CUBE = gl.TEXTURE_CUBE_MAP,
     VOLUME = gl.TEXTURE_3D;
 
+  const FACES = 15; // the texture unit that always holds the mesh
+
   // ---------------------------------------------------------------- programs
   const pending = [];
   function program(vs, fs, defines = "") {
@@ -55,6 +57,10 @@ async function createRenderer(canvas, report = () => {}) {
       }
       const block = gl.getUniformBlockIndex(p, "View");
       if (block !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, block, 0);
+      if (u.faces) {
+        gl.useProgram(p);
+        gl.uniform1i(u.faces, FACES);
+      }
     });
     return () => {
       gl.useProgram(p);
@@ -62,13 +68,19 @@ async function createRenderer(canvas, report = () => {}) {
     };
   }
   const lite = "#define LITE\n",
-    depthOnly = "#define DEPTH\n";
+    depthOnly = "#define DEPTH\n",
+    maskOnly = "#define MASK\n";
   const programs = {
+    // Most of the city is laid down without any test in the shader, so the
+    // graphics card can reject hidden pixels early. Only what is dissolving,
+    // and foliage, needs the slower program.
     depth: program(solidVertex, depthFragment, depthOnly),
+    holes: program(solidVertex, depthFragment, depthOnly + "#define HOLES\n"),
     solid: program(solidVertex, solidFragment),
     windows: program(solidVertex, windowFragment),
     solidLite: program(solidVertex, solidFragment, lite),
     windowsLite: program(solidVertex, windowFragment, lite),
+    cap: program(capVertex, capFragment),
     resolve: program(screenVertex, resolveFragment),
     ripple: program(screenVertex, rippleFragment),
     water: program(waterVertex, waterFragment),
@@ -80,10 +92,14 @@ async function createRenderer(canvas, report = () => {}) {
     steam: program(steamVertex, steamFragment),
     lamp: program(lampVertex, lampFragment),
     route: program(routeVertex, routeFragment),
+    figure: program(figureVertex, figureFragment),
+    mask: program(figureVertex, maskFragment, maskOnly),
+    shade: program(shadeVertex, shadeFragment),
     air: program(screenVertex, airFragment),
     mix: program(screenVertex, mixFragment),
     shrink: program(screenVertex, shrinkFragment),
     grow: program(screenVertex, growFragment),
+    coat: program(screenVertex, coatFragment),
     grade: program(screenVertex, gradeFragment),
     finish: program(screenVertex, finishFragment),
     noise: program(screenVertex, noiseFragment),
@@ -132,46 +148,47 @@ async function createRenderer(canvas, report = () => {}) {
   }
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-  report("Unpacking the city");
-  const inflate = new Response(
-    new Blob([decode(district.mesh)])
-      .stream()
-      .pipeThrough(new DecompressionStream("gzip")),
-  ).arrayBuffer();
-  const [lightSheet, headingSheet, fogSheet, ...tiles] = await Promise.all([
-    image(district.lighting),
-    image(district.heading),
-    image(district.fog),
-    ...surfaces.map((m) => image(m[1])),
-  ]);
-  const maps = texture(ARRAY, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
-  const tile = tiles[0].width;
-  gl.texStorage3D(
-    ARRAY,
-    1 + Math.floor(Math.log2(tile)),
-    gl.RGBA8,
-    tile,
-    tile,
-    tiles.length,
+  // Everything may still be on its way. What the first picture needs is waited
+  // for, and the rest slips in later.
+  const CELL = 0.35,
+    GX = 476,
+    GZ = 200,
+    LODS = [0, 7, 20, 55],
+    count = district.count;
+  const unpacked = Promise.resolve(district.mesh).then((blob) =>
+    buildMesh(new Blob([decode(blob)]), district, LODS, { cell: CELL, gx: GX, gz: GZ, floor: 7 }),
   );
-  tiles.forEach((img, i) => {
-    gl.texSubImage3D(
-      ARRAY,
-      0,
-      0,
-      0,
-      i,
-      tile,
-      tile,
-      1,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      img,
-    );
-    img.close();
-  });
+  const rigged = district.figure
+    ? Promise.resolve(district.figure).then(loadFigure)
+    : Promise.resolve(null);
+  const load = async (source) => image(await source);
+  const [lightSheet, fogSheet, preview] = await Promise.all([
+    load(district.lighting),
+    load(district.fog),
+    load(district.preview),
+  ]);
+  // Surfaces start as thumbnails in the lower mip levels.
+  const TILE = 1024,
+    SMALL = preview.width,
+    LAYERS = surfaces.length,
+    COARSE = Math.log2(TILE / SMALL);
+  const maps = texture(ARRAY, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
+  gl.texStorage3D(ARRAY, 1 + Math.log2(TILE), gl.RGBA8, TILE, TILE, LAYERS);
+  const paste = (img, level, layer) =>
+    gl.texSubImage3D(ARRAY, level, 0, 0, layer, img.width, img.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  for (let i = 0; i < LAYERS; i++) {
+    const part = await createImageBitmap(preview, 0, i * SMALL, SMALL, SMALL, {
+      premultiplyAlpha: "none",
+      colorSpaceConversion: "none",
+    });
+    gl.bindTexture(ARRAY, maps);
+    paste(part, COARSE, i);
+    part.close();
+  }
+  gl.texParameteri(ARRAY, gl.TEXTURE_BASE_LEVEL, COARSE);
   gl.generateMipmap(ARRAY);
   if (aniso) gl.texParameterf(ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 6);
+  preview.close();
   const atlas = [lightSheet.width, lightSheet.height];
   const lightmap = texture();
   gl.texImage2D(TEX, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, lightSheet);
@@ -208,20 +225,64 @@ async function createRenderer(canvas, report = () => {}) {
     gl.texImage2D(TEX, 0, format, source, gl.UNSIGNED_BYTE, img);
     return t;
   }
-  // The dominant light direction arrives as two stacked grey images, possibly
-  // at a lower resolution than the light itself.
-  const headingSize = [headingSheet.width, headingSheet.height / 2];
-  const heading = texture();
-  gl.texStorage2D(TEX, 1, gl.RG8, ...headingSize);
-  {
-    const sheet = temporary(headingSheet);
-    onto(heading, ...headingSize);
-    const u = programs.heading();
-    unit = 0;
-    bind(u.sheet, sheet);
-    gl.uniform1f(u.rows, headingSize[1]);
-    screen();
-    gl.deleteTexture(sheet);
+  // Which way the light falls. Flat until the real thing has arrived.
+  let heading = texture();
+  gl.texImage2D(TEX, 0, gl.RG8, 1, 1, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array([128, 128]));
+  /**
+   * The detail that was not waited for, a little every frame. It arrives as
+   * two stacked grey images for the light, and one picture a surface.
+   */
+  const chores = [];
+  async function enrich() {
+    const frame = () => new Promise((ok) => chores.push(ok)),
+      plain = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
+    const tiles = surfaces.map(async ([, source], i) => {
+      const blob = await source;
+      // Three pictures are decoded at a time.
+      await tiles[i - 3];
+      const img = await image(blob);
+      await frame();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(ARRAY, maps);
+      paste(img, 0, i);
+      img.close();
+    });
+    await Promise.all(tiles);
+    await frame();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(ARRAY, maps);
+    gl.texParameteri(ARRAY, gl.TEXTURE_BASE_LEVEL, 0);
+    gl.generateMipmap(ARRAY);
+    refresh();
+    const sheet = await load(district.heading),
+      w = sheet.width,
+      h = sheet.height / 2,
+      STRIP = 256,
+      fine = texture();
+    gl.texStorage2D(TEX, 1, gl.RG8, w, h);
+    for (let y = 0; y < h; y += STRIP) {
+      const rows = Math.min(STRIP, h - y),
+        halves = await Promise.all([y, y + h].map((at) => createImageBitmap(sheet, 0, at, w, rows, plain)));
+      await frame();
+      gl.activeTexture(gl.TEXTURE0);
+      const parts = halves.map((half) => temporary(half, gl.R8, gl.RED));
+      gl.bindVertexArray(blank);
+      gl.disable(gl.DEPTH_TEST);
+      onto(fine, w, h);
+      gl.viewport(0, y, w, rows);
+      const u = programs.heading();
+      unit = 0;
+      bind(u.east, parts[0]);
+      bind(u.north, parts[1]);
+      gl.uniform1i(u.from, y);
+      screen();
+      parts.forEach((t) => gl.deleteTexture(t));
+      halves.forEach((half) => half.close());
+    }
+    sheet.close();
+    gl.deleteTexture(heading);
+    heading = fine;
+    refresh();
   }
   const fluence = texture(VOLUME);
   gl.texStorage3D(VOLUME, 1, gl.RGBA16F, 128, 128, 40);
@@ -247,108 +308,32 @@ async function createRenderer(canvas, report = () => {}) {
       screen();
     }
   }
-  for (const img of [lightSheet, headingSheet, fogSheet]) img.close();
+  for (const img of [lightSheet, fogSheet]) img.close();
   const ripples = texture(TEX, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
   gl.texStorage2D(TEX, 9, gl.RGBA16F, 256, 256);
 
   // ---------------------------------------------------------------- the mesh
-  const raw = await inflate,
-    count = district.count;
-  const cols = new Int16Array(raw, 0, count * 20),
-    attrs = new Uint8Array(raw, count * 40, count * 8),
-    bent = new Int8Array(raw, count * 48);
-  const STRIDE = 32,
-    vertices = new ArrayBuffer(count * 4 * STRIDE);
-  const shorts = new Int16Array(vertices),
-    ushorts = new Uint16Array(vertices),
-    bytes = new Uint8Array(vertices),
-    ints = new Int32Array(vertices);
-  const pack = (x, y, z, w = 0) =>
-    (Math.round(x * 511) & 1023) |
-    ((Math.round(y * 511) & 1023) << 10) |
-    ((Math.round(z * 511) & 1023) << 20) |
-    (w << 30);
-  const col = (k) => cols.subarray(k * count, (k + 1) * count);
-  const attr = (k) => attrs.subarray(k * count, (k + 1) * count);
-  const [ax, ay, az, ux, uy, uz, wx, wy, wz, vx, vy, vz] = Array.from(
-    { length: 12 },
-    (_, k) => col(k),
-  );
-  const [lx, ly, lw, lh] = [12, 13, 14, 15].map(
-      (k) => new Uint16Array(raw, k * count * 2, count),
-    ),
-    [tu, tv, du, dv] = [16, 17, 18, 19].map(col),
-    [red, green, blue, layers, emits, details, styles] = [
-      0, 1, 2, 3, 4, 5, 6,
-    ].map(attr);
-  let px = 0,
-    py = 0,
-    pz = 0,
-    curve = 0;
-  const curves = district.curved,
-    classes = new Uint8Array(count);
-  for (let f = 0; f < count; f++) {
-    // Undo the row deltas. Sixteen bit wrap-around is intended.
-    px = ((px + ax[f]) << 16) >> 16;
-    py = ((py + ay[f]) << 16) >> 16;
-    pz = ((pz + az[f]) << 16) >> 16;
-    const Ux = ux[f],
-      Uy = uy[f],
-      Uz = uz[f],
-      Vx = vx[f],
-      Vy = vy[f],
-      Vz = vz[f];
-    let nx = Uy * Vz - Uz * Vy,
-      ny = Uz * Vx - Ux * Vz,
-      nz = Ux * Vy - Uy * Vx;
-    const nl = 1 / (Math.hypot(nx, ny, nz) || 1),
-      ul = Math.hypot(Ux, Uy, Uz) || 1,
-      vl = Math.hypot(Vx, Vy, Vz) || 1;
-    const normal = pack(nx * nl, ny * nl, nz * nl),
-      tangent = pack(Ux / ul, Uy / ul, Uz / ul);
-    const layer = layers[f],
-      kind = layer & 63,
-      soft = layer & 64,
-      facade = kind === 40;
-    classes[f] = facade ? 1 : kind === 16 ? 2 : 0;
-    const cellW = facade ? (ul / district.units / (du[f] / 256)) * 32 : 0,
-      cellH = facade ? (vl / district.units / (dv[f] / 256)) * 32 : 0;
-    const ring = styles[f] && !facade;
-    for (let i = 0; i < 4; i++) {
-      const u = +(i === 1 || i === 2),
-        v = +(i >= 2),
-        o = (f * 4 + i) * STRIDE,
-        s = o >> 1;
-      shorts[s] = px + u * Ux + v * Vx + (i === 2 ? wx[f] : 0);
-      shorts[s + 1] = py + u * Uy + v * Vy + (i === 2 ? wy[f] : 0);
-      shorts[s + 2] = pz + u * Uz + v * Vz + (i === 2 ? wz[f] : 0);
-      bytes[o + 6] = layer;
-      bytes[o + 7] = styles[f];
-      shorts[s + 4] = ring ? tu[f] : tu[f] + u * du[f];
-      shorts[s + 5] = ring ? tv[f] : tv[f] + (1 - v) * dv[f];
-      ushorts[s + 6] = lx[f] + u * (lw[f] - 1);
-      ushorts[s + 7] = ly[f] + v * (lh[f] - 1);
-      bytes[o + 16] = red[f];
-      bytes[o + 17] = green[f];
-      bytes[o + 18] = blue[f];
-      bytes[o + 19] = emits[f];
-      ints[(o + 20) >> 2] = soft
-        ? pack(
-            bent[curve + i * 3 * curves] / 127,
-            bent[curve + (i * 3 + 1) * curves] / 127,
-            bent[curve + (i * 3 + 2) * curves] / 127,
-          )
-        : normal;
-      ints[(o + 24) >> 2] = tangent;
-      bytes[o + 28] = Math.min(255, cellW);
-      bytes[o + 29] = Math.min(255, cellH);
-    }
-    if (soft) curve++;
+  report("Unpacking the city");
+  const mesh = await unpacked,
+    solid = mesh.solid;
+  const cellOf = (x, y, z) => {
+    const i = Math.floor((x - 7.85) / CELL + GX / 2),
+      j = Math.floor((y - 11.55) / CELL + GX / 2),
+      k = Math.floor((z + 7) / CELL);
+    return i < 0 || j < 0 || k < 0 || i >= GX || j >= GX || k >= GZ
+      ? -1
+      : (k * GX + j) * GX + i;
+  };
+  const filled = (x, y, z) => {
+    const c = cellOf(x, y, z);
+    return c >= 0 && (solid[c >> 5] >>> (c & 31)) & 1;
+  };
+  /** Free distance from a point along a unit direction. */
+  function clearance(x, y, z, dx, dy, dz, far, from = 0) {
+    for (let d = from; d < far; d += 0.12)
+      if (filled(x + dx * d, y + dy * d, z + dz * d)) return d;
+    return far;
   }
-  // Three materials times four levels of detail, each in the same spatial
-  // order, so neighbouring blocks merge into one range.
-  const CLASSES = 3,
-    LODS = [0, 7, 20, 55];
   const batches = district.batches.map((box) => ({
     count: box[0],
     kind: box[1],
@@ -368,48 +353,68 @@ async function createRenderer(canvas, report = () => {}) {
     ranges: LODS.map(() => []),
     lid: true,
   };
-  let needed = 0;
+  // Three materials times four levels of detail. The ranges of neighbouring
+  // blocks follow each other, so whole blocks merge into one call.
   const parts = [...batches, lid];
-  {
-    let f = 0;
-    for (const b of parts) {
-      b.from = f;
-      f += b.count;
-    }
-    for (let i = 0; i < count; i++)
-      for (const limit of LODS) if (details[i] >= limit) needed += 6;
-  }
-  const indices = new Uint32Array(needed);
-  let written = 0;
-  LODS.forEach((limit, lod) => {
-    for (let group = 0; group < CLASSES; group++)
-      for (const b of parts) {
-        const start = written;
-        for (let f = b.from; f < b.from + b.count; f++) {
-          if (classes[f] !== group || details[f] < limit) continue;
-          const k = f * 4;
-          indices[written++] = k;
-          indices[written++] = k + 1;
-          indices[written++] = k + 2;
-          indices[written++] = k;
-          indices[written++] = k + 2;
-          indices[written++] = k + 3;
-        }
-        b.ranges[lod][group] = [start, written - start];
-      }
+  parts.forEach((b, p) => {
+    for (let group = 0; group < 3; group++)
+      LODS.forEach((_, lod) => {
+        const at = ((group * parts.length + p) * LODS.length + lod) * 2;
+        b.ranges[lod][group] = [mesh.ranges[at], mesh.ranges[at + 1]];
+      });
   });
+  gl.activeTexture(gl.TEXTURE0 + FACES);
+  gl.bindTexture(TEX, gl.createTexture());
+  gl.texParameteri(TEX, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(TEX, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texStorage2D(TEX, 1, gl.RGBA16I, FACE_WIDTH, mesh.height);
+  gl.texSubImage2D(TEX, 0, 0, 0, FACE_WIDTH, mesh.height, gl.RGBA_INTEGER, gl.SHORT, mesh.data);
+  gl.activeTexture(gl.TEXTURE0);
   const city = gl.createVertexArray();
   gl.bindVertexArray(city);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-  for (let i = 0; i < 5; i++) gl.enableVertexAttribArray(i);
-  gl.vertexAttribIPointer(0, 4, gl.SHORT, STRIDE, 0);
-  gl.vertexAttribIPointer(1, 4, gl.SHORT, STRIDE, 8);
-  gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, STRIDE, 16);
-  gl.vertexAttribIPointer(3, 2, gl.UNSIGNED_INT, STRIDE, 20);
-  gl.vertexAttribIPointer(4, 4, gl.UNSIGNED_BYTE, STRIDE, 28);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.STATIC_DRAW);
+  mesh.data = mesh.index = null; // the graphics card has them now
+  // The houses, and an outline of each at every street it stands beside. One
+  // byte a house tells the shader how far it has stepped aside.
+  const houses = (district.houses || []).map(([x, y, c, s, hx, hy, low, high, plans]) => ({
+    x, y, c, s, hx, hy, low, high, plans, gone: 0, away: false,
+    // Half its extent along the axes of the world.
+    ex: Math.abs(c) * hx + Math.abs(s) * hy + 0.8,
+    ey: Math.abs(s) * hx + Math.abs(c) * hy + 0.8,
+  }));
+  const aside = new Uint8Array(256 * 4),
+    asideMap = texture(TEX, gl.NEAREST);
+  gl.texImage2D(TEX, 0, gl.R8, 256, 4, 0, gl.RED, gl.UNSIGNED_BYTE, aside);
+  const caps = { vao: gl.createVertexArray(), of: [] };
+  {
+    const points = [];
+    houses.forEach((house) => {
+      house.caps = new Map(
+        house.plans.map(([k, ...plan]) => {
+          const range = [points.length / 2, plan.length / 2];
+          points.push(...plan);
+          return [k, range];
+        }),
+      );
+    });
+    gl.bindVertexArray(caps.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+  }
+  /** The house something at this spot is fixed to. */
+  const houseAt = (x, y, z) =>
+    houses.find((h) => {
+      const dx = x - h.x, dy = y - h.y;
+      return (
+        z > h.low && z < h.high + 1 &&
+        Math.abs(dx * h.c + dy * h.s) < h.hx + 0.7 &&
+        Math.abs(dy * h.c - dx * h.s) < h.hy + 0.7
+      );
+    });
   const still = batches.filter((b) => b.kind < 3),
     tram = batches.filter((b) => b.kind === 3),
     lifts = [4, 5, 6, 7].map((k) => batches.filter((b) => b.kind === k)),
@@ -493,6 +498,7 @@ async function createRenderer(canvas, report = () => {}) {
       return [x, y, z, 0.07, r / m, g / m, b / m, 1];
     }),
     ...district.beacons.map(([x, y, z]) => [x, y, z, 0.16, 1, 0.05, 0.02, 1]),
+    [0, 0, -90, 0.05, 1, 0.84, 0.5, 0], // the walker's hand lamp
   ].map((v) => [...v, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0]);
   const bulbs = instances(
     [4, 4, 4, 4, 2],
@@ -523,7 +529,7 @@ async function createRenderer(canvas, report = () => {}) {
   );
   // Live lamps: failing fixtures first, then two headlamps and four lift cars.
   const LIVE = district.faulty.length,
-    lampCount = LIVE + 6;
+    lampCount = LIVE + 7;
   const lamps = instances(
     [4, 4, 3],
     new Float32Array(lampCount * 11),
@@ -538,6 +544,7 @@ async function createRenderer(canvas, report = () => {}) {
     });
     return best;
   });
+  const tubeHouse = tubes.map((t) => houseAt(t.x, t.y, t.z));
   // Each failing lamp has its own temper: some buzz, some drop out for a
   // second, some struggle to strike.
   function temper(i, t) {
@@ -559,6 +566,177 @@ async function createRenderer(canvas, report = () => {}) {
   gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 20, 16);
   gl.bindVertexArray(null);
 
+  // ---------------------------------------------------------------- the walker
+  const rig = await rigged,
+    body = gl.createVertexArray(),
+    MASK = 256;
+  let mask, maskBuffer;
+  if (rig) {
+    gl.bindVertexArray(body);
+    const feed = (i, data, wide, kind, normalized, whole) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(i);
+      if (whole) gl.vertexAttribIPointer(i, wide, kind, 0, 0);
+      else gl.vertexAttribPointer(i, wide, kind, normalized, 0, 0);
+    };
+    feed(0, rig.mesh.position, 4, gl.SHORT, false);
+    feed(1, rig.mesh.normal, 4, gl.BYTE, true);
+    feed(2, rig.mesh.bone, 4, gl.UNSIGNED_BYTE, false, true);
+    feed(3, rig.mesh.weight, 4, gl.UNSIGNED_BYTE, true);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, rig.mesh.index, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    mask = texture();
+    gl.texStorage2D(TEX, 1, gl.R8, MASK, MASK);
+    maskBuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, maskBuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, TEX, mask, 0);
+  }
+  const lampGrid = new Map();
+  district.lights.forEach((l) => {
+    const key = Math.floor(l[0] / 8) + "," + Math.floor(l[1] / 8);
+    lampGrid.has(key) ? lampGrid.get(key).push(l) : lampGrid.set(key, [l]);
+  });
+  // The strongest lamps with a clear view of the walker. Each fades in and out,
+  // so stepping past a wall never snaps the light.
+  const held = new Map();
+  function nearbyLamps(f, dt) {
+    const x = f.x, y = f.y, z = f.z + 1.1, best = [];
+    for (let i = -1; i < 2; i++)
+      for (let j = -1; j < 2; j++)
+        for (const l of lampGrid.get(Math.floor(x / 8 + i) + "," + Math.floor(y / 8 + j)) || []) {
+          const d2 = (l[0] - x) ** 2 + (l[1] - y) ** 2 + (l[2] - z) ** 2,
+            reach = l[7];
+          if (d2 > reach * reach) continue;
+          const power = (l[3] + l[4] + l[5]) * (1 - d2 / reach / reach) ** 2 / (d2 + 0.35);
+          best.push([power, l, Math.sqrt(d2)]);
+        }
+    best.sort((a, b) => b[0] - a[0]);
+    let kept = 0;
+    const now = new Set();
+    for (const [, l, d] of best.slice(0, 14)) {
+      if (kept > 4) break;
+      const u = [(l[0] - x) / d, (l[1] - y) / d, (l[2] - z) / d];
+      if (clearance(x, y, z, ...u, d - 0.75, 0.3) < d - 0.76) continue;
+      now.add(l);
+      kept++;
+    }
+    for (const l of now) held.set(l, Math.min(1, (held.get(l) || 0) + dt * 5));
+    for (const [l, k] of held)
+      if (!now.has(l)) k - dt * 5 > 0 ? held.set(l, k - dt * 5) : held.delete(l);
+    return [...held]
+      .map(([l, k]) => {
+        const d2 = (l[0] - x) ** 2 + (l[1] - y) ** 2 + (l[2] - z) ** 2;
+        return [l, k, ((l[3] + l[4] + l[5]) * k * Math.max(0, 1 - d2 / l[7] ** 2) ** 2) / (d2 + 0.35)];
+      })
+      .sort((a, b) => b[2] - a[2]);
+  }
+  const sun = [0, 0, 1, 0];
+  function drawWalker(f, frame, scene, dt) {
+    const lit = nearbyLamps(f, dt),
+      at = new Float32Array(20),
+      hue = new Float32Array(20);
+    let slot = 0, rest = 0;
+    if (f.torch) {
+      at.set([...f.torch, 7], 0);
+      hue.set(f.flame, 0);
+      slot = 1;
+    }
+    for (const [l, k, power] of lit) {
+      if (slot < 5) {
+        at.set([l[0], l[1], l[2], l[7]], slot * 4);
+        hue.set([l[3] * k, l[4] * k, l[5] * k], slot * 4);
+        slot++;
+      }
+      rest += power;
+    }
+    // The shadow leans away from the brightest lamp, never too long.
+    const main = lit[0];
+    let aim = [0, 0, 1], strength = 0;
+    if (main) {
+      const l = main[0];
+      aim = [l[0] - f.x, l[1] - f.y, Math.max(1.3, l[2] - f.z - 0.4)];
+      strength = Math.min(0.82, (0.95 * main[2]) / (rest * 0.85 + 0.35));
+    }
+    const size = Math.hypot(...aim), ease = Math.min(1, dt * 6);
+    for (let i = 0; i < 3; i++) sun[i] += (aim[i] / size - sun[i]) * ease;
+    sun[3] += (strength - sun[3]) * ease;
+    const long = Math.hypot(sun[0], sun[1], sun[2]) || 1,
+      d = [sun[0] / long, sun[1] / long, sun[2] / long],
+      right = Math.hypot(d[0], d[1]) > 0.02
+        ? [-d[1] / Math.hypot(d[0], d[1]), d[0] / Math.hypot(d[0], d[1]), 0]
+        : [1, 0, 0],
+      up = cross(d, right),
+      eye = [f.x, f.y, f.z + 0.95],
+      view = new Float32Array(16);
+    [right, up, d].forEach((v, r) => {
+      for (let i = 0; i < 3; i++) view[i * 4 + r] = v[i] / (r < 2 ? 1.35 : 4);
+      view[12 + r] = -dot(v, eye) / (r < 2 ? 1.35 : 4);
+    });
+    view[15] = 1;
+    const stand = [f.x, f.y, f.z, f.yaw];
+    const paint = (u) => {
+      gl.uniform4fv(u.bones, f.bones);
+      gl.uniform4f(u.stand, ...stand);
+      gl.drawElements(gl.TRIANGLES, rig.mesh.index.length, gl.UNSIGNED_SHORT, 0);
+    };
+    gl.disable(gl.CULL_FACE);
+    gl.bindVertexArray(body);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, maskBuffer);
+    gl.viewport(0, 0, MASK, MASK);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST);
+    let u = programs.mask();
+    gl.uniformMatrix4fv(u.shadow, false, view);
+    paint(u);
+    into(frame);
+    // Darken what lies behind it.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.FRONT);
+    u = programs.shade();
+    unit = 0;
+    bind(u.depths, scene.depths);
+    bind(u.normals, scene.textures[2]);
+    bind(u.mask, mask);
+    gl.uniformMatrix4fv(u.shadow, false, view);
+    gl.uniform4f(u.stand, ...stand);
+    gl.uniform4f(u.sun, ...d, sun[3]);
+    gl.uniform2f(u.ring, f.base, options.ring ? (f.ring ?? 0) : 0);
+    gl.bindVertexArray(blank);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 14);
+    gl.cullFace(gl.BACK);
+    gl.disable(gl.CULL_FACE);
+    if (f.ghost) {
+      gl.disable(gl.BLEND);
+      gl.enable(gl.DEPTH_TEST);
+      return;
+    }
+    u = programs.figure();
+    unit = 0;
+    bind(u.maps, maps, ARRAY);
+    bind(u.around, probe.color, CUBE);
+    bind(u.fluence, fluence, VOLUME);
+    bind(u.paints, scene.textures[1]);
+    bind(u.normals, scene.textures[2]);
+    bind(u.depths, scene.depths);
+    gl.uniform4fv(u.lampAt, at);
+    gl.uniform4fv(u.lampHue, hue);
+    gl.bindVertexArray(body);
+    // First its image in the wet floor, then the walker.
+    if (f.floor !== undefined) {
+      gl.uniform1f(u.mirror, f.floor);
+      paint(u);
+    }
+    gl.disable(gl.BLEND);
+    gl.enable(gl.DEPTH_TEST);
+    gl.uniform1f(u.mirror, -99);
+    paint(u);
+  }
+
   // ---------------------------------------------------------------- targets
   const HDR = gl.RGBA16F,
     DEPTH = gl.DEPTH_COMPONENT24;
@@ -572,25 +750,35 @@ async function createRenderer(canvas, report = () => {}) {
   target("frame", 1, [HDR], { depth: true });
   target("water", 2, [HDR], { depth: "buffer", mips: 5 });
   target("floor", 2, [HDR], { depth: "buffer", mips: 6 });
-  target("airA", 2, [HDR]);
-  target("airB", 2, [HDR]);
+  target("airA", 3, [HDR]);
+  target("airB", 3, [HDR]);
   target("hdr", 1, [HDR]);
   target("ldr", 1, [gl.RGBA8]);
   for (let i = 0; i < 7; i++) target("glow" + i, 2 << i, [HDR]);
+  // What the player may choose. See the settings in menu.js.
+  const options = {
+    resolution: 0, // share of the window's pixels, or 0 to keep up by itself
+    fog: 2, reflections: 2, // 0 off, 1 light, 2 full
+    detail: 1, bloom: 1, grain: 1, light: 1, view: 1, ring: true,
+  };
   let width = 0,
     height = 0,
-    quality = 1;
+    quality = 1,
+    stale = true; // the targets no longer fit the window
   function resize() {
+    stale = false;
+    targets.airA.divide = targets.airB.divide = options.fog < 2 ? 5 : 3;
+    targets.water.divide = targets.floor.divide = options.reflections < 2 ? 4 : 2;
     const ratio =
       Math.min(
         Math.max(1, devicePixelRatio),
         2,
         Math.sqrt(4200000 / (innerWidth * innerHeight)),
-      ) * quality;
-    width = Math.max(2, Math.round(innerWidth * ratio));
-    height = Math.max(2, Math.round(innerHeight * ratio));
-    canvas.width = width;
-    canvas.height = height;
+      );
+    const full = [innerWidth, innerHeight].map((k) => Math.max(2, Math.round(k * ratio)));
+    // Changing the size of a canvas blanks it, so only the window does that.
+    if (canvas.width !== full[0] || canvas.height !== full[1]) [canvas.width, canvas.height] = full;
+    [width, height] = full.map((k) => Math.max(2, Math.round(k * quality)));
     for (const t of Object.values(targets)) {
       t.textures?.forEach((x) => gl.deleteTexture(x));
       if (t.depths)
@@ -650,12 +838,13 @@ async function createRenderer(canvas, report = () => {}) {
     }
     settled = -1;
     lastKey = "";
+    lastMatrix = null;
     airReady = false;
   }
   // One small cube follows the viewer and feeds every reflection off chrome,
   // glass and wet stone. Its faces are refreshed one at a time.
   const CUBESIZE = 192,
-    probe = { at: null, face: 6, next: null };
+    probe = { at: null, face: 6, next: null, mix: 0 };
   probe.color = texture(CUBE, gl.LINEAR_MIPMAP_LINEAR);
   gl.texStorage2D(CUBE, 8, HDR, CUBESIZE, CUBESIZE);
   probe.back = texture(CUBE, gl.LINEAR_MIPMAP_LINEAR);
@@ -666,15 +855,16 @@ async function createRenderer(canvas, report = () => {}) {
   probe.buffer = gl.createFramebuffer();
   function into(t) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.buffer : null);
-    gl.viewport(0, 0, t ? t.w : width, t ? t.h : height);
+    gl.viewport(0, 0, t ? t.w : canvas.width, t ? t.h : canvas.height);
   }
 
   // ---------------------------------------------------------------- cameras
   const viewBuffer = gl.createBuffer();
   gl.bindBuffer(gl.UNIFORM_BUFFER, viewBuffer);
-  gl.bufferData(gl.UNIFORM_BUFFER, 160, gl.DYNAMIC_DRAW);
+  gl.bufferData(gl.UNIFORM_BUFFER, 176, gl.DYNAMIC_DRAW);
   gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, viewBuffer);
-  const block = new Float32Array(40);
+  const block = new Float32Array(44),
+    NOBODY = [0, 0, 0, 0];
   const add = (a, b, k) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k],
     dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   // right, up, ahead: unit vectors. ortho: half height in metres or 0.
@@ -709,7 +899,7 @@ async function createRenderer(canvas, report = () => {}) {
       p.push([0, 1, 2, 3].map((i) => m[i * 4 + 3] + s * m[i * 4 + r]));
     return p;
   }
-  function setView(cam, w, h, frame, time, focus, cut) {
+  function setView(cam, w, h, frame, time, focus, cut, hero = NOBODY) {
     block.set(cam.matrix, 0);
     const k = cam.ortho || 1;
     block.set([...cam.eye, cam.ortho], 16);
@@ -718,6 +908,7 @@ async function createRenderer(canvas, report = () => {}) {
     block.set([...cam.up.map((v) => (v * k) / cam.ky), frame], 28);
     block.set([w, h, 1 / w, 1 / h], 32);
     block.set([...focus, cut], 36);
+    block.set(hero, 40);
     gl.bindBuffer(gl.UNIFORM_BUFFER, viewBuffer);
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, block);
   }
@@ -799,36 +990,154 @@ async function createRenderer(canvas, report = () => {}) {
     }
     return list.sort((a, b) => a[2] - b[2]);
   }
-  // Upper storeys and bridges between the viewer and the street dissolve.
-  function cutaway(v, dt) {
-    let changed = false;
-    const s = Math.sin(v.yaw),
-      c = Math.cos(v.yaw),
-      rise = -Math.tan(v.pitch);
+  // Whatever hangs over the player lifts away as a whole. What stands between
+  // the player and the lens is dissolved pixel by pixel in the depth pass.
+  let hero = NOBODY,
+    lookX = 0,
+    lookY = 1;
+  function cutaway(v, dt, cam) {
+    let changed = stepAside(v, dt, cam);
+    const reach = hero[3] * 2.1 + (v.ortho ? 0 : 3);
     for (const b of still) {
       if (!b.kind) continue;
-      let hide = false;
-      if (v.ortho && v.ortho < 26) {
-        const along = -((b.x - v.x) * s + (b.y - v.y) * c),
-          across = Math.abs((b.x - v.x) * c - (b.y - v.y) * s);
-        const depth = Math.abs(s) * b.ex + Math.abs(c) * b.ey,
-          wide = Math.abs(c) * b.ex + Math.abs(s) * b.ey;
-        const line = v.z + Math.max(0, along - depth) * rise;
-        hide =
-          along > depth * 0.15 &&
-          across < wide + v.ortho * 0.62 &&
-          b.z + b.ez > line - v.ortho * 0.25 &&
-          b.z - b.ez > v.z - 1.4;
-        if (b.kind === 2 && b.z - b.ez > v.z + 1.2 && along > -depth)
-          hide = across < wide + v.ortho && Math.abs(along) < depth + 26;
-      }
-      const to = hide ? 1 : 0;
+      const foot = b.z - b.ez,
+        // Going and coming back happen at different distances, so nothing
+        // flutters at the edge.
+        slack = b.away ? 1 : 0;
+      b.away =
+        (v.cap !== undefined && foot > v.cap - 1.2) ||
+        (hero[3] > 0 &&
+          foot > hero[2] + 2.3 - slack * 0.9 &&
+          Math.abs(b.x - hero[0]) < b.ex + reach + slack * 3.5 &&
+          Math.abs(b.y - hero[1]) < b.ey + reach + slack * 3.5);
+      const to = b.away ? 1 : 0;
       if (b.hidden !== to) {
-        b.hidden = Math.max(0, Math.min(1, b.hidden + (hide ? dt : -dt) * 4.5));
+        b.hidden = Math.max(0, Math.min(1, b.hidden + (to ? dt : -dt) * 3.4));
         changed = true;
       }
     }
     return changed;
+  }
+  // Which faces of a house look on to a floor one can stand on. Party walls
+  // and back walls do not. Worked out once a house and street.
+  function fronts(h, floor) {
+    const key = Math.round(floor);
+    if (h.open?.key === key) return h.open;
+    h.open = [];
+    h.open.key = key;
+    for (const [axis, sign] of [[0, 1], [0, -1], [1, 1], [1, -1]]) {
+      const a = axis ? 0 : sign * (h.hx + 1), b = axis ? sign * (h.hy + 1) : 0;
+      if (draw.standing?.(h.x + a * h.c - b * h.s, h.y + a * h.s + b * h.c, floor)) h.open.push([axis, sign]);
+    }
+    return h.open;
+  }
+  /** Take away every house between the lens and the player, above them, or
+   * seen from behind the street the player is in. */
+  function stepAside(v, dt, cam) {
+    const [px, py, floor, wide] = hero,
+      pz = floor + 1.1,
+      // From the player to the lens. From above that line has no end.
+      line = cam.ortho ? cam.ahead.map((k) => k * -90) : [v.x - px, v.y - py, v.z - pz];
+    let changed = false;
+    caps.of.length = 0;
+    houses.forEach((h, i) => {
+      let away = false;
+      if (wide > 0 && h.high > floor + 1.2) {
+        const dx = px - h.x, dy = py - h.y,
+          // It leaves when touched, and returns once well clear of it.
+          give = h.away ? 0.55 : 0.12,
+          hx = h.hx + give, hy = h.hy + give,
+          low = Math.max(h.low - 0.1, floor + 1), high = h.high + give,
+          at = [dx * h.c + dy * h.s, dy * h.c - dx * h.s, pz],
+          to = [line[0] * h.c + line[1] * h.s, line[1] * h.c - line[0] * h.s, line[2]];
+        let near = 0, far = 1;
+        [[-hx, hx], [-hy, hy], [low, high]].forEach(([a, b], k) => {
+          const inverse = 1 / (to[k] || 1e-9),
+            p = (a - at[k]) * inverse, q = (b - at[k]) * inverse;
+          near = Math.max(near, Math.min(p, q));
+          far = Math.min(far, Math.max(p, q));
+        });
+        away = near < far;
+        if (!away && h.low < floor + 1) {
+          const half = [h.hx, h.hy],
+            d = Math.hypot(Math.max(0, Math.abs(at[0]) - h.hx), Math.max(0, Math.abs(at[1]) - h.hy));
+          if (d < (cam.ortho ? 11 : 13) + give * 2) {
+            let faced = false, seen = false;
+            for (const [axis, sign] of fronts(h, floor)) {
+              if (sign * at[axis] < half[axis] - 0.3) continue;
+              faced = true;
+              // A front seen along its own face shows little but its end wall.
+              if (sign * (at[axis] + to[axis]) > half[axis] + (h.away ? 1.6 : 1)) seen = true;
+            }
+            away = faced && !seen;
+          }
+        }
+        if (!away && h.low > floor + 2.3 - give) {
+          const reach = 6 + give * 4;
+          away = Math.abs(dx) < h.ex + reach && Math.abs(dy) < h.ey + reach;
+        }
+        if (!away && !cam.ortho) {
+          // The lens itself may be up against a wall.
+          const ex = v.x - h.x, ey = v.y - h.y, room = 0.7 + give;
+          away =
+            v.z > h.low - room && v.z < h.high + room &&
+            Math.abs(ex * h.c + ey * h.s) < h.hx + room &&
+            Math.abs(ey * h.c - ex * h.s) < h.hy + room;
+        }
+      }
+      h.away = away;
+      const to = away ? 1 : 0;
+      if (h.gone !== to) {
+        h.gone = Math.max(0, Math.min(1, h.gone + (to ? dt : -dt) * 4));
+        aside[i + 1] = Math.round(h.gone * 255);
+        changed = true;
+      }
+      if (h.gone) caps.of.push(h);
+    });
+    if (changed) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(TEX, asideMap);
+      gl.texSubImage2D(TEX, 0, 0, 0, 256, 4, gl.RED, gl.UNSIGNED_BYTE, aside);
+    }
+    return changed;
+  }
+  /** Close the houses that were cut open. */
+  function drawCaps() {
+    if (!caps.of.length) return;
+    const level = hero[2] + +CUT;
+    let street = 0;
+    district.cuts.streets.forEach((z, k, all) => {
+      if (Math.abs(z - hero[2]) < Math.abs(all[street] - hero[2])) street = k;
+    });
+    const u = programs.cap();
+    gl.uniform1f(u.level, level);
+    gl.bindVertexArray(caps.vao);
+    for (const h of caps.of) {
+      const range = h.caps.get(street),
+        dx = hero[0] - h.x, dy = hero[1] - h.y;
+      if (!range || h.low > level || h.high < level) continue;
+      // Not over the head of somebody walking through it.
+      if (Math.abs(dx * h.c + dy * h.s) < h.hx + 0.2 && Math.abs(dy * h.c - dx * h.s) < h.hy + 0.2) continue;
+      gl.drawArrays(gl.TRIANGLE_FAN, ...range);
+    }
+  }
+  /** Whether any part of a block may stand in front of the player. */
+  function veiled(b) {
+    if (b.z + b.ez < hero[2] + 0.8) return false;
+    for (const h of caps.of)
+      if (
+        Math.abs(b.x - h.x) < b.ex + h.ex &&
+        Math.abs(b.y - h.y) < b.ey + h.ey &&
+        b.z + b.ez > h.low && b.z - b.ez < h.high + 6
+      )
+        return true;
+    if (!(hero[3] > 0)) return false;
+    const dx = b.x - hero[0],
+      dy = b.y - hero[1];
+    return (
+      dx * lookX + dy * lookY < Math.abs(lookX) * b.ex + Math.abs(lookY) * b.ey &&
+      Math.abs(dx * lookY - dy * lookX) < Math.abs(lookY) * b.ex + Math.abs(lookX) * b.ey + Math.max(hero[3], 3.4)
+    );
   }
 
   // ---------------------------------------------------------------- passes
@@ -877,13 +1186,20 @@ async function createRenderer(canvas, report = () => {}) {
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);
     if (!simple) {
-      const u = programs.depth();
-      unit = 0;
-      bind(u.maps, maps, ARRAY);
+      let u = programs.depth();
       gl.uniform4f(u.motion, 0, 0, 0, 0);
       gl.colorMask(false, false, false, false);
-      submit(solid, 0);
-      submit(solid, 1);
+      const whole = solid.filter(([b]) => !veiled(b)),
+        cut = solid.filter(([b]) => veiled(b));
+      submit(whole, 0);
+      submit(whole, 1);
+      u = programs.holes();
+      unit = 0;
+      bind(u.maps, maps, ARRAY);
+      bind(u.houses, asideMap);
+      gl.uniform4f(u.motion, 0, 0, 0, 0);
+      submit(cut, 0);
+      submit(cut, 1);
       for (const item of fading) {
         gl.uniform4f(u.motion, 0, 0, 0, item[0].hidden);
         submit([item], 0);
@@ -909,6 +1225,7 @@ async function createRenderer(canvas, report = () => {}) {
     gl.enable(gl.CULL_FACE);
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);
+    if (!simple) drawCaps();
   }
   const faces = [
     [[1, 0, 0], [0, 0, -1], [0, -1, 0]],
@@ -958,11 +1275,39 @@ async function createRenderer(canvas, report = () => {}) {
     a[2] * b[0] - a[0] * b[2],
     a[0] * b[1] - a[1] * b[0],
   ];
-  function finishProbe() {
+  function finishProbe(first) {
     gl.bindTexture(CUBE, probe.back);
     gl.generateMipmap(CUBE);
-    [probe.color, probe.back] = [probe.back, probe.color];
     probe.at = probe.next;
+    if (first) [probe.color, probe.back] = [probe.back, probe.color];
+    else probe.mix = BLENDING;
+  }
+  // The new surroundings are laid over the old ones in thin coats. Swapping
+  // them outright made every wet stone and window jump.
+  const BLENDING = 18;
+  function mixProbe() {
+    const u = programs.coat();
+    unit = 0;
+    bind(u.source, probe.back, CUBE);
+    gl.bindVertexArray(blank);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendColor(0, 0, 0, 1 / probe.mix);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scratch);
+    for (let level = 0; level < 8; level++) {
+      const w = CUBESIZE >> level;
+      gl.viewport(0, 0, w, w);
+      gl.uniform1f(u.level, level);
+      for (let i = 0; i < 6; i++) {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, probe.color, level);
+        gl.uniform1i(u.face, i);
+        screen();
+      }
+    }
+    gl.disable(gl.BLEND);
+    probe.mix--;
   }
   function reflect(t, cam, plane, time) {
     // Look at the city from below the surface.
@@ -1008,11 +1353,16 @@ async function createRenderer(canvas, report = () => {}) {
     flip = 0,
     lastTime = 0,
     slow = 0;
-  const STILL = 24;
+  const STILL = 32;
+  /** Start the picture over, when something better to draw it with is in. */
+  function refresh() {
+    lastKey = "";
+    probe.stale = true;
+  }
   // Set `draw.watch` to a function to time each stage.
   const mark = (stage) => draw.watch?.(stage);
   resize();
-  addEventListener("resize", resize);
+  addEventListener("resize", () => (stale = true));
   canvas.addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
     location.reload();
@@ -1023,13 +1373,15 @@ async function createRenderer(canvas, report = () => {}) {
     const dt = Math.min(0.1, Math.max(0, time - lastTime));
     lastTime = time;
     frames++;
+    if (stale) resize();
+    chores.shift()?.();
     const { x, y, z, yaw, pitch, ortho } = v;
     const c = Math.cos(yaw),
       s = Math.sin(yaw),
       a = Math.sin(pitch),
       b = Math.cos(pitch);
     const aspect = width / height,
-      zoom = ortho ? 1 : Math.max(1.28, aspect * 0.68);
+      zoom = ortho ? 1 : Math.max(1.28, aspect * 0.68) / options.view;
     const cam = {
       ahead: [s * b, c * b, a],
       right: [c, -s, 0],
@@ -1040,7 +1392,10 @@ async function createRenderer(canvas, report = () => {}) {
     };
     cam.eye = ortho ? add([x, y, z], cam.ahead, -200) : [x, y, z];
     const clear = lens(cam.eye, cam.right, cam.up, cam.ahead, cam.ortho, cam.kx, cam.ky);
-    const cutting = cutaway(v, dt);
+    // Without a player to look for, the last height still serves what fades.
+    hero = v.hero || [...hero.slice(0, 3), 0];
+    [lookX, lookY] = [s, c];
+    const cutting = cutaway(v, dt, cam);
     const key =
       [x, y, z, yaw, pitch, ortho].map((k) => (+k || 0).toFixed(4)).join() +
       (cutting ? frames : "");
@@ -1055,21 +1410,28 @@ async function createRenderer(canvas, report = () => {}) {
       : [x, y, z + 0.4];
     if (
       probe.face > 5 &&
+      !probe.mix &&
       (!probe.at ||
+        probe.stale ||
         Math.hypot(...want.map((k, i) => k - probe.at[i])) >
           (ortho ? 1.5 + ortho * 0.2 : 1.4))
     ) {
       probe.next = want;
       probe.face = 0;
+      probe.stale = false;
     }
     if (probe.face < 6) {
       const first = !probe.at;
       do probeFace(probe.face++, time);
       while (first && probe.face < 6);
       if (probe.face > 5) {
-        finishProbe();
+        finishProbe(first);
         if (settled > 0) settled = 1;
       }
+    }
+    if (probe.mix) {
+      mixProbe();
+      if (settled > 1) settled = 1;
     }
 
     mark("probe");
@@ -1079,14 +1441,18 @@ async function createRenderer(canvas, report = () => {}) {
     const polished = ortho
       ? LOW.reduce((p, q) => (Math.abs(q - z) < Math.abs(p - z) ? q : p))
       : v.floor;
-    const wet = !ortho || ortho < 26;
+    const wet = options.reflections && (!ortho || ortho < 26);
     if (settled <= STILL) {
       if (settled <= 1) {
-        if (!moved || frames % 2 || quality > 0.8) {
-          reflect(targets.water, cam, WATER, time);
-          if (wet && polished !== undefined)
-            reflect(targets.floor, cam, polished, time);
+        if (options.reflections) reflect(targets.water, cam, WATER, time);
+        else {
+          into(targets.water);
+          gl.clearColor(0.004, 0.006, 0.007, 1);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.bindTexture(TEX, targets.water.textures[0]);
+          gl.generateMipmap(TEX);
         }
+        if (wet && polished !== undefined) reflect(targets.floor, cam, polished, time);
       }
       mark("mirrors");
       const jx = (halton((frames % 32) + 1, 2) - 0.5) / width,
@@ -1096,8 +1462,8 @@ async function createRenderer(canvas, report = () => {}) {
       into(scene);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      setView(cam, width, height, frames, time, focus, -99);
-      const list = visible(cam, height, { view: true });
+      setView(cam, width, height, frames, time, focus, -99, hero);
+      const list = visible(cam, height, { view: true, coarse: options.detail });
       if (!ortho) list.push([lid, 0, 999]);
       drawCity(list, false, wet ? targets.floor.textures[0] : null, wet ? polished : -99);
       mark("city");
@@ -1105,7 +1471,7 @@ async function createRenderer(canvas, report = () => {}) {
         to = targets[flip ? "historyB" : "historyA"];
       flip ^= 1;
       cam.matrix = clear;
-      setView(cam, width, height, frames, time, focus, -99);
+      setView(cam, width, height, frames, time, focus, -99, hero);
       into(to);
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.CULL_FACE);
@@ -1118,13 +1484,13 @@ async function createRenderer(canvas, report = () => {}) {
       gl.uniformMatrix4fv(u.last, false, new Float32Array(lastMatrix || clear));
       gl.uniform1f(
         u.weight,
-        !lastMatrix ? 1 : settled < 2 ? 0.14 : -1 / (settled + 1),
+        !lastMatrix ? 1 : settled < 2 ? 0.12 : -1 / (settled + 7),
       );
       screen();
       targets.settled = to;
     }
     cam.matrix = clear;
-    setView(cam, width, height, frames, time, focus, -99);
+    setView(cam, width, height, frames, time, focus, -99, hero);
 
     mark("resolve");
 
@@ -1169,6 +1535,13 @@ async function createRenderer(canvas, report = () => {}) {
         (LIVE + 2 + i) * 11,
       );
     });
+    const torch = v.figure?.torch;
+    glowing.set(torch || [0, 0, -90], (LIVE + district.beacons.length) * bulbs.size);
+    glowing[(LIVE + district.beacons.length) * bulbs.size + 7] = torch ? v.figure.flame[0] * 1.6 : 0;
+    data.set(
+      torch ? [...torch, 7, ...v.figure.flame, -1, 0, 0, 0] : [0, 0, -90, 0.01, 0, 0, 0, -1, 0, 0, 0],
+      (LIVE + 6) * 11,
+    );
     upload(lamps);
     upload(bulbs);
     gl.enable(gl.BLEND);
@@ -1191,20 +1564,23 @@ async function createRenderer(canvas, report = () => {}) {
     surfaceInputs(u, null, -99);
     gl.bindVertexArray(city);
     if (!v.hideTram) {
-      gl.uniform4f(u.motion, train - Math.PI / 6 || 1e-7, 0, 0, 0);
+      gl.uniform4f(u.motion, train - Math.PI / 6 || 1e-7, 0, 1, 0);
       submit(tram.map((b) => [b, ortho > 40 ? 2 : ortho > 14 ? 1 : 0]), 0);
     }
     lifts.forEach((list, i) => {
       if (list.some((b) => b.hidden)) return;
-      gl.uniform4f(u.motion, 0, v.lifts?.[i] ?? 0, 0, 0);
+      gl.uniform4f(u.motion, 0, v.lifts?.[i] ?? 0, 1, 0);
       submit(list.map((b) => [b, 0]), 0);
     });
-    gl.uniform4f(u.motion, 0, 0, 0, 0);
+    gl.uniform4f(u.motion, 0, 0, 1, 0);
     tubes.forEach((t, i) => {
+      if (tubeHouse[i]?.gone > 0.5) return;
       gl.uniform1f(u.power, 0.03 + (tubeOwner[i] < 0 ? 1 : temper(tubeOwner[i], time)));
       submit([[t, 0]], 0);
     });
     gl.uniform1f(u.power, 1);
+    gl.uniform4f(u.motion, 0, 0, 0, 0);
+    if (rig && v.figure) drawWalker(v.figure, frame, scene, dt);
 
     gl.disable(gl.CULL_FACE);
     if (dials.count) {
@@ -1294,6 +1670,8 @@ async function createRenderer(canvas, report = () => {}) {
       was = targets[airFlip ? "airB" : "airA"];
     airFlip ^= 1;
     into(air);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     u = programs.air();
     unit = 0;
     bind(u.depths, frame.depths);
@@ -1301,7 +1679,7 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.noises, noises, VOLUME);
     bind(u.fluence, fluence, VOLUME);
     gl.uniformMatrix4fv(u.last, false, new Float32Array(lastMatrix || clear));
-    gl.uniform1f(u.blend, !airReady ? 1 : moved ? 0.24 : 0.1);
+    gl.uniform1f(u.blend, !airReady ? 1 : moved ? 0.16 : 0.07);
     gl.uniform1f(u.cover, ortho ? Math.max(0, Math.min(1, (ortho - 16) / 34)) * 0.72 : 1);
     const beams = [],
       stands = [];
@@ -1314,16 +1692,16 @@ async function createRenderer(canvas, report = () => {}) {
     }
     gl.uniform3fv(u.beams, beams);
     gl.uniform3fv(u.stands, stands);
-    screen();
-    airReady = true;
+    if (options.fog) screen();
+    airReady = !!options.fog;
     lastMatrix = clear;
     mark("air");
     into(targets.hdr);
-    setView(cam, width, height, frames, time, focus, -99);
     u = programs.mix();
     unit = 0;
     bind(u.source, frame.textures[0]);
     bind(u.air, air.textures[0]);
+    bind(u.depths, frame.depths);
     screen();
 
     // ---------------------------------------------- lens
@@ -1359,7 +1737,8 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.source, targets.hdr.textures[0]);
     bind(u.bloom, targets.glow0.textures[0]);
     // Open the lens for the whole city, stop down for a lit street.
-    gl.uniform1f(u.exposure, ortho ? 1.25 + Math.min(1.5, ortho / 45) : 1);
+    gl.uniform1f(u.exposure, (ortho ? 1.25 + Math.min(1.5, ortho / 45) : 1) * options.light);
+    gl.uniform1f(u.glowing, options.bloom);
     screen();
     into(null);
     u = programs.finish();
@@ -1367,6 +1746,8 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.source, targets.ldr.textures[0]);
     gl.uniform2f(u.texel, 1 / width, 1 / height);
     gl.uniform1f(u.seed, (frames % 61) * 1.7);
+    gl.uniform1f(u.grit, options.grain);
+    gl.uniform1f(u.sharp, quality < 0.99 ? 0.6 * (1 - quality) + 0.1 : 0);
     screen();
     mark("lens");
   }
@@ -1376,15 +1757,41 @@ async function createRenderer(canvas, report = () => {}) {
     gl.bindBuffer(gl.ARRAY_BUFFER, route.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, strip, gl.STATIC_DRAW);
   };
-  /** Lower the resolution when frames run late, raise it when they do not. */
-  draw.pace = (ms) => {
+  /** Lower the resolution when frames run late. A size that proved too much is
+   * not tried again for a while, so the picture never hunts up and down. */
+  let ceiling = 1,
+    late = 0,
+    early = 0,
+    rested = 0;
+  draw.pace = (ms, budget = 16.7) => {
+    if (ms > 250 || document.hidden) return;
     slow = slow * 0.95 + ms * 0.05;
-    if (frames < 90 || frames % 45) return;
-    if (slow > 27 && quality > 0.5) quality = Math.max(0.5, quality * 0.84);
-    else if (slow < 13 && quality < 1) quality = Math.min(1, quality * 1.12);
-    else return;
-    resize();
+    if (frames < 120 || options.resolution) return;
+    late = slow > budget * 1.5 ? late + 1 : 0;
+    early = slow < budget * 1.05 ? early + 1 : 0;
+    if (++rested > 7200) ceiling = 1;
+    let to = quality;
+    if (late > 40 && quality > 0.5) {
+      ceiling = Math.min(ceiling, quality * 0.95);
+      to = Math.max(0.5, quality * 0.85);
+    } else if (early > 400 && quality < ceiling) to = Math.min(ceiling, quality * 1.12);
+    if (Math.abs(to - quality) < 0.02) return;
+    quality = to;
+    late = early = rested = 0;
+    stale = true;
   };
+  draw.set = (changes) => {
+    Object.assign(options, changes);
+    const to = options.resolution || quality;
+    if (to !== quality || "fog" in changes || "reflections" in changes) stale = true;
+    quality = to;
+    refresh();
+  };
+  draw.rig = rig;
+  draw.clearance = clearance;
+  draw.houses = houses;
+  /** Call once the first picture is up. Settles when every detail is in. */
+  draw.enrich = enrich;
   draw.info = () => ({ width, height, quality, settled, count, slow });
   return draw;
 }

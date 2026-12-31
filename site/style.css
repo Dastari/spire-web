@@ -36,8 +36,8 @@ canvas,
 canvas {
   cursor: grab;
 }
-canvas:active {
-  cursor: grabbing;
+canvas.held {
+  cursor: none;
 }
 #fade {
   background: #000;
@@ -269,7 +269,8 @@ input {
 input::placeholder {
   color: #9c9480;
 }
-#results {
+#results,
+#gestures {
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
@@ -278,20 +279,24 @@ input::placeholder {
   gap: 2px 8px;
   min-height: 90px;
 }
-#results h3 {
+#results h3,
+#gestures h3 {
   grid-column: 1/-1;
   font-size: 12px;
   margin: 12px 0 4px;
   color: #d9685f;
 }
-#results h3:first-child {
+#results h3:first-child,
+#gestures h3:first-child {
   margin-top: 0;
 }
-#results p {
+#results p,
+#gestures p {
   grid-column: 1/-1;
   color: var(--dim);
 }
-#results button {
+#results button,
+#gestures button {
   width: auto;
   height: auto;
   min-height: 34px;
@@ -303,8 +308,44 @@ input::placeholder {
   border-color: transparent;
   background: none;
 }
-#results button:hover {
+#results button:hover,
+#gestures button:hover {
   background: #2b2620;
+}
+#gestures button {
+  justify-content: space-between;
+}
+#gestures button[aria-pressed="true"] {
+  background: var(--red);
+}
+#levels {
+  position: absolute;
+  right: 3.1vw;
+  bottom: calc(4.4vh + 54px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#levels span {
+  order: -1;
+  margin-right: 6px;
+  font-size: 13px;
+}
+#levels button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+#volume label {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  align-items: center;
+}
+input[type="range"] {
+  padding: 0;
+  accent-color: var(--red);
+}
+#noise.off .waves {
+  opacity: 0;
 }
 ol {
   margin: 0;
@@ -352,11 +393,9 @@ li {
   display: none;
 }
 .overhead #help,
-.overhead #stick,
 .overhead nav,
-.overhead #prompt,
-.overhead #board,
 body:not(.overhead) #orbit,
+body:not(.overhead) #levels,
 body:not(.overhead) #zoom {
   display: none;
 }
@@ -365,7 +404,7 @@ body:not(.overhead) #zoom {
   #orbit {
     display: none;
   }
-  body:not(.overhead) #stick {
+  #stick {
     display: grid;
     place-items: center;
     pointer-events: auto;

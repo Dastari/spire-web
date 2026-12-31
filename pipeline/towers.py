@@ -27,11 +27,11 @@ def sides(w, d, which="fblr"):
             yield i * pi / 2, span, deep, name
 
 
-def flood(x, y, z, power=9, reach=9, color=(1, 0.55, 0.24)):
+def flood(x, y, z, power=7, reach=9, color=(0.8, 0.8, 0.42)):
     """A chromed setback floodlight that washes the wall behind it."""
     with group(x, y, z):
         box(0, 0, 0, 0.34, 0.2, 0.2, silver, "chrome", skip="u")
-        q((-0.14, 0.06, 0.206), (0.14, 0.06, 0.206), (0.14, 0.11, 0.206), (-0.14, 0.11, 0.206), "ffe3b4", "pane", 9)
+        q((-0.14, 0.06, 0.206), (0.14, 0.06, 0.206), (0.14, 0.11, 0.206), (-0.14, 0.11, 0.206), "eef0c8", "pane", 9)
         light((0, -0.32, 0.5), power, reach, color, 0.2)
 
 
@@ -61,7 +61,12 @@ def mass(x, y, z, w, d, floors, skin, which="fblr", corner=0.55, cornice=1, deta
         for sx in (-1, 1):
             for sy in (-1, 1):
                 box(sx * (w / 2 - corner / 2 + 0.03), sy * (d / 2 - corner / 2 + 0.03), 0, corner, corner, h + 0.35, skin.paint, skin.wall, skip="u")
-        q((-w / 2, -d / 2, h), (w / 2, -d / 2, h), (w / 2, d / 2, h), (-w / 2, d / 2, h), "56524c", "render")
+        q((-w / 2, -d / 2, h), (w / 2, -d / 2, h), (w / 2, d / 2, h), (-w / 2, d / 2, h), "6b6f6e", "tin")
+        # Standing seams, a duckboard walk and a lead gutter.
+        for k in range(1, int(w / 1.25)):
+            box(k * w / int(w / 1.25) - w / 2, 0, h, 0.07, d - 0.7, 0.09, "7d8482", "tin", skip="b")
+        for s in (-1, 1):
+            box(0, s * (d / 2 - 0.5), h, w - 0.6, 0.32, 0.12, "4a4f50", "iron", skip="b")
         if cornice:
             for k in range(cornice + 1):
                 out = 0.14 + 0.13 * k
@@ -247,8 +252,7 @@ def clutter(x, y, z, w, d, amount=3):
             box(px, py - 0.92, z + 1.86, 0.2, 0.12, 0.12, amber, "pane", 5)
             light((px, py - 1.3, z + 1.7), 3, 4)
         else:
-            for a in range(3):
-                cylinder(px, py, z + a * 0.02, 0.03, 3.2 + a, iron, n=6)
+            cylinder(px, py, z, 0.062, 5.24, iron, n=6, end=0.02)
             for j in range(5):
                 beam((px - 0.5 + j * 0.06, py, z + 1.4 + j * 0.42), (px + 0.5 - j * 0.06, py, z + 1.4 + j * 0.42), 0.02, 0.02, silver, "chrome")
 
@@ -257,6 +261,11 @@ def spire(x, y, z, h, r=0.4, light_top=True):
     lathe(x, y, z, [(r * 2, 0), (r * 2, 0.4), (r * 1.4, 0.5), (r * 1.4, h * 0.25), (r, h * 0.28), (r * 0.9, h * 0.5), (r * 0.5, h * 0.54), (r * 0.32, h * 0.85), (r * 0.1, h), (0, h + 0.02)], silver, "chrome", n=14)
     for k in (0.27, 0.52):
         cylinder(x, y, z + h * k, r * 1.7, 0.09, brass, "chrome", n=14)
+    # Stepped copper fins flare out at the base of the needle.
+    for i in range(8):
+        with group(x, y, z, i * pi / 4):
+            reach = h * (0.42 if i % 2 else 0.64)
+            beam((0, r * 1.94, 0.33), (0, r * 0.48, reach), r * 0.36, r * 0.29, brass, "chrome")
     if light_top:
         beacons.append([*world((x, y, z + h + 0.1)), local.random()])
 
@@ -339,9 +348,9 @@ def finned(w, d, n, skin):
     for angle, span, deep, _ in sides(w * 0.94, d * 0.82):
         with group(0, 0, top, angle):
             # Light trapped between the fins of the crown.
-            box(0, -deep / 2 + 0.5, 0, span - 1.2, 0.14, 2.1, "ff9a48", "pane", 1.1, skip="ub")
+            box(0, -deep / 2 + 0.5, 0, span - 1.2, 0.14, 2.1, "cfd488", "pane", 0.9, skip="ub")
             for k in range(3):
-                light(((k - 1) * span * 0.3, -deep / 2 - 0.55, 0.7), 8, 8, (1, 0.45, 0.14), 0.4)
+                light(((k - 1) * span * 0.3, -deep / 2 - 0.55, 0.7), 6, 8, (0.78, 0.8, 0.32), 0.4)
         with group(0, 0, BASE, angle):
             for k in range(2):
                 flood((k - 0.5) * span * 0.55, -deep / 2 - 0.55, 0, 15, 13)
@@ -472,7 +481,7 @@ def civic(w, d, n, skin):
         for k in range(6):
             x = (k - 2.5) * (w - 1.4) / 5
             lathe(x, -0.15, 0, [(0.56, 0), (0.56, 0.4), (0.44, 0.5), (0.4, 1), (0.36, n * FLOOR - 1.1), (0.46, n * FLOOR - 1), (0.56, n * FLOOR - 0.5), (0.56, n * FLOOR - 0.4)], pale, "ashlar", n=14)
-            flood(x, -1.0, 0.0, 13, 13, (1, 0.42, 0.16))
+            flood(x, -1.0, 0.0, 12, 13, (0.7, 0.92, 0.78))
         for s in (-1, 1):
             banner(s * (w - 1.4) / 5, -0.55, n * FLOOR - 1.2, 1.9, n * FLOOR - 3.2, 0 if s < 0 else 3)
         box(0, -0.3, n * FLOOR + 0.2, w - 1, 0.5, 1.5, stone, "ashlar", skip="b")
@@ -614,6 +623,7 @@ def skyline():
         w = 12.0 + 0.5 * sin(i * 2.3)
         d = 10.0
         with around(a):
+            whole = len(faces)
             with group(0, 55.62 + d / 2, PROMENADE):
                 base(w, d, skins()[look], lot, [9, 0, 2, 5, 9, 0, 14, 4, 2, 1, 8, 4, 0, 9, 4, 2, 9, 1][lot])
                 start = len(faces)
@@ -629,4 +639,5 @@ def skyline():
                                 deco_door(1.7, 2.8, 3)
                                 address(TITLES[lot] + ", sky lobby", "High bridges", 0, -1.0)
                 mark_section(start, 1)
+            mark_building(whole)
         lot += 1

@@ -19,6 +19,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # Scripts and city plan carry the commit in their address, so a browser
+      # never mixes files of two versions.
+      - run: sed -i "s/boot\.js\"/boot.js?v=${GITHUB_SHA::10}\"/; s/style\.css\"/style.css?v=${GITHUB_SHA::10}\"/" site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

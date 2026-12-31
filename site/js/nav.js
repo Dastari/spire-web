@@ -44,7 +44,8 @@ const cityNav = (() => {
     if (a > p[4]) return null;
     return p[7] + ((p[8] - p[7]) * a) / p[4];
   }
-  let onStairs = false;
+  let onStairs = false,
+    under = 0;
   function stand(x, y, z, reach = 0.5) {
     const k = cellKey(Math.floor(x / CELL), Math.floor(y / CELL));
     let best = null;
@@ -57,6 +58,7 @@ const cityNav = (() => {
       ) {
         best = h;
         onStairs = p[7] !== p[8];
+        under = p[9] || 0;
       }
     }
     if (best === null) return null;
@@ -101,21 +103,19 @@ const cityNav = (() => {
     if (now.stop === k && now.open) return 0;
     return (((k - now.stop - 1 + 12) % 6) * LEG + LEG - (t % LEG)) | 0;
   };
-  // The column lifts shuttle between the two ring decks.
-  const DECKS = [13.36, 18.46];
+  // The column lifts call at the three ring decks in turn.
+  const DECKS = [13.36, 18.46, 28.66];
   function lift(i, t) {
-    const s = (t + i * 5.5) % 22,
-      e = (k) => k * k * (3 - 2 * k);
-    if (s < 6) return DECKS[0];
-    if (s < 11) return DECKS[0] + (DECKS[1] - DECKS[0]) * e((s - 6) / 5);
-    if (s < 17) return DECKS[1];
-    return DECKS[1] - (DECKS[1] - DECKS[0]) * e((s - 17) / 5);
+    const s = (t + i * 8) % 36,
+      k = Math.floor(s / 12),
+      u = Math.max(0, ((s % 12) - 5) / 7);
+    return DECKS[k] + (DECKS[(k + 1) % 3] - DECKS[k]) * u * u * (3 - 2 * u);
   }
   // Lifts people can step into, as landings that share a shaft.
   const shafts = [];
   for (const [name, , x, y, z] of district.places) {
     if (!/lift/i.test(name)) continue;
-    const near = shafts.find((s) => Math.hypot(s[0].x - x, s[0].y - y) < 2);
+    const near = shafts.find((s) => Math.hypot(s[0].x - x, s[0].y - y) < 4);
     if (near) near.push({ x, y, z });
     else shafts.push([{ x, y, z }]);
   }
@@ -358,8 +358,10 @@ const cityNav = (() => {
   }
   function levelName(z, x, y) {
     const r = Math.hypot(x - CX, y - CY);
-    if (z > 17.4) return "the high bridges";
-    if (z > 12.3) return "the Skyway";
+    const ring = r > 32 && r < 42.4;
+    if (z > 24) return ring ? "the High Row" : r < 14.5 ? "the top of the Rookery" : "the top bridges";
+    if (z > 17.4) return ring ? "Crown Row" : r < 14.5 ? "the Rookery" : "the high bridges";
+    if (z > 12.3) return ring ? "the Warrens" : "the Skyway";
     if (z > 7.2) return r > 65 ? "the Terraces" : "the Gallery";
     if (z > 2.4) return "the Promenade";
     if (r < 27.2) return z > -1 ? "the old quarter" : "the lower court";
@@ -431,6 +433,8 @@ const cityNav = (() => {
   return {
     stand,
     stairs: () => onStairs,
+    /** What the floor last stood on is made of: stone, brick, metal, timber. */
+    ground: () => ["stone", "brick", "metal", "timber"][under],
     tram,
     untilStop,
     lift,

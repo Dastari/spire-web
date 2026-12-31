@@ -46,7 +46,7 @@ def hedge(x, y, z, w, d, h=0.8):
 def pond(x, y, z, r):
     """Raised pool with a stone rim and a bronze jet."""
     lathe(x, y, z, [(r + 0.4, 0), (r + 0.4, 0.34), (r + 0.46, 0.38), (r + 0.46, 0.48), (r + 0.02, 0.5), (r, 0.46), (r, 0.05)], pale, "ashlar", n=32)
-    cylinder(x, y, z + 0.03, r, 0.02, "1b3a3a", "terrazzo", n=32)
+    cylinder(x, y, z + 0.03, r, 0.02, "1b3a3a", "flagstone", n=32)
     lathe(x, y, z, [(0.34, 0.05), (0.3, 0.55), (0.12, 0.68), (0.1, 1.05), (0.46, 1.2), (0.5, 1.26), (0.1, 1.22), (0.06, 1.62), (0, 1.66)], "7d8a72", "chrome", n=16)
     pools.append([*world((x, y, z + 0.36)), r])
     for k in range(4):
@@ -60,15 +60,15 @@ def pond(x, y, z, r):
 def gazebo(x, y, z):
     with group(x, y, z):
         cylinder(0, 0, 0, 2.5, 0.17, pale, "ashlar", n=32)
-        cylinder(0, 0, 0.17, 2.2, 0.17, "d9cbb2", "terrazzo", n=32)
+        cylinder(0, 0, 0.17, 2.2, 0.17, "a59f93", "flagstone", n=32)
         for k in range(8):
             with group(0, 0, 0.34, k * pi / 4):
                 lathe(0, -1.95, 0, [(0.15, 0), (0.15, 0.2), (0.09, 0.3), (0.08, 2.4), (0.15, 2.55), (0.15, 2.7)], silver, "chrome", n=10)
                 box(0, -1.95, 2.62, 0.2, 0.2, 0.16, brass, "chrome")
         cylinder(0, 0, 3.02, 2.3, 0.2, pale, "ashlar", n=32)
         lathe(0, 0, 3.22, [(2.4, 0), (2.42, 0.08), (2.0, 0.5), (1.2, 1.0), (0.42, 1.22), (0.42, 1.7), (0.5, 1.75), (0.1, 2.2), (0.03, 3), (0, 3.02)], "4f7568", "chrome", n=32)
-        lathe(0, 0, 2.4, [(0.02, 0), (0.22, 0.1), (0.26, 0.26), (0.18, 0.44), (0.05, 0.5)], "ffdca8", "pane", 7, n=12)
-        light((0, 0, 2.3), 15, 8, (1, 0.62, 0.31), 0.3)
+        lathe(0, 0, 2.4, [(0.02, 0), (0.22, 0.1), (0.26, 0.26), (0.18, 0.44), (0.05, 0.5)], "e4e6b0", "pane", 7, n=20)
+        light((0, 0, 2.3), 10, 8, (0.82, 0.86, 0.42), 0.3)
         for k in range(4):
             with group(0, 0, 0.34, k * pi / 2 + pi / 4):
                 for j in range(3):
@@ -145,7 +145,7 @@ def front_garden(w, i):
             box((l + r) / 2, -3.06, 0, r - l, 0.18, 0.5, pale, "ashlar", skip="u")
             for k in range(int((r - l) * 2)):
                 leaves(local.uniform(l + 0.2, r - 0.2), local.uniform(-2.3, -0.5), 0.2, 0.22, 0.12, 2, local.choice(["6d7a45", "7e4636", "8a7440"]))
-    q((x - 0.7, -3.1, 0.02), (x + 0.7, -3.1, 0.02), (x + 0.7, 0, 0.02), (x - 0.7, 0, 0.02), "c8bca4", "terrazzo")
+    q((x - 0.7, -3.1, 0.02), (x + 0.7, -3.1, 0.02), (x + 0.7, 0, 0.02), (x - 0.7, 0, 0.02), "9b958a", "flagstone")
     for k in range(2):
         box(x, -0.4 - k * 0.34, 0, 1.9, 0.36, 0.4 - (k + 0) * 0.2, pale, "ashlar", skip="u")
     for s in (-1, 1):
@@ -228,7 +228,7 @@ def terraces():
         n = 144
         kerb(65.7, 66.05, PROMENADE, STOREY + 0.05, 0, 2 * pi, n, "7a4c3c", "brick")
         sector(66.0, 77.4, GALLERY, 0, 2 * pi, n, "c9bca5", "paving", 3.5)
-        sector(66.3, 67.0, GALLERY + 0.012, 0, 2 * pi, n, "d8cbb4", "terrazzo", 4)
+        sector(66.3, 67.0, GALLERY + 0.012, 0, 2 * pi, n, "9b958a", "flagstone", 4)
         # Yard behind the towers at promenade level.
         sector(55.95, 65.8, PROMENADE, 0, 2 * pi, 96, "7e766b", "setts", 2)
         walk_ring(66.4, 68.9, GALLERY)
@@ -251,7 +251,9 @@ def terraces():
                 continue
             with group(0, 0, GALLERY, a):
                 with group(0, 72.25, 0):
+                    whole = len(faces)
                     villa(7.0, house)
+                    mark_building(whole)
                     address(f"{house + 1} Terrace Row", "The Terraces", -7.0 * 0.24, -3.9)
                     front_garden(7.0, house)
                 if i % 2:

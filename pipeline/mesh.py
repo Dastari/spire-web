@@ -12,8 +12,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from materials import materials, encode
+from plan import refresh
 
-output = Path(__file__).resolve().parents[1] / "site/data"
+# SPIRE_OUT sends a draft somewhere else, away from the page being served.
+output = Path(os.environ.get("SPIRE_OUT") or Path(__file__).resolve().parents[1] / "site/data")
 CENTER = (7.85, 11.55)
 UNITS = 390  # stored steps per metre, measured from the column
 faces, lamps, plumes, blockers = [], [], [], []
@@ -23,6 +25,10 @@ textures["windows"] = 40
 textures.setdefault("banner", 20)
 outfalls = []
 sections = []
+buildings = []
+# Floors one can stand on. Houses in the way are cut this far above them.
+STREETS = [-2.1, -1.94, 0, 3.16, 8.26, 13.36, 18.46, 28.66]
+CUT = 0.95
 paths = []
 # Parts that move are described here and built on the GPU every frame.
 wires, cloths, clocks, faulty, pools, beacons = [], [], [], [], [], []
@@ -42,6 +48,12 @@ def mark_section(start, kind):
     """Keep the faces of a cutaway feature together, including its trim."""
     if len(faces) > start:
         sections.append((start, len(faces), kind))
+
+
+def mark_building(start):
+    """One whole house. It steps aside when it stands before the player."""
+    if len(faces) > start:
+        buildings.append((start, len(faces)))
 
 
 offset = (0, 0, 0)
@@ -104,11 +116,15 @@ def block(x, y, w, d, h=2.4, z=0):
     blockers.append([a[0], a[1], cs, sn, w / 2, d / 2, a[2], a[2] + h])
 
 
-def light(p, power, r=6, color=(1, 0.43, 0.147), size=0.24):
+# Municipal lamps burn a sour yellow-green. Shops and rooms name their own.
+MUNICIPAL = (0.83, 0.76, 0.27)
+
+
+def light(p, power, r=6, color=MUNICIPAL, size=0.24):
     lamps.append([*world(p), *[power * c for c in color], size, r])
 
 
-def failing(p, power, r=6, color=(1, 0.43, 0.147)):
+def failing(p, power, r=6, color=MUNICIPAL):
     """A lamp with a bad ballast. It is lit live instead of being baked."""
     faulty.append([*world(p), *[power * c for c in color], r])
 
@@ -119,7 +135,7 @@ def cable(a, b, sag, radius=0.016, bulbs=0):
     for i in range(bulbs):
         t = (i + 0.5) / bulbs
         x, y, z = add(mul(a, 1 - t), mul(b, t))
-        light((x, y, z - 4 * sag * t * (1 - t) - 0.3), 0.85, 3.6, (1, 0.47, 0.17), 0.06)
+        light((x, y, z - 4 * sag * t * (1 - t) - 0.3), 0.7, 3.6, (1, 0.6, 0.24), 0.06)
     return len(wires) - 1
 
 
@@ -363,6 +379,92 @@ def compact(geo, batches, wanted):
     return keep, len(geo) - start - int((~keep[start:]).sum())
 
 
+def halves(table):
+    """Column by column, all low bytes before all high bytes. It packs better."""
+    pairs = np.ascontiguousarray(table.T).view(np.uint8).reshape(table.shape[1], -1, 2)
+    return pairs.transpose(0, 2, 1).tobytes()
+
+
+def hull(points):
+    """Convex outline, anticlockwise, without corners that hardly bend."""
+    points = sorted({(round(float(x), 2), round(float(y), 2)) for x, y in points})
+    if len(points) < 3:
+        return []
+
+    def half(points):
+        line = []
+        for p in points:
+            while len(line) > 1:
+                (ax, ay), (bx, by) = line[-2:]
+                bend = (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax)
+                if bend > 0.04 * hypot(p[0] - ax, p[1] - ay):
+                    break
+                line.pop()
+            line.append(p)
+        return line[:-1]
+
+    return half(points) + half(points[::-1])
+
+
+def outline(corners, wall, heights):
+    """[middle, direction, half size, bottom, top] of a house, and its plan at
+    every height where the page may have to cut it."""
+    ring = hull(corners[wall].reshape(-1, 3)[:, :2])
+    if len(ring) < 3:
+        return None
+    best = None
+    ring = np.array(ring)
+    for a, b in zip(ring, np.roll(ring, -1, 0)):
+        c, s = (b - a) / np.linalg.norm(b - a)
+        x, y = ring @ [c, s], ring @ [-s, c]
+        area = np.ptp(x) * np.ptp(y)
+        if best is None or area < best[0]:
+            mx, my = (x.min() + x.max()) / 2, (y.min() + y.max()) / 2
+            best = area, [mx * c - my * s, mx * s + my * c, c, s, np.ptp(x) / 2, np.ptp(y) / 2]
+    low, high = corners[wall][:, :, 2].min(), corners[:, :, 2].max()
+    plans = []
+    a = corners[wall].reshape(-1, 3)
+    b = np.roll(corners[wall], -1, 1).reshape(-1, 3)
+    for k, z in enumerate(heights):
+        across = (a[:, 2] - z) * (b[:, 2] - z) < 0
+        t = (z - a[across, 2]) / (b[across, 2] - a[across, 2])
+        plan = hull(a[across, :2] + (b[across, :2] - a[across, :2]) * t[:, None])
+        if len(plan) > 2:
+            plans.append([k, *(round(v, 2) for p in plan for v in p)])
+    return [*(round(float(v), 3) for v in (*best[1], low, high)), plans]
+
+
+def footing(corners, normal, tex):
+    """What each floor is made of, for the sound of steps on it."""
+    kinds = dict(brick=1, setts=1, iron=2, plate=2, chrome=2, tin=2, grille=2, timber=3, furniture=3, rooms=3)
+    names = {i: name for name, i in textures.items() if name not in ("alloy", "windows")}
+    up = np.flatnonzero(normal[:, 2] > 0.9)
+    a, u, v = corners[up, 0], corners[up, 1] - corners[up, 0], corners[up, 3] - corners[up, 0]
+    area = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0] + 1e-9
+    out = []
+    for kind, p1, p2, p3, p4, p5, p6, h, top in paths:
+        votes = {}
+        for s, t in ((0, 0), (-0.6, -0.5), (0.6, 0.5), (0.5, -0.6), (-0.5, 0.6), (0, 0.8), (0, -0.8)):
+            if kind:
+                r, turn = p1 + (p2 - p1) * (0.5 + s / 2.2), p3 + p4 * (0.5 + t / 2.2)
+                x, y, z = CENTER[0] - r * sin(turn), CENTER[1] + r * cos(turn), h + (top - h) * (0.5 + t / 2.2)
+            else:
+                x = p1 + p3 * s * p5 - p4 * t * p6
+                y = p2 + p4 * s * p5 + p3 * t * p6
+                z = h + (top - h) * (0.5 + t / 2)
+            dx, dy = x - a[:, 0], y - a[:, 1]
+            m = (dx * v[:, 1] - dy * v[:, 0]) / area
+            n = (dy * u[:, 0] - dx * u[:, 1]) / area
+            on = (m > -0.02) & (m < 1.02) & (n > -0.02) & (n < 1.02)
+            on &= abs(a[:, 2] - z) < (0.09 if top == h else 0.3)
+            hit = np.flatnonzero(on)
+            if len(hit):
+                name = names.get(int(tex[up[hit[np.argmax(a[hit, 2])]]]) , "")
+                votes[kinds.get(name, 0)] = votes.get(kinds.get(name, 0), 0) + 1
+        out.append(max(votes, key=votes.get) if votes else 0)
+    return out
+
+
 def light_volume(data, lights, clouds=60):
     """Lamp fluence for the fog, stored as a sheet of horizontal slices."""
     size = np.array([128, 128, 40], np.int32)
@@ -386,11 +488,11 @@ def write_city(result):
         (output / name).write_bytes(blob)
         print(name, len(blob) // 1024, "KB")
     layers = [[list(m[1:]), f"surface-{m[0]}.webp"] for m in materials]
-    names = [*kinds.values(), *(name for _, name in layers)]
-    size = sum((output / n).stat().st_size for n in names if (output / n).exists())
-    plan = dict(files=kinds, surfaces=layers, bytes=size, district=result)
+    kinds["figure"] = "figure.gz"  # made by figure.py
+    plan = dict(files=kinds, surfaces=layers, district=result)
     with open(output / "city.json", "w") as file:
         json.dump(plan, file, separators=(",", ":"))
+    refresh()
 
 
 def pack(roof_count, samples=32):
@@ -435,7 +537,12 @@ def pack(roof_count, samples=32):
     floor = (normal[:, 2] > 0.9) & (center[:, 2] < 14) & (width * height > 0.3)
     density[floor] = np.maximum(density[floor], 8)
     density[glass] = np.where(center[glass, 2] < 14, 3.2, 1.7)
+    floor_high = (center[:, 2] > 14) & (center[:, 2] < 31)
     density[(center[:, 2] > 24) & ~glass] = 1.9
+    # The Warrens are walked too.
+    inner = np.hypot(center[:, 0] - CENTER[0], center[:, 1] - CENTER[1]) < 43
+    density[inner & floor_high & (normal[:, 2] > 0.9)] = 5
+    density[inner & floor_high & (abs(normal[:, 2]) < 0.9) & ~glass & (width * height > 0.3)] = 3
     density[center[:, 2] < -5.6] = 0.5
     density[np.maximum(width, height) > 42] = 0.8
     density[(emit > 0) & ~glass] = 0.7
@@ -524,6 +631,16 @@ def pack(roof_count, samples=32):
     total /= np.linalg.norm(total, axis=1)[:, None] + 1e-9
     curved = np.zeros((count, 4, 3), np.int8)
     curved[ids] = np.rint(total * 127).reshape(-1, 4, 3)
+    # Whole houses, so one that hides the player can be taken away.
+    owner = np.zeros(count, np.uint16)
+    houses = []
+    wall = (width * height > 1.2) & (abs(normal[:, 2]) < 0.5)
+    for start, stop in buildings:
+        plan = outline(coords[start:stop], wall[start:stop], [z + CUT for z in STREETS])
+        if plan:
+            houses.append(plan)
+            owner[start:stop] = len(houses)
+    print(len(houses), "houses")
     # Contiguous ranges can be culled at street zoom without walking triangles in JS.
     group_ids = np.zeros(count, np.int32)
     roles = [0]
@@ -555,7 +672,7 @@ def pack(roof_count, samples=32):
         )
     keep, roof_left = compact(geo[order], batches, hidden[order] == 0)
     batches = [b for b in batches if b[0]]
-    geo, curved = geo[order][keep], curved[order][keep]
+    geo, curved, owner = geo[order][keep], curved[order][keep], owner[order][keep]
     bent = curved[(geo.view(np.uint8)[:, 43] & 64) > 0]
     # Edges instead of absolute corners, column by column, compress far better.
     table = geo.copy()
@@ -563,11 +680,13 @@ def pack(roof_count, samples=32):
     table[:, 6:9] = geo[:, 6:9] - geo[:, 3:6] - table[:, 9:12]
     table[:, 3:6] = geo[:, 3:6] - geo[:, 0:3]
     table[1:, :3] = np.diff(geo[:, :3], axis=0)
+    table[1:, 12] = np.diff(geo[:, 12])
     blob = base64.b64encode(
         gzip.compress(
-            table[:, :20].T.tobytes()
+            halves(table[:, :20])
             + table[:, 20:].copy().view(np.uint8).T.tobytes()
-            + bent.reshape(-1, 12).T.tobytes(),
+            + bent.reshape(-1, 12).T.tobytes()
+            + halves(owner[:, None]),
             compresslevel=9,
             mtime=0,
         )
@@ -577,9 +696,12 @@ def pack(roof_count, samples=32):
         count=len(geo),
         curved=len(bent),
         roof=roof_left,
+        split=1,
+        houses=houses,
+        cuts=dict(streets=STREETS, above=CUT),
         units=UNITS,
         batches=batches,
-        paths=[[round(float(v), 3) for v in p] for p in paths],
+        paths=[[*(round(float(v), 3) for v in p), k] for p, k in zip(paths, footing(coords, normal, tex))],
         walls=[[round(float(v), 3) for v in p] for p in blockers],
         places=places,
         stops=stops,

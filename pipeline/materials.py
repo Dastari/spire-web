@@ -32,7 +32,7 @@ materials = [
     ("print", 1, 1, 0.001, 0.8, 0),
     ("chrome", 2, 2, 0.006, 0.16, 1.0),
     ("ashlar", 3, 3, 0.05, 0.72, 0),
-    ("terrazzo", 4, 4, 0.006, 0.18, 0),
+    ("flagstone", 4, 4, 0.045, 0.52, 0),
     ("relief", 2, 2, 0.09, 0.6, 0.25),
     ("plate", 1, 1, 0.012, 0.4, 0.8),
     ("setts", 2, 2, 0.06, 0.6, 0),
@@ -1144,136 +1144,75 @@ def ashlar():
     return tone(rgb, 0.68), h
 
 
-def terrazzo():
-    """A 4 m inlaid floor: sunburst medallions, chevrons and brass strips."""
-    ppm = S / 4
-    qx = np.abs(PX + 0.5 - S / 2) / ppm
-    qy = np.abs(PY + 0.5 - S / 2) / ppm
-    r = np.hypot(qx, qy)
-    cream, black, green, ox, teal = 0, 1, 2, 3, 4
-    region = np.full((S, S), green, np.int32)
-    brass = np.full((S, S), 1e4, np.float32)
-
-    def line(dist):
-        np.minimum(brass, np.abs(dist) * ppm, out=brass)
-
-    # Field: nested chevrons pointing into the medallion.
-    zig = np.maximum(qx, qy) + 0.55 * np.minimum(qx, qy)
-    band = np.floor(zig / 0.16).astype(int)
-    region[:] = np.array([green, black, green, cream])[band % 4]
-    bd = (zig / 0.16 - np.round(zig / 0.16)) * 0.16
-    line(bd)
-    diag = np.where((qx > 0) & (np.abs(qx - qy) < 10), qx - qy, 10)
-    line(diag)
-
-    # Medallion: stepped rings, 32 rays and a fan-petalled heart.
-    theta = np.arctan2(qy, qx)
-    med = r < 1.42
-    brass[med] = 1e4
-    step = theta / (np.pi / 32)
-    ray = np.floor(step).astype(int)
-    region[med] = black
-    ring = (r < 1.34) & med
-    scallop = 1.2 + 0.1 * np.abs(np.sin(theta * 16))
-    region[ring] = teal
-    rays = r < scallop
-    region[rays] = np.where((ray % 2 == 0)[rays], cream, ox)
-    for rr in (1.42, 1.34):
-        line(np.where(np.abs(r - rr) < 0.05, r - rr, 10))
-    line(np.where(np.abs(r - scallop) < 0.05, r - scallop, 10))
-    angle_line = (step - np.round(step)) * (np.pi / 32) * r
-    line(np.where((r < scallop) & (r > 0.56), angle_line, 10))
-    mid_disc = r < 0.66
-    region[mid_disc] = black
-    line(np.where(np.abs(r - 0.66) < 0.05, r - 0.66, 10))
-    line(np.where(np.abs(r - 0.56) < 0.05, r - 0.56, 10))
-    petal = 0.36 + 0.17 * np.abs(np.cos(theta * 4)) ** 0.6
-    pet = r < petal
-    region[pet] = np.where((np.cos(theta * 8) > 0)[pet], cream, green)
-    line(np.where(np.abs(r - petal) < 0.05, r - petal, 10))
-    heart = r < 0.19
-    region[heart] = ox
-    line(np.where(np.abs(r - 0.19) < 0.05, r - 0.19, 10))
-    star = (qx + qy + np.maximum(qx, qy)) - 0.19
-    region[star < 0] = cream
-    line(np.where(np.abs(star) < 0.06, star * 0.5, 10))
-
-    # Corner diamonds meet across the tile edges.
-    ex, ey = 2 - qx, 2 - qy
-    dia = ex + ey
-    for rr, c in [(0.86, black), (0.74, cream), (0.6, ox), (0.34, black), (0.2, cream)]:
-        region[dia < rr] = c
-        brass[dia < rr] = 1e4
-        line(np.where(np.abs(dia - rr) < 0.05, (dia - rr) * 0.707, 10))
-    fan = (dia < 0.6) & (dia > 0.34)
-    a2 = np.arctan2(ey, ex) / (np.pi / 12)
-    region[fan] = np.where((np.floor(a2).astype(int) % 2 == 0)[fan], ox, teal)
-    line(np.where(fan, (a2 - np.round(a2)) * (np.pi / 12) * np.hypot(ex, ey), 10))
-    # Border lanes between medallions.
-    for e, o in ((ex, ey), (ey, ex)):
-        lane = (e < 0.17) & (dia >= 0.86)
-        region[lane] = np.where((e < 0.075)[lane], cream, black)
-        brass[lane] = 1e4
-        line(np.where(lane, np.minimum(np.abs(e - 0.075), np.abs(e - 0.17)), 10))
-        ticks = lane & (e < 0.075)
-        t = o / 0.14
-        region[ticks] = np.where((np.floor(t).astype(int) % 2 == 0)[ticks], cream, ox)
-        line(np.where(ticks, (t - np.round(t)) * 0.14, 10))
-        line(np.where(np.abs(e - 0.17) < 0.04, e - 0.17, 10))
-
-    bases = np.array(
-        [col(c) for c in ["cfc3a4", "25272a", "2c5547", "713029", "3c6e68"]]
-    )
-    chips = np.array(
-        [
-            [col(c) for c in row]
-            for row in [
-                ["e9e0c8", "d8c8a0", "f1ecdd", "a99d85", "bfae8c", "ddd2b8"],
-                ["45494d", "17181a", "5e5a55", "8a857b", "232629", "33363a"],
-                ["417565", "1d3d33", "588a76", "9fb09a", "24493c", "356354"],
-                ["924238", "53201c", "a85c48", "c4907a", "641f1b", "7f342b"],
-                ["5d948b", "27504c", "86aea2", "c8cdb8", "356660", "47807a"],
-            ]
-        ]
-    )
-    rgb = bases[region].astype(np.float32)
-    rgb *= (1 + 0.05 * noise(120, 500, 0.2))[..., None]
-    for count, fill, shrink in [(115, 0.8, 0.9), (230, 0.55, 0.8)]:
-        d1, d2, cell, m = worley(count)
-        keep = (rng.random(m) < fill)[cell]
-        chip = smooth(0.4, 1.6, (d2 - d1) - (1 - shrink) * S / count) * keep
-        pick = rng.integers(0, 6, m)[cell]
-        rgb = mix(rgb, chips[region, pick], chip * 0.92)
-    rgb *= (1 + 0.035 * noise(5, 40, 1.4))[..., None]
-
-    h = 0.6 + noise(2, 9, 1.6) * 0.02 + noise(180, 500, 0.2) * 0.004
-    # Walking lanes dull the polish.
-    worn = smooth(0.1, 1.9, noise(2, 10, 1.3) + 0.25 * noise(40, 200, 0.8))
-    matt = mix(rgb, col("a39b8c"), 0.34)
-    matt = matt * (1 + 0.09 * noise(150, 500, 0.0))[..., None]
-    rgb = mix(rgb, matt, worn * 0.8)
-    scuffs = strokes(
-        [
-            (walk(*rng.uniform(0, S, 2), rng.uniform(0, 6.3), 4, 9, 0.12), 0.8)
-            for _ in range(240)
-        ]
-    )
-    rgb = mix(rgb, col("cfc8b8"), scuffs * worn * 0.45)
-
-    strip = smooth(3.0, 1.9, brass)
-    gold = col("c7a256") * (1 + 0.1 * noise(10, 200, 0.8))[..., None]
-    gold = mix(gold, col("7a6a3e"), smooth(0.4, 1.8, noise(12, 90, 1.0)) * 0.6)
-    gold = mix(gold, col("f0d999"), smooth(1.2, 0.0, brass) * 0.5)
-    groove = np.exp(-(((brass - 3.4) / 0.9) ** 2))
-    rgb *= (1 - 0.3 * groove)[..., None]
-    rgb = mix(rgb, gold, strip)
-    h = h + strip * 0.07 - groove * 0.05
-    grime = smooth(0.7, 2.4, noise(3, 30, 1.2))
-    rgb = mix(rgb, col("40372c"), grime * 0.22)
-    d1, _, cell, m = worley(22)
-    gum = smooth(6, 3.5, d1) * (rng.random(m) < 0.05)[cell]
-    rgb = mix(rgb, col("4a443c"), gum * 0.6)
-    return sat(rgb), h
+def flagstone():
+    """Four metres of worn stone flags bound by courses of brick on edge."""
+    wx = noise(6, 26, 1.3) * 2.2 + noise(40, 140, 1.0) * 1.0
+    wy = noise(6, 26, 1.3) * 2.2 + noise(40, 140, 1.0) * 1.0
+    # Rows of flags, with two brick courses and one long header course per tile.
+    kinds = [0, 0, 1, 0, 0, 2]
+    heights = np.array([176, 206, 62, 212, 168, 62], float)
+    rows = np.concatenate([[0], np.cumsum(heights)]) * S / heights.sum()
+    cols = []
+    for k in kinds:
+        if k == 0:
+            cols.append(splits(180, 340) + rng.uniform(0, 300))
+        else:
+            n = 46 if k == 1 else 18
+            e = np.linspace(0, S, n + 1)
+            e[1:-1] += rng.uniform(-1.6, 1.6, n - 1)
+            cols.append(e)
+    is_brick = np.concatenate([np.full(len(e) - 1, k > 0) for k, e in zip(kinds, cols)])
+    ids, dl, dr, dt, db, w, hh, n = courses(PY + wy - 6, PX + wx, rows, cols)
+    brick = is_brick[ids].astype(np.float32)
+    radius = np.where(is_brick, 3.5, rng.uniform(5, 13, n)).astype(np.float32)[ids]
+    d = rounded(dl, dr, dt, db, radius)
+    d = d - sat(noise(16, 70, 1.0) - 0.9) * (3.5 - 1.5 * brick)
+    face = smooth(1.8, 4.2, d)
+    arris = smooth(2.0, 13, d)
+    p = rng.uniform(-1, 1, (n, 8)).astype(np.float32)[ids]
+    u, v = dl / w - 0.5, dt / hh - 0.5
+    mid, fine, low = noise(14, 90, 1.0), noise(150, 480, 0.3), noise(2, 9, 1.4)
+    # A path worn hollow by a century of boots runs through every flag.
+    dish = sat(1 - (u * u + v * v) * 3.4) * (1 - brick)
+    top = 0.76 + p[..., 0] * 0.05 + u * p[..., 1] * 0.05 + v * p[..., 2] * 0.05
+    top += -dish * (0.1 + 0.05 * p[..., 3]) + noise(6, 30, 1.6) * 0.016 - brick * 0.05
+    spall = smooth(1.45, 1.8, noise(8, 80, 1.5))
+    top -= spall * 0.04
+    h = 0.12 + face * (top - 0.12 - (1 - arris) ** 2 * 0.13)
+    h += (1 - face) * 0.02 * noise(90, 300, 0.4) + fine * 0.006 * (1 + brick)
+    stones = np.array([col(c) for c in ["9d9a92", "8b8c8b", "a8a094", "7f7b75", "948a7d", "a39f97"]])
+    clay = np.array([col(c) for c in ["8f5c49", "7a4b3d", "9b6a54", "684640", "86604f"]])
+    rgb = stones[rng.integers(0, len(stones), n)[ids]]
+    rgb = mix(rgb, clay[rng.integers(0, len(clay), n)[ids]], brick)
+    rgb = rgb * (1 + 0.08 * noise(5, 40, 1.4) + 0.04 * mid + 0.05 * p[..., 4])[..., None]
+    grain = sample(noise(6, 90, 1.2, sx=9), PX + p[..., 5] * 400, PY + p[..., 6] * 400)
+    rgb *= (1 + 0.05 * grain * (1 - brick))[..., None]
+    speck = noise(230, 512, 0.0)
+    rgb = mix(rgb, col("dcd6c8"), smooth(1.7, 2.8, speck) * 0.4)
+    rgb = mix(rgb, col("3d3b39"), smooth(1.5, 2.6, -speck) * 0.5)
+    rgb = mix(rgb, col("c2bcae"), dish * arris * sat(0.4 + 0.3 * low) * 0.22)
+    rgb = mix(rgb, col("6d665e"), spall * 0.3)
+    paths = []
+    for _ in range(7):
+        x, y = rng.uniform(0, S, 2)
+        a = rng.uniform(0, 2 * np.pi)
+        line = [(x, y)]
+        for _ in range(int(rng.integers(24, 50))):
+            x, y = x + np.cos(a) * 6, y + np.sin(a) * 6
+            a += rng.normal() * 0.3
+            line.append((x, y))
+        paths.append((line, 1.7))
+    crack = strokes(paths) * face * (1 - brick)
+    h -= blur(crack, 1.0) * 0.2
+    rgb = mix(rgb, col("292522"), sat(crack * 1.2) * 0.85)
+    dirt = mix(col("2f2a25"), col("564d43"), smooth(-0.6, 1.8, noise(100, 420, 0.4)))
+    creep = sat((1 - smooth(4, 20, d)) * (0.5 + 0.45 * noise(8, 60, 1.0)))
+    rgb = mix(rgb, col("463f37"), creep * 0.6)
+    rgb = mix(rgb, dirt, 1 - smooth(1.4, 4.0, d))
+    stain = smooth(0.4, 1.9, noise(3, 20, 1.4) + 0.2 * mid)
+    rgb = mix(rgb, rgb * col("7f766c"), stain * 0.6)
+    rgb = cavity(rgb, h, 7, 0.28)
+    return tone(rgb, 0.64), h
 
 
 def segment(x, y, a, b):
@@ -2691,7 +2630,9 @@ def weather(c, target):
     rgb = mix(rgb, col("0f0d0b"), specks * 0.5)
     rgb *= (1 + 0.045 * c.grain)[..., None]
     emit = np.where(held, c.e, 0)
+    # Retain the mid-scale mouldings and picture frames through dirty glass.
     rgb = finish(sat(rgb), emit, target)
+    rgb = sat(rgb + 0.42 * (rgb - gaussian_filter(rgb, (3 * c.k, 3 * c.k, 0))))
     lit = c.lit / np.maximum(c.e, 1e-3)[..., None]
     rgb = mix(rgb, sat(np.minimum(lit, 1.0)), sat(emit))
     rgb, _, e = c.down(rgb)
@@ -3104,6 +3045,7 @@ def furnish(i):
     for _ in range(2):
         rgb = rgb * (target / max(float(lum(rgb)[covered].mean()), 1e-3))
         rgb = np.where(rgb > 0.6, 0.6 + 0.3 * np.tanh((rgb - 0.6) / 0.3), rgb)
+    rgb = rgb + 0.36 * (rgb - gaussian_filter(rgb, (2 * c.k, 2 * c.k, 0)))
     rgb, a, _ = c.down(sat(rgb))
     return rgb, a
 
@@ -3213,7 +3155,7 @@ def stamp(image, text, cx, cy, cap, widest, fill, **kw):
 
 
 labels = [
-    "WARM BEDS",
+    "NIGHT LODGINGS",
     "RATION HALL",
     "PERMITS",
     "LOWTOWN · BAND 7",
@@ -3879,7 +3821,7 @@ builders = {
     "print": prints,
     "chrome": chrome,
     "ashlar": ashlar,
-    "terrazzo": terrazzo,
+    "flagstone": flagstone,
     "relief": relief,
     "plate": plate,
     "setts": setts,
@@ -3936,12 +3878,16 @@ def layer_blob(name):
         f = io.BytesIO()
         Image.fromarray(coarse).save(f, format="WEBP", lossless=True, exact=True, method=6)
         return base64.b64encode(f.getvalue()).decode()
-    return encode(Image.fromarray(pixels(name)), 84, 75)
+    return encode(Image.fromarray(pixels(name)), 76 if name in ("rooms", "furniture", "sign") else 84, 75)
 
 
 if __name__ == "__main__":
+    import os
     import sys
     from pathlib import Path
 
-    # Name layers to rebuild only those.
-    build(Path(__file__).resolve().parents[1] / "site/data", sys.argv[1:])
+    # Name layers to rebuild only those. SPIRE_OUT sends them somewhere else.
+    build(
+        Path(os.environ.get("SPIRE_OUT") or Path(__file__).resolve().parents[1] / "site/data"),
+        sys.argv[1:],
+    )

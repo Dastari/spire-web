@@ -27,8 +27,13 @@ def rooftop(x, y, z, w, d):
         )
         for side in [-1, 1]:
             box(side * w * 0.5, 0, 0.21, 0.116, d, 0.15, steel)
+        # Flashing, a rain channel and the folded seams of the roof sheets.
+        box(0, -d / 2 + 0.05, 0.212, w - 0.12, 0.12, 0.102, "384143", skip="ulr")
+        seams = max(3, round(w / 0.95))
+        for j in range(1, seams):
+            box(w * (j / seams - 0.5), 0, 0.25, 0.037, d - 0.26, 0.051, steel, skip="u")
         if random() < 0.59:
-            box(0.18, 0.48, 0.24, w * 0.56, d * 0.44, 0.62, oak, "timber")
+            box(0.18, 0.48, 0.24, w * 0.56, d * 0.44, 0.62, "664e42", "brick")
             box(
                 0.18,
                 0.48,
@@ -39,10 +44,11 @@ def rooftop(x, y, z, w, d):
                 choice([red, green, steel]),
                 "tin",
             )
+            box(0.18, 0.42 - d * 0.22, 0.314, w * 0.56, 0.16, 0.058, steel, skip="b")
             for i in [-1, 0, 1]:
                 panel(
                     0.19 + i * 0.59,
-                    0.47 - d * 0.22,
+                    0.46 - d * 0.22,
                     0.34,
                     0.47,
                     0.36,
@@ -62,13 +68,13 @@ def rooftop(x, y, z, w, d):
             steam((X, Y, h + 0.3), rand(0.31, 0.8))
         if random() < 0.65:
             for i in [-1, 1]:
-                box(0, -d * 0.39 + i * 0.28, 0.27, w - 0.91, 0.38, 0.045, oak)
+                box(0, -d * 0.39 + i * 0.28, 0.26, w - 0.65, 0.38, 0.055, iron, skip="u")
                 for j in [-1, 0, 1]:
                     box(
-                        j * 0.92,
+                        j * (w - 0.72) / 3,
                         -d * 0.39 + i * 0.28,
                         0.32,
-                        0.86,
+                        (w - 0.88) / 3,
                         0.305,
                         0.026,
                         "ffaf58",
@@ -116,10 +122,51 @@ def boiler(x, y, z, r, height):
         steam((0, 0, height + 1.38), r * 0.76)
 
 
+def service_entry(k, colour, quay=False):
+    """Recessed panel doors, inspection hatches and hooded opal lamps."""
+    style = (k * 7 + k // 5) % 5
+    trim = [iron, "413027", "394441", "493f34", "34363a"][style]
+    box(0, -0.05, 0, 1.2, 0.14, 2.29, dark, skip="bu")
+    box(0, -0.12, 0, 0.98, 0.07, 2.2, colour, "plate" if style == 4 else "timber", skip="bu")
+    for s in (-1, 1):
+        box(s * 0.545, -0.14, 0, 0.12, 0.19, 2.24, trim, skip="but")
+    box(0, -0.15, 2.22, 1.29, 0.28, 0.097, "847d6e", "ashlar", skip="b")
+    box(0, -0.24, 0, 1.33, 0.44, 0.09, stone, "ashlar", skip="bu")
+    box(0, -0.169, 0.12, 0.93, 0.025, 0.16, steel, "iron", skip="bu")
+    if style in (0, 1, 2):
+        # High fanlight, wired glass or a pair of narrow vertical lights.
+        base = [1.79, 1.23, 1.07][style]
+        box(0, -0.173, base - 0.04, 0.84, 0.03, 2.12 - base, trim, skip="b")
+        panel(0, -0.2, base, 0.76, 2.04 - base, "dec388", "pane", [0.18, 0.8, 0.44][style])
+        for i in range(1, 4):
+            box((i - 2) * 0.19, -0.21, base, 0.088 if style == 2 else 0.023, 0.034, 2.04 - base, trim, skip="btu")
+        if style == 1:
+            box(0, -0.218, 1.65, 0.78, 0.035, 0.03, trim, skip="b")
+    else:
+        for h in (0.37, 1.18, 1.91):
+            box(0, -0.18, h, 0.93, 0.04, 0.084, trim, skip="b")
+        if style == 4:
+            panel(0, -0.168, 1.48, 0.38, 0.14, dark)
+            box(0, -0.21, 1.63, 0.45, 0.12, 0.03, steel, skip="b")
+    if style != 4:
+        for s in (-1, 1):
+            box(s * 0.2, -0.17, 0.36, 0.34, 0.028, 0.46, trim, "timber", skip="b")
+    printed(0, -0.165, 1.38 if style in (0, 3) else 0.9, 0.3, 0.125, 8 + k % 4)
+    box(0.37, -0.18, 0.89, 0.078, 0.04, 0.24, bronze, skip="b")
+    box(0.32, -0.223, 1.01, 0.18, 0.065, 0.037, silver, "chrome", skip="b")
+    z = 2.33 if quay else 2.43
+    y = -0.29 if quay else -0.36
+    box(0, y / 2, z + 0.19, 0.055, -y, 0.05, iron, skip="b")
+    lathe(0, y, z, [(0, 0), (0.085, 0.03), (0.104, 0.14), (0.085, 0.17)], amber, "pane", 4.5, n=8)
+    lathe(0, y, z, [(0.084, 0.15), (0.2, 0.13), (0.071, 0.22), (0, 0.23)], trim, n=8)
+
+
 def tenement(i, w, depth):
     """One plot of the inner ring: a stack of flats fronting the canal quay
     and the concourse behind it. The frame origin is its quay-side step."""
-    levels = [2, 3, 2, 4, 3, 2, 3, 1, 4][i * 4 % 9]
+    # Five storeys reach the underside of the Warrens and need no roof.
+    whole = len(faces)
+    levels = [5, 3, 4, 5, 3, 4, 5, 2, 4][i * 4 % 9]
     kind = i * 7 % 5
     shift = 0
     for j in range(levels):
@@ -138,12 +185,7 @@ def tenement(i, w, depth):
                         wide = choice([1.2, 1.5, 1.8])
                         windows(s * w * 0.27, 0.78, wide, 1.35, lit, j < 3)
                     if j == 0:
-                        box(0, -0.05, 0, 1.06, 0.12, 2.26, choice(paint), "timber")
-                        for k in (0.25, 1.0, 1.95):
-                            box(0, -0.12, k, 0.96, 0.03, 0.07, iron)
-                        printed(0, -0.125, 1.5, 0.3, 0.13, 8 + (i + (front > 0)) % 4)
-                        box(0, -0.3, 0, 1.3, 0.6, 0.1, stone, "ashlar")
-                        box(0, -0.2, 2.3, 0.26, 0.34, 0.32, amber, "pane", 5)
+                        service_entry(i + 3 * bool(front), choice(paint), quay=True)
                         light((0, -0.7, 2.2), 6.5, 6.5)
                         if front:
                             address(f"{i + 1} Concourse Row", "Concourse", 0, -1.0)
@@ -178,7 +220,9 @@ def tenement(i, w, depth):
             upper = len(faces)
     top = levels * 2.94
     with group(0, shift, 0):
-        if kind == 4:
+        if levels == 5:
+            box(0, depth / 2, top, w - 0.5, depth - 0.4, 0.24, iron, "iron", skip="tu")
+        elif kind == 4:
             for s in (-1, 1):
                 # Pitched tin roof with a lit dormer.
                 y0, y1 = (0, depth / 2) if s < 0 else (depth, depth / 2)
@@ -191,18 +235,20 @@ def tenement(i, w, depth):
             glazing(0, 0.39, top + 0.45, 0.9, 0.75, 1, 1, GLASS + FLATS, "ffffff", 1.2)
         else:
             rooftop(0, depth / 2, top, w, depth)
-        if i % 6 == 2:
+        if i % 6 == 2 and levels < 4:
             tank(w * 0.2, depth * 0.6, top + 0.2, 0.8)
-        elif i % 6 == 5:
+        elif i % 6 == 5 and levels < 4:
             chimney(-w * 0.3, depth * 0.7, top, 3.4, 0.36)
     if levels > 1:
         mark_section(upper, 1)
+    mark_building(whole)
     block(0, depth / 2, w, depth, levels * 2.9)
 
 
 def gateway(k):
     """Arched passage from the quay to the concourse, under a bridge of rooms."""
     w, d = 4.6, 6.0
+    whole = len(faces)
     with group(0, 32.1, GROUND):
         for s in (-1, 1):
             box(s * (w / 2 + 0.45), d / 2, 0, 0.9, d, 7.2, "7b4636", "brick", skip="u")
@@ -234,7 +280,12 @@ def gateway(k):
         box(0, d / 2, 7.2, w + 2.2, d + 0.4, 0.3, stone, "ashlar")
         for s in (-1, 1):
             horns(s * 2, 0.4, 7.7)
+    mark_building(whole)
     walk(-1.85, 27.9, 1.85, 41, GROUND)
+
+
+# Blocks on piles in the canal: bearing in degrees, distance, house width.
+STILTS = [(10, 22.0, 3.8), (-42, 22.3, 4.0), (-99, 23.2, 4.0), (-146, 22.2, 3.3)]
 
 
 def perimeter():
@@ -243,7 +294,7 @@ def perimeter():
         band(27.5, 38.2, -5.68, 3.45, "615a50", "brick")
         band(27.42, 38.16, -2.23, 0.29, "90857a", "paving", n=144)
         walk_ring(28.0, 31.5, GROUND)
-        links = [-0.2866, -2.855, 1.40]
+        links = [-0.2866, -2.855, 1.40] + [deg * pi / 180 for deg, *_ in STILTS]
         steps = []
         for i in range(36):
             a = 2 * pi * i / 36
