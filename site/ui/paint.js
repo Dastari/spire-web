@@ -430,12 +430,13 @@ function createPainter(gl) {
       const s = snap(x, y, size, size);
       if (c) put(LETTER, s[0], s[1], k === 1 ? px : s[2], k === 1 ? px : s[3], [c.u0, c.v0, c.u1, c.v1], NONE, 0, turn, color, null, null, 0);
     },
-    /** An item picture in its materials, or as a plain outline of one colour. */
-    thing(name, x, y, size, color) {
-      const px = Math.round(size * scale),
-        c = cell(`t ${name} ${px}${color ? " flat" : ""}`, px, px, (ink) => drawThing(ink, name, px, !!color)),
-        s = snap(x, y, size, size);
-      if (c) put(color ? LETTER : IMAGE, s[0], s[1], k === 1 ? px : s[2], k === 1 ? px : s[3], [c.u0, c.v0, c.u1, c.v1], NONE, 0, 0, color || paintOf("white"), null, null, 0);
+    /** An item picture in its materials. */
+    thing(name, x, y, size) {
+      this.picture("t " + name, x, y, size, size, (ink) => drawThing(ink, name, size));
+    },
+    /** The mark of an empty slot, in one colour. */
+    mark(name, x, y, size, color) {
+      this.picture("m " + name, x, y, size, size, (ink) => drawMark(ink, name, size, scale), color);
     },
     /** Any drawing, kept under its key. In colour, or tinted when one is given. */
     picture(key, x, y, w, h, draw, tint) {
@@ -504,7 +505,7 @@ function createPainter(gl) {
   return p;
 }
 
-function drawThing(ink, name, px, flat) {
+function drawThing(ink, name, px) {
   const [[x, y, s], ...parts] = THINGS[name] || [];
   if (!parts.length) throw Error("No such picture: " + name);
   ink.scale(px / 48, px / 48);
@@ -514,19 +515,15 @@ function drawThing(ink, name, px, flat) {
   for (const [material, d, bx, by, bw, bh, width, dash] of parts) {
     const path = new Path2D(d),
       m = MATERIALS[material];
-    let paint = "#fff";
-    if (!flat) {
-      paint = m ? m[Math.min(1, m.length - 1)] : material;
-      if (m?.length > 1) {
-        // Lit from the top left, whatever the shape of the part.
-        const r = Math.max(bw, bh, 6) * 0.5, cx = bx + bw / 2, cy = by + bh / 2;
-        paint = ink.createLinearGradient(cx - r * 0.75, cy - r, cx + r * 0.75, cy + r);
-        [m[0], m[1], m[1], m[2]].forEach((c, i) => paint.addColorStop([0, 0.36, 0.52, 1][i], c));
-      }
+    let paint = m ? m[Math.min(1, m.length - 1)] : material;
+    if (m?.length > 1) {
+      // Lit from the top left, whatever the shape of the part.
+      const r = Math.max(bw, bh, 6) * 0.5, cx = bx + bw / 2, cy = by + bh / 2;
+      paint = ink.createLinearGradient(cx - r * 0.75, cy - r, cx + r * 0.75, cy + r);
+      [m[0], m[1], m[1], m[2]].forEach((c, i) => paint.addColorStop([0, 0.36, 0.52, 1][i], c));
     }
     if (width) {
-      if (flat && material === "seam") continue;
-      if (!flat && m?.length > 1) {
+      if (m?.length > 1) {
         ink.lineWidth = width + 1.3;
         ink.strokeStyle = m[3];
         ink.stroke(path);
@@ -540,7 +537,7 @@ function drawThing(ink, name, px, flat) {
     }
     ink.fillStyle = paint;
     ink.fill(path);
-    if (flat || !m) continue;
+    if (!m) continue;
     // A thin edge keeps the parts apart, and a light one lies inside it.
     ink.save();
     ink.clip(path);
@@ -552,5 +549,38 @@ function drawThing(ink, name, px, flat) {
     ink.lineWidth = 0.8;
     ink.strokeStyle = m[3];
     ink.stroke(path);
+  }
+}
+
+function drawMark(ink, name, size, scale) {
+  const [turn, ...parts] = MARKS[name] || [];
+  if (!parts.length) throw Error("No such mark: " + name);
+  const k = size / 48,
+    line = Math.max(1.7, 1.35 / (k * scale)); // never thinner than a pixel and a bit
+  ink.scale(k, k);
+  ink.translate(24, 24);
+  ink.rotate((turn * Math.PI) / 180);
+  ink.translate(-24, -24);
+  ink.lineJoin = "round";
+  ink.strokeStyle = "#fff";
+  const shade = ink.createLinearGradient(0, 4, 0, 44);
+  shade.addColorStop(0, "#ffffff66");
+  shade.addColorStop(1, "#ffffff1f");
+  for (const [how, d] of parts) {
+    const path = new Path2D(d), detail = how === "line" || how === "dash";
+    ink.globalAlpha = detail ? 0.6 : how === "solid" ? 0.85 : 1;
+    ink.lineWidth = detail ? line * 0.75 : line;
+    ink.setLineDash(how === "dash" ? [2.4, 1.8] : []);
+    if (how === "body" || how === "hole") {
+      ink.globalCompositeOperation = "destination-out";
+      ink.fillStyle = "#fff";
+      ink.fill(path);
+      ink.globalCompositeOperation = "source-over";
+    }
+    if (how === "body" || how === "solid") {
+      ink.fillStyle = how === "body" ? shade : "#fff";
+      ink.fill(path);
+    }
+    if (how !== "solid") ink.stroke(path);
   }
 }

@@ -46,7 +46,7 @@
         part(name, "", box("grid grid-cols-[fill_104] gap-4", {}, Object.keys(THEME.color).filter((c) => c.startsWith(ramp + "-")).map((c) => swatch(c, THEME.color[c]))))),
       part("Steps of a status", `box("tone-error bg-tone-fill border border-tone-line text-tone-text")`,
         k.table({ columns: [{ key: "tone", label: "Tone", width: 88 }, ...["ground", "fill", "line", "solid", "text"].map((s) => ({ key: s, label: Cap(s), show: (_, r) => box(`h-6 rounded-sm tone-${r.tone} bg-tone-${s}`) }))], rows: Object.keys(THEME.tones).map((tone) => ({ id: tone, tone })) })),
-      part("Kinds of thing", `slot({ thing: "dagger", kind: "weapon" })`, line([["weapon", "dagger"], ["armour", "vest"], ["clothing", "cloche"], ["use", "vial"], ["paper", "letter"]].map(([kind, what]) => box("gap-2 items-center", { key: kind }, k.slot({ thing: what, kind, size: "lg" }), text(Cap(kind), "text-sm text-dim"))))),
+      part("Kinds of thing", `slot({ thing: "revolver", kind: "weapon" })`, line([["weapon", "revolver"], ["armour", "vest"], ["clothing", "cloche"], ["use", "vial"], ["paper", "letter"]].map(([kind, what]) => box("gap-2 items-center", { key: kind }, k.slot({ thing: what, kind, size: "lg" }), text(Cap(kind), "text-sm text-dim"))))),
     ],
     Type: () => [
       part("Lowtown", "", box("gap-3 overflow-hidden", {}, text("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "text-3xl leading-tight"), text("abcdefghijklmnopqrstuvwxyz", "text-3xl leading-tight"), text("0123456789 & @ $ % ? ! ( ) + − × ÷", "text-3xl leading-tight"))),
@@ -54,7 +54,7 @@
       part("Weights", "", spec(Object.entries(THEME.weight).map(([n, v]) => ({ 0: "font-" + n, 1: v, 2: text("Sable Marrow", `text-xl font-${n}`) })))),
       part("Styles", "", box("grid grid-cols-[96_1fr] gap-x-4 gap-y-5 items-center", {},
         [["Title", k.title("Character")], ["Heading", k.heading("Clothing")], ["Body", text("Lift to the Gallery")], ["Label", text("Resolution", "text-sm text-bone-2")], ["Detail", text("Next stop 14 s", "text-sm text-dim")], ["Figures", text("1,860   46   11:40", "text-xl font-medium tabular")]].map(([n, t]) => [text(n, "text-sm text-dim", { key: n }), t]))),
-      part("Leading and tracking", "", spec([...Object.entries(THEME.leading).map(([n, v]) => ({ 0: "leading-" + n, 1: v, 2: text("Strike, speed, reach\nBlades, blows, burns", `leading-${n}`) })), ...Object.entries(THEME.tracking).map(([n, v]) => ({ 0: "tracking-" + n, 1: v + " em", 2: text("Lowtown", `tracking-${n} uppercase`) }))])),
+      part("Leading and tracking", "", spec([...Object.entries(THEME.leading).map(([n, v]) => ({ 0: "leading-" + n, 1: v, 2: text("Damage, speed, range\nBlades, blows, burns", `leading-${n}`) })), ...Object.entries(THEME.tracking).map(([n, v]) => ({ 0: "tracking-" + n, 1: v + " em", 2: text("Lowtown", `tracking-${n} uppercase`) }))])),
     ],
     Spacing: () => [
       part("Scale", `box("p-4 gap-2 mt-6 w-[240]")`, spec(Object.entries(THEME.space).filter(([n]) => n !== "0").sort((a, b) => a[1] - b[1]).map(([n, v]) => ({ 0: n, 1: px(v), 2: box(`h-3 w-[${v}] bg-red-3 rounded-sm`) })))),
@@ -97,9 +97,12 @@
       part("Grid of the interface icons", "", box("flex flex-wrap gap-8 items-start", {}, ["search", "lock", "route"].map((n) => keyline(n, 24)),
         spec([["Grid", "24"], ["Live area", "20"], ["Line", "2"], ["Ends", "flat"], ["Corners", "mitred"], ["Angles", "45°, 90°"], ["At 16 px", "1.5 px"], ["At 20 px", "1.75 px"], ["At 24 px", "2 px"]].map(([a, b]) => ({ 0: a, 1: b, 2: "" }))))),
       part("Beside text", "", box("flex flex-wrap gap-8 items-center", {}, [["sm", "text-sm"], ["md", "text-base"], ["lg", "text-lg"]].map(([s, t]) => box("flex items-center gap-2", { key: s }, k.icon("search", s), text("Directory", t), text(`${THEME.icon[s]} / ${THEME.text[t.slice(5)]}`, "text-xs text-dim"))))),
-      part("Things", `thing("dagger", 64)`, box("grid grid-cols-[fill_84] gap-1.5", {}, Object.keys(THINGS).map((n) => box("items-center gap-1 py-2", { key: n }, k.thing(n, 60), text(n, "text-xs text-dim"))))),
-      part("Grid of the things", "", box("flex flex-wrap gap-8 items-start", {}, ["dagger", "vest", "locket"].map((n) => keyline(n, 48)),
-        spec([["Grid", "48"], ["Live area", "40"], ["Weight", "1240 sq"], ["Light", "top left"], ["Outline", "0.8"], ["In a slot", "80%"], ["Empty slot", "60%"]].map(([a, b]) => ({ 0: a, 1: b, 2: "" }))))),
+      part("Things", `thing("revolver", 64)`, box("grid grid-cols-[fill_84] gap-1.5", {}, Object.keys(THINGS).map((n) => box("items-center gap-1 py-2", { key: n }, k.thing(n, 60), text(n, "text-xs text-dim"))))),
+      part("Grid of the things", "", box("flex flex-wrap gap-8 items-start", {}, ["revolver", "vest", "locket"].map((n) => keyline(n, 48)),
+        spec([["Grid", "48"], ["Live area", "40"], ["Weight", "1240 sq"], ["Light", "top left"], ["Outline", "0.8"], ["In a slot", "80%"]].map(([a, b]) => ({ 0: a, 1: b, 2: "" }))))),
+      part("Empty slots", `mark("pistol", 64)`, box("grid grid-cols-[fill_84] gap-1.5", {}, Object.keys(MARKS).map((n) => box("items-center gap-1 py-2", { key: n }, k.mark(n, 60), text(n, "text-xs text-dim"))))),
+      part("Grid of the empty slots", "", box("flex flex-wrap gap-8 items-start", {}, ["helmet", "belt", "boot"].map((n) => keyline(n, 48, true)),
+        spec([["Grid", "48"], ["Live area", "40"], ["Line", "1.7"], ["Detail", "1.3, 60%"], ["Corners", "round"], ["Ground", "40% to 12%"], ["Colour", "one"], ["In a slot", "66%"]].map(([a, b]) => ({ 0: a, 1: b, 2: "" }))))),
       part("Materials", "", box("flex flex-wrap gap-4", {}, Object.entries(MATERIALS).filter(([, m]) => m.length > 1).map(([n, m]) => box("gap-2 items-center", { key: n }, box("flex rounded-md overflow-hidden border", {}, m.map((c) => box(`w-5 h-10 bg-[${c}]`, { key: c }))), text(Cap(n), "text-xs text-dim"))))),
     ],
     Buttons: () => [
@@ -178,7 +181,7 @@
       part("Dialog", `dialog({ open, title, actions: [{ label, onPress }], onClose }, …)`,
         line(k.button({ label: "Dialog", onPress: () => (S.d1 = true) }), k.button({ label: "Confirm", tone: "error", onPress: () => (S.d2 = true) }), k.button({ label: "With fields", onPress: () => (S.d3 = true) }), k.button({ label: "Long", onPress: () => (S.d4 = true) })),
         k.dialog({ open: S.d1, title: "Restore the standard controls", actions: [{ label: "Cancel" }, { label: "Restore", variant: "solid" }], onClose: () => (S.d1 = false) }, text("26 keys, 12 buttons")),
-        k.dialog({ open: S.d2, size: "sm", tone: "error", icon: "trash", title: "Discard Boot dirk", actions: [{ label: "Cancel" }, { label: "Discard", tone: "error", variant: "solid" }], onClose: () => (S.d2 = false) }, box("items-center", {}, k.slot({ thing: "dirk", kind: "weapon", size: "xl" }))),
+        k.dialog({ open: S.d2, size: "sm", tone: "error", icon: "trash", title: "Discard Boot dirk", actions: [{ label: "Cancel" }, { label: "Discard", tone: "error", variant: "solid" }], onClose: () => (S.d2 = false) }, box("items-center", {}, k.slot({ thing: "drumgun", kind: "weapon", size: "xl" }))),
         k.dialog({ open: S.d3, title: "New outfit", actions: [{ label: "Cancel" }, { label: "Save", variant: "solid" }], onClose: () => (S.d3 = false) }, k.field({ label: "Name" }, k.input({ label: "Outfit name", autofocus: true, ...typed("outfit") })), k.field({ label: "Kind" }, k.select({ name: "Outfit kind", options: ["Street", "Evening", "Work"], ...hold("okind", "Street") }))),
         k.dialog({ open: S.d4, size: "lg", title: "Movements", actions: [{ label: "Close", variant: "solid" }], onClose: () => (S.d4 = false) }, box("grid grid-cols-[fill_160] gap-2", {}, Array.from({ length: 48 }, (_, i) => k.button({ key: i, label: "Movement " + (i + 1), variant: "flat" }))))),
       part("Sidebar", `drawer({ open, side: "left", title, onClose }, …)`, line(k.button({ label: "Left", onPress: () => (S.s1 = true) }), k.button({ label: "Right", onPress: () => (S.s2 = true) })),
@@ -188,45 +191,46 @@
     Feedback: () => [
       part("Notices", `alert({ tone, title, body, onClose })`, box("gap-3 max-w-lg", {}, [["info", "Tram at the platform", "Departing in 12 s"], ["success", "Saved", "Outfit 2"], ["warning", "Belt is full", "4 of 4 pockets"], ["error", "Not saved", "No connection"]].map(([tone, title, body]) => k.alert({ key: tone, tone, title, body, onClose: tone === "info" ? () => {} : undefined, action: tone === "error" ? { label: "Retry" } : undefined })))),
       part("Toasts", `toast({ tone: "success", title: "Saved" })`, line(TONES.slice(1).map((tone) => k.button({ key: tone, label: Cap(tone), tone, onPress: () => k.toast({ tone, title: { error: "Not saved", warning: "Belt is full", success: "Saved", info: "Tram at the platform" }[tone] }) })))),
-      part("Tips", `button({ tip: "Fullscreen" })   slot({ tip: () => itemcard({ … }) })`, line(k.button({ icon: "search", name: "Find", tip: "Find" }), k.button({ icon: "sliders", name: "Settings", tip: "Settings" }), k.slot({ thing: "dirk", kind: "weapon", label: "Boot dirk", onPress() {}, tip: () => card("dirk") }))),
+      part("Tips", `button({ tip: "Fullscreen" })   slot({ tip: () => itemcard({ … }) })`, line(k.button({ icon: "search", name: "Find", tip: "Find" }), k.button({ icon: "sliders", name: "Settings", tip: "Settings" }), k.slot({ thing: "drumgun", kind: "weapon", label: "Boot dirk", onPress() {}, tip: () => card("drumgun") }))),
       part("Badges", `badge({ label: "New", tone: "success", variant: "solid" })`, ["soft", "solid", "line"].map((variant) => box("flex flex-wrap gap-2", { key: variant }, ["neutral", "brass", "error", "warning", "success", "info"].map((tone) => k.badge({ key: tone, tone, variant, label: Cap(tone) })))), line(k.badge({ label: "Locked", icon: "lock" }), k.count(3), k.count(120))),
       part("Tags", `tag({ label, on, onPress, onRemove })`, line(["Blade", "Club", "Pole"].map((label) => k.tag({ key: label, label, on: S["tag" + label] ?? label === "Blade", onPress: () => (S["tag" + label] = !(S["tag" + label] ?? label === "Blade")) })), k.tag({ label: "The Quay", onRemove() {} }), k.tag({ label: "Plain" }), k.tag({ label: "Disabled", disabled: true, onPress() {} }))),
     ],
     Progress: () => [
       part("Bars", `bar({ value: 0.6, tone: "success", size: "lg" })`, box("max-w-lg gap-4", {}, ["sm", "md", "lg"].map((size, i) => k.bar({ key: size, size, value: 0.35 + i * 0.2 })), ["error", "warning", "success", "info", "brass"].map((tone, i) => k.bar({ key: tone, tone, value: 0.25 + i * 0.15 })))),
       part("Waiting", `bar({ wait: true })`, box("max-w-lg gap-4", {}, k.bar({ wait: true, size: "sm" }), line(k.spinner(16), k.spinner(20), k.spinner(32)))),
-      part("Comparison", `bar({ value: 46, other: 68, max: 100 })`, box("max-w-lg gap-4", {}, [["Strike", 46, 68], ["Speed", 78, 58], ["Reach", 22, 22]].map(([label, a, b]) => k.stat({ key: label, label, value: a, other: b, children: k.bar({ value: a, other: b, max: 100 }) })))),
+      part("Comparison", `bar({ value: 46, other: 68, max: 100 })`, box("max-w-lg gap-4", {}, [["Damage", 46, 68], ["Speed", 78, 58], ["Range", 22, 22]].map(([label, a, b]) => k.stat({ key: label, label, value: a, other: b, children: k.bar({ value: a, other: b, max: 100 }) })))),
       part("Pips", `pips({ value: 2, other: 4, of: 5 })`, box("grid grid-cols-[96_160] gap-x-4 gap-y-3 items-center", {}, [["Value", { value: 3 }], ["Gain", { value: 2, other: 4 }], ["Loss", { value: 4, other: 2 }], ["Below nothing", { value: -2 }], ["Further below", { value: -1, other: -3 }]].map(([n, p]) => [text(n, "text-sm text-dim", { key: n }), k.pips(p)]))),
       part("Dials", `dial({ value: 0.7, size: 72 })`, line(k.dial({ value: 0.25, size: 40 }), k.dial({ value: 0.6 }), k.dial({ value: 0.79, size: 88, label: "79" }), k.dial({ value: 0.4, tone: "error", size: 72 }), k.dial({ value: 1, tone: "success", size: 72 }))),
       part("Live", "", box("max-w-lg gap-4", {}, k.slider({ label: "Live", ...hold("live", 0.4), step: 0.01 }), k.bar({ value: hold("live", 0.4).value, size: "lg" }), k.dial({ value: hold("live", 0.4).value, size: 72 }))),
       part("Loading", `skeleton("h-4 w-1/2")`, box("max-w-sm gap-3", {}, box("flex gap-3 items-center", {}, k.skeleton("size-10"), box("flex-1 gap-2", {}, k.skeleton("h-4 w-1/2"), k.skeleton("h-4"))), k.skeleton("h-16"))),
     ],
     Slots: () => {
-      const states = [["Empty", { empty: "dagger" }], ["Filled", { thing: "dagger", kind: "weapon" }], ["Hover", { thing: "dagger", kind: "weapon", force: "hover" }], ["Focus", { thing: "dagger", kind: "weapon", force: "focus" }], ["Chosen", { thing: "dagger", kind: "weapon", on: true }], ["Worn", { thing: "dagger", kind: "weapon", worn: true }], ["Allowed", { thing: "dagger", kind: "weapon", state: "allowed" }], ["Allowed", { empty: "dagger", state: "allowed" }], ["Under it", { empty: "dagger", state: "allowed", over: true }], ["Invalid", { thing: "vest", kind: "armour", state: "invalid" }], ["Invalid", { empty: "vest", state: "invalid" }], ["Disabled", { thing: "dagger", kind: "weapon", disabled: true }], ["Locked", { state: "locked" }], ["New", { thing: "dagger", kind: "weapon", fresh: true }], ["Moving", { thing: "dagger", kind: "weapon", lifted: true }]];
+      const states = [["Empty", { empty: "pistol" }], ["Filled", { thing: "revolver", kind: "weapon" }], ["Hover", { thing: "revolver", kind: "weapon", force: "hover" }], ["Focus", { thing: "revolver", kind: "weapon", force: "focus" }], ["Chosen", { thing: "revolver", kind: "weapon", on: true }], ["Worn", { thing: "revolver", kind: "weapon", worn: true }], ["Allowed", { thing: "revolver", kind: "weapon", state: "allowed" }], ["Allowed", { empty: "pistol", state: "allowed" }], ["Under it", { empty: "pistol", state: "allowed", over: true }], ["Invalid", { thing: "vest", kind: "armour", state: "invalid" }], ["Invalid", { empty: "cuirass", state: "invalid" }], ["Disabled", { thing: "revolver", kind: "weapon", disabled: true }], ["Locked", { state: "locked" }], ["New", { thing: "revolver", kind: "weapon", fresh: true }], ["Moving", { thing: "revolver", kind: "weapon", lifted: true }]];
       return [
-        part("States", `slot({ thing: "dagger", kind: "weapon", state: "allowed" })`, box("grid grid-cols-[fill_88] gap-x-3 gap-y-5", {}, states.map(([n, p], i) => box("gap-2 items-center", { key: i }, k.slot({ size: "lg", label: n, onPress() {}, ...p }), text(n, "text-sm text-dim"))))),
+        part("States", `slot({ thing: "revolver", kind: "weapon", state: "allowed" })`, box("grid grid-cols-[fill_88] gap-x-3 gap-y-5", {}, states.map(([n, p], i) => box("gap-2 items-center", { key: i }, k.slot({ size: "lg", label: n, onPress() {}, ...p }), text(n, "text-sm text-dim"))))),
+        part("Empty", `slot({ empty: "helmet", kind: "armour" })`, box("flex flex-wrap gap-3", {}, [["weapon", "gun pistol blade lantern"], ["armour", "helmet cuirass bracers greaves"], ["clothing", "hat pendant gown belt glove trousers boot ring"], ["use", "pocket"]].flatMap(([kind, names]) => names.split(" ").map((n) => k.slot({ key: n, size: "lg", kind, empty: n, label: n, onPress() {} }))))),
         part("Marks", `slot({ count: 3, wear: 0.6, hint: "1", cool: 0.4 })`, box("flex flex-wrap gap-x-6 gap-y-5", {}, [["Count", { thing: "bandage", kind: "use", count: 3 }], ["Wear", { thing: "greaves", kind: "armour", wear: 0.8 }], ["Worn out", { thing: "greaves", kind: "armour", wear: 0.15 }], ["Key", { thing: "vial", kind: "use", hint: "1" }], ["Waiting", { thing: "vialcups", kind: "use", cool: 0.65 }], ["All", { thing: "vial", kind: "use", hint: "2", count: 12, wear: 0.4 }]].map(([n, p]) => box("gap-2 items-center", { key: n }, k.slot({ size: "lg", ...p }), text(n, "text-sm text-dim"))))),
         part("Sizes", `slot({ size: "xl" })`, box("flex flex-wrap items-end gap-4", {}, ["sm", "md", "lg", "xl"].map((size) => box("gap-2 items-center", { key: size }, k.slot({ size, thing: "lamp", kind: "use" }), text(`${size} ${THEME.slot[size]}`, "text-sm text-dim"))))),
         part("Kinds", `slot({ kind: "clothing" })`, box("flex flex-wrap gap-4", {}, [["weapon", "baton"], ["armour", "cap"], ["clothing", "black" in THINGS ? "black" : "dress"], ["use", "bread"], ["paper", "key"]].map(([kind, what]) => k.slot({ key: kind, size: "lg", kind, thing: THINGS[what] ? what : "locket" })))),
         part("Drag", `slot({ place, drag: carry({ id, thing, drop }) })`, dragging()),
-        part("Item card", `itemcard({ name, type, kind, rows: [{ label, value, diff }] })`, box("flex flex-wrap gap-4 items-start", {}, card("dirk"), card("vest"), card("cloche"))),
+        part("Item card", `itemcard({ name, type, kind, rows: [{ label, value, diff }] })`, box("flex flex-wrap gap-4 items-start", {}, card("drumgun"), card("vest"), card("cloche"))),
       ];
     },
     Lists: () => [
       part("Rows", `row({ label, detail, icon, onPress })`, box("max-w-md", {}, k.row({ label: "Continue", size: "lg", onPress() {} }), k.row({ label: "Directory", icon: "pin", detail: "G", onPress() {} }), k.row({ label: "Movements", icon: "route", iconEnd: "right", onPress() {} }), k.row({ label: "Chosen", icon: "check", on: true, onPress() {} }), k.row({ label: "Focus", icon: "star", force: "focus", onPress() {} }), k.row({ label: "Disabled", icon: "ban", disabled: true, onPress() {} }), k.row({ label: "Discard", icon: "trash", tone: "error", onPress() {} }))),
       part("Settings", `row({ label, end: slider({ … }) })`, box("max-w-md", {}, k.row({ label: "Vibration", role: "switch", on: S.ls1 ?? true, end: k.knob(), cls: "on:text-fg", onPress: () => (S.ls1 = !(S.ls1 ?? true)) }), k.row({ label: "Fog", end: k.segmented({ name: "Fog row", size: "sm", options: ["Off", "Light", "Full"], ...hold("ls2", "Full") }) }), k.row({ label: "Quality", end: k.stepper({ name: "Quality row", options: ["Low", "Medium", "High"], ...hold("ls3", "High") }) }))),
-      part("Accordion", `fold({ label, open: true }, …)`, box("max-w-md", {}, [["Weapons", "Strike, speed, reach"], ["Armour", "Blades, blows, burns"], ["Clothing", "Front, tact, manner"]].map(([label, t], i) => k.fold({ key: label, label, open: !i }, text(t))))),
+      part("Accordion", `fold({ label, open: true }, …)`, box("max-w-md", {}, [["Weapons", "Damage, speed, range"], ["Armour", "Blades, blows, burns"], ["Clothing", "Front, tact, manner"]].map(([label, t], i) => k.fold({ key: label, label, open: !i }, text(t))))),
       part("Breadcrumbs", `crumbs([{ label, onPress }, { label }])`, k.crumbs([{ label: "Lowtown" }, { label: "Settings" }, { label: "Graphics" }])),
       part("Lines", `rule("Or")`, box("max-w-md gap-4", {}, k.rule(), k.rule("Or"), box("flex gap-3 h-6 items-stretch", {}, text("Quay"), k.rule(null, true), text("Gallery"), k.rule(null, true), text("Terraces")))),
     ],
     Cards: () => [
-      part("Card", `card({ title, action, foot }, …)`, box("grid grid-cols-[fill_260] gap-4 items-start", {}, k.card({ title: "Defence", action: k.badge({ label: "79", tone: "brass" }) }, ...[["Blades", 44], ["Blows", 32], ["Burns", 13]].map(([label, value]) => k.stat({ key: label, label, value, children: k.bar({ value, max: 60 }) }))), k.card({ title: "Boot dirk", foot: [k.button({ label: "Compare", size: "sm", variant: "ghost" }), k.button({ label: "Equip", size: "sm", variant: "solid" })] }, box("items-center", {}, k.slot({ size: "xl", thing: "dirk", kind: "weapon" }))))),
+      part("Card", `card({ title, action, foot }, …)`, box("grid grid-cols-[fill_260] gap-4 items-start", {}, k.card({ title: "Defence", action: k.badge({ label: "79", tone: "brass" }) }, ...[["Blades", 44], ["Blows", 32], ["Burns", 13]].map(([label, value]) => k.stat({ key: label, label, value, children: k.bar({ value, max: 60 }) }))), k.card({ title: "Boot dirk", foot: [k.button({ label: "Compare", size: "sm", variant: "ghost" }), k.button({ label: "Equip", size: "sm", variant: "solid" })] }, box("items-center", {}, k.slot({ size: "xl", thing: "drumgun", kind: "weapon" }))))),
       part("Choosable", `card({ onPress, on })`, box("grid grid-cols-[fill_140] gap-4", {}, [["Street", "workcoat"], ["Evening", "evening"], ["Work", "frock"]].map(([label, what]) => k.card({ key: label, title: label, on: hold("cc", "Evening").value === label, onPress: () => (S.cc = label) }, box("items-center", {}, k.thing(what, 72)))))),
     ],
     Table: () => {
       const sort = (S.sort ||= { key: "name", down: false });
-      const rows = [["Gilt dagger", "Blade", 46, 78], ["Boot dirk", "Blade", 34, 90], ["Watch baton", "Club", 54, 58], ["Pipefitter's spanner", "Club", 68, 36], ["Boat hook", "Pole", 60, 32]].map(([name, type, strike, speed]) => ({ id: name, name, type, strike, speed })).sort((a, b) => (a[sort.key] > b[sort.key] ? 1 : -1) * (sort.down ? -1 : 1));
-      return [part("Table", `table({ columns: [{ key, label, end }], rows, sort, onSort, chosen, onChoose })`, box("max-w-xl", {}, k.table({ columns: [{ key: "name", label: "Name", width: "2fr" }, { key: "type", label: "Kind" }, { key: "strike", label: "Strike", end: true }, { key: "speed", label: "Speed", end: true }], rows, sort, onSort: (s) => (S.sort = s), chosen: S.row, onChoose: (id) => (S.row = id) })))];
+      const rows = [["Service revolver", "Pistol", 46, 78], ["Drum gun", "Long gun", 34, 90], ["Watch baton", "Club", 54, 58], ["Pipefitter's spanner", "Club", 68, 36], ["Boat hook", "Pole", 60, 32]].map(([name, type, damage, speed]) => ({ id: name, name, type, damage, speed })).sort((a, b) => (a[sort.key] > b[sort.key] ? 1 : -1) * (sort.down ? -1 : 1));
+      return [part("Table", `table({ columns: [{ key, label, end }], rows, sort, onSort, chosen, onChoose })`, box("max-w-xl", {}, k.table({ columns: [{ key: "name", label: "Name", width: "2fr" }, { key: "type", label: "Kind" }, { key: "damage", label: "Damage", end: true }, { key: "speed", label: "Speed", end: true }], rows, sort, onSort: (s) => (S.sort = s), chosen: S.row, onChoose: (id) => (S.row = id) })))];
     },
     Controls: () => [
       part("Keys", `key("Shift")`, line(["W", "A", "S", "D", "Shift", "Space", "Esc", "←", "↑", "→", "↓", "F1"].map((n) => box("", { key: n }, k.key(n))))),
@@ -239,17 +243,17 @@
 
   // ------------------------------------------------------------- parts of pages
   const ITEMS = {
-    dagger: ["Gilt dagger", "Blade, one hand", "weapon", [["Strike", 46], ["Speed", 78], ["Reach", 22]]],
-    dirk: ["Boot dirk", "Blade, one hand", "weapon", [["Strike", 34, -12], ["Speed", 90, 12], ["Reach", 14, -8]]],
+    revolver: ["Service revolver", "Pistol, one hand", "weapon", [["Damage", 46], ["Speed", 78], ["Range", 22]]],
+    drumgun: ["Drum gun", "Long gun, both hands", "weapon", [["Damage", 34, -12], ["Speed", 90, 12], ["Range", 14, -8]]],
     vest: ["Plated vest", "Body", "armour", [["Blades", 30, 16], ["Blows", 22, 2], ["Burns", 8, 2]]],
     cap: ["Steel cap", "Head", "armour", [["Blades", 12]]],
     cloche: ["Cloche hat", "Hat", "clothing", [["Front", 1], ["Manner", 1, 1]]],
     vial: ["Draught of Swords", "To use", "use", []],
   };
   const card = (id) => k.itemcard({ name: ITEMS[id][0], type: ITEMS[id][1], kind: ITEMS[id][2], rows: ITEMS[id][3].map(([label, value, diff]) => ({ label, value, diff })) });
-  const PLACES = { hand: ["Hand", "weapon", "dagger"], head: ["Head", "armour", "cap"], body: ["Body", "armour", "vest"], hat: ["Hat", "clothing", "cloche"], pocket: ["Pocket", "use", "vial"] };
+  const PLACES = { hand: ["Hand", "weapon", "pistol"], head: ["Head", "armour", "helmet"], body: ["Body", "armour", "cuirass"], hat: ["Hat", "clothing", "hat"], pocket: ["Pocket", "use", "pocket"] };
   function dragging() {
-    const held = (S.held ||= { hand: "dagger", 0: "dirk", 1: "vest", 2: "cap", 3: "cloche", 4: "vial" }), moving = k.carried?.id;
+    const held = (S.held ||= { hand: "revolver", 0: "drumgun", 1: "vest", 2: "cap", 3: "cloche", 4: "vial" }), moving = k.carried?.id;
     const fits = (id, place) => !(place in PLACES) || PLACES[place][1] === ITEMS[id][2];
     const at = (id) => Object.keys(held).find((p) => held[p] === id);
     function drop(to, { id }) {
@@ -263,14 +267,14 @@
     const one = (place, extra = {}) => {
       const id = held[place], it = id && ITEMS[id];
       return k.slot({
-        key: place, place, size: "lg", thing: id, kind: it?.[2], label: it?.[0] || PLACES[place]?.[0] || "Empty", focus: true, lifted: moving && id === moving, over: k.carried?.over === place, tip: it && !moving ? () => card(id) : undefined,
+        key: place, place, size: "lg", thing: id, kind: it?.[2] || PLACES[place]?.[1], label: it?.[0] || PLACES[place]?.[0] || "Empty", focus: true, lifted: moving && id === moving, over: k.carried?.over === place, tip: it && !moving ? () => card(id) : undefined,
         state: moving && id !== moving ? (fits(moving, place) ? (place in PLACES || k.carried.over === place ? "allowed" : undefined) : "invalid") : undefined, drag: id ? k.carry({ id, thing: id, kind: it[2], size: "lg", drop }) : undefined, ...extra,
       });
     };
     return box("flex flex-wrap gap-8", {}, box("flex flex-wrap gap-4", {}, Object.entries(PLACES).map(([p, [name, , empty]]) => box("gap-2 items-center", { key: p }, one(p, { empty }), text(name, "text-sm text-dim")))), box("grid grid-cols-[76_76_76_76] gap-1.5", {}, Array.from({ length: 8 }, (_, i) => one(String(i)))));
   }
   /** An icon on its grid, large, with the live area and the middle marked. */
-  const keyline = (name, grid) =>
+  const keyline = (name, grid, empty) =>
     box("size-[192] shrink-0", { key: name, draw(P, x, y, w, h, look) {
       const live = grid === 24 ? 2 : 4, u = w / grid, thin = look.paint("info-2/45"), strong = look.paint("info-3/90");
       P.box(x, y, w, h, look.paint("ink-1"));
@@ -279,6 +283,7 @@
         P.box(x, y + i * u, w, 1, thin);
       }
       if (grid === 24) P.glyph(name, x, y, w, look.paint("bone-3"));
+      else if (empty) P.mark(name, x, y, w, look.paint("bone-3"));
       else P.thing(name, x, y, w);
       P.box(x + live * u, y + live * u, w - 2 * live * u, h - 2 * live * u, null, { edge: 1.5, line: strong });
       P.box(x + w / 2, y, 1, h, look.paint("red-3/90"));

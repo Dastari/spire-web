@@ -66,10 +66,13 @@ tram, or if a stretch of its line has no rails.
 
 *Character* shows what she wears and carries, over the street she stands in.
 Choose a place to see what fits it, or drag things about. Weapons give combat
-numbers, armour gives defence and clothing gives social skills. The numbers are
-placeholders and nothing in the game reads them yet. The hand lamp is the one
-thing that works: it lights when it is in the other hand. The figure in the
-street does not change with the clothes.
+numbers, armour gives defence and clothing gives social skills; nothing in the
+game reads the numbers yet. The figure in the street does not change with the
+clothes.
+
+Everything there is to wear or carry is listed in `site/js/items.js`. For now
+that is one hand lamp, which lights when it is in the other hand. The checks
+bring made-up things of their own, from `tests/items.js`.
 
 ## Interface kit
 
@@ -92,7 +95,7 @@ ui.show(() =>
 | File | What it does |
 | --- | --- |
 | `theme.js` | Colours, type sizes, spacing, radii, shadows, motion. Written by `pipeline/ui.py` |
-| `icons.js` | The icons, drawn as paths on a 24 grid, and the item pictures |
+| `icons.js` | The icons, the marks of empty slots and the item pictures, all as paths |
 | `paint.js` | Everything on screen as one instanced draw: boxes, letters, icons |
 | `layout.js` | Classes in the manner of Tailwind, and flex, grid, wrap and scroll |
 | `ui.js` | What is under the pointer, focus, keys, controller, touch, drag, layers |

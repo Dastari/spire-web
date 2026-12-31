@@ -124,9 +124,9 @@ const parts = {
     await press("ArrowRight", "ArrowRight", "ArrowRight");
     check("tabs by key, past the disabled one", (await get("tab1")) === "Map");
     await go("Table");
-    await click("Strike");
+    await click("Damage");
     await click("Boat hook", "row");
-    check("a table sorts and chooses", (await get("sort")).key === "strike" && (await get("row")) === "Boat hook");
+    check("a table sorts and chooses", (await get("sort")).key === "damage" && (await get("row")) === "Boat hook");
     await end("lists");
   },
   async choices() {
@@ -177,13 +177,13 @@ const parts = {
     await page.mouse.move(s.x, s.y);
     await wait(700);
     await shot("tip");
-    check("notices and tips show", /Reach/.test(await page.evaluate(() => ui.words())));
+    check("notices and tips show", /Range/.test(await page.evaluate(() => ui.words())));
     await end("choices");
   },
   async drag() {
     const { page, at, wait, go, get, shot, end } = await guide({ viewport: { width: 1280, height: 900 } });
     await go("Slots");
-    await at("Gilt dagger");
+    await at("Service revolver");
     const place = (id) => page.evaluate((id) => {
       const n = ui.all().find((n) => String(n.p.place) === id);
       return { x: n.ax + n.w / 2, y: n.ay + n.h / 2 };
@@ -200,9 +200,9 @@ const parts = {
       await wait(80);
     };
     await drag("0", "hand", "drag");
-    check("two things change places", (await get("held")).hand === "dirk" && (await get("held"))[0] === "dagger");
+    check("two things change places", (await get("held")).hand === "drumgun" && (await get("held"))[0] === "revolver");
     await drag("1", "hand", "drag-bad");
-    check("what does not fit goes back", (await get("held")).hand === "dirk");
+    check("what does not fit goes back", (await get("held")).hand === "drumgun");
     await drag("1", "7");
     await drag("hand", "6");
     check("anything goes on a free slot", (await get("held"))[7] === "vest" && !(await get("held")).hand);
@@ -250,6 +250,14 @@ const parts = {
       check(`all pages fit ${width} px`, !wide.length, wide.join(" | "));
       await end(`${width} px`);
     }
+    // Only what is in the window gets drawn, so once in a window that holds all of it.
+    const { page, go, end } = await guide({ viewport: { width: 1200, height: 5200 } }), cut = [];
+    for (const name of await page.evaluate(() => guide.pages)) {
+      await go(name);
+      if (await page.evaluate(() => Math.max(...ui.all().map((n) => n.ay + n.h)) > innerHeight)) cut.push(name);
+    }
+    check("all pages are drawn to the end", !cut.length, cut.join(", "));
+    await end("whole pages");
   },
 };
 (async () => {

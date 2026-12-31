@@ -12,8 +12,8 @@ const kit = (() => {
   // ------------------------------------------------------------- pictures
   const icon = (name, size = "md", cls = "", turn = 0) =>
     box(cx(typeof size === "number" ? `size-[${size}]` : `size-icon-${size}`, "shrink-0", cls), { draw: (P, x, y, w, h, look) => P.glyph(name, x, y, w, look.color, turn) });
-  const thing = (name, size = 48, flat = false, cls = "") =>
-    box(cx(`size-[${size}] shrink-0`, cls), { draw: (P, x, y, w, h, look) => P.thing(name, x, y, w, flat ? look.color : null) });
+  const thing = (name, size = 48, cls = "") => box(cx(`size-[${size}] shrink-0`, cls), { draw: (P, x, y, w) => P.thing(name, x, y, w) });
+  const mark = (name, size = 48, cls = "") => box(cx(`size-[${size}] shrink-0`, cls), { draw: (P, x, y, w, h, look) => P.mark(name, x, y, w, look.color) });
   const spinner = (size = 20, cls = "") =>
     box(cx(`size-[${size}] shrink-0`, cls), { draw: (P, x, y, w, h, look) => P.arc(x, y, w, max(2, w / 9), (look.spin() * 1.2) % 1, 0.28, look.color, [...look.color.slice(0, 3), 0.22]) });
 
@@ -423,12 +423,12 @@ const kit = (() => {
   const slotEdge = { allowed: "border-2 border-success-3", invalid: "border-2 border-error-3" };
   /**
    * A place for a thing. state: allowed, invalid, locked. Marks: count, wear,
-   * hint, worn, fresh, cool. `empty` is the outline of what belongs here.
+   * hint, worn, fresh, cool. `empty` is the mark of what belongs here.
    */
   function slot({ thing: what, kind, size = "md", state, on, worn, fresh, count: n, wear, hint, cool, empty, over, lifted, label, disabled, cls, onPress, fill, ...p }) {
-    const px = THEME.slot[size], locked = state === "locked", part = what ? 0.8 : 0.6, control = !!(onPress || p.drag || p.focus);
+    const px = THEME.slot[size], locked = state === "locked", part = what ? 0.8 : 0.66, control = !!(onPress || p.drag || p.focus);
     const ground = state === "allowed" ? "bg-success-1/60" : state === "invalid" ? "bg-error-1/60" : what ? "bg-ink-2" : "bg-ink-1";
-    const mark = (cls_, name) => box(cx("absolute top-[5] right-[5] size-4 rounded-full text-black items-center justify-center", cls_), {}, icon(name, 11));
+    const sign = (cls_, name) => box(cx("absolute top-[5] right-[5] size-4 rounded-full text-black items-center justify-center", cls_), {}, icon(name, 11));
     return box(cx(fill ? "w-full aspect-square" : `size-[${px}]`, "shrink-0 rounded-lg off:opacity-35", ground, state === "barred" && "opacity-30", cls), {
       role: "slot", label, on, disabled: disabled || locked, ...p, onPress,
       draw(P, x, y, w, h, look) {
@@ -436,15 +436,22 @@ const kit = (() => {
         if (what && !lifted) {
           const c = look.paint(kind ? "kind-" + kind : "ink-5"), a = kind ? 1 : 0.6;
           P.glow(x, y, w, h, r, [c[0], c[1], c[2], (0.82 + 0.18 * lit) * a], [c[0], c[1], c[2], (0.16 + 0.14 * lit) * a], [0.5, 1.1, 1.05, 1.05]);
-        } else if (lit) P.box(x, y, w, h, look.paint("bone-3/6"), { r });
+        } else {
+          // Empty: only a breath of the colour of its kind.
+          if (kind) {
+            const c = look.paint("kind-" + kind);
+            P.glow(x, y, w, h, r, [c[0], c[1], c[2], 0.26 + 0.2 * lit], [c[0], c[1], c[2], 0.02], [0.5, 1.15, 1.05, 0.95]);
+          }
+          if (lit) P.box(x, y, w, h, look.paint("bone-3/6"), { r });
+        }
         // Light from above, as on everything she carries.
         P.box(x + 1, y + 1, w - 2, h * 0.45, [1, 1, 1, what ? 0.07 : 0.025], { to: [1, 1, 1, 0], r: [r - 1, r - 1, 0, 0] });
       },
     },
       box("absolute inset-0 items-center justify-center", {}, box("hover:scale-106 active:scale-96 duration-base", {},
         locked ? icon("lock", max(16, round(px * 0.3)), "text-ink-7")
-          : what ? box(cx("w-full items-center justify-center", lifted && "opacity-20"), { }, picture(what, px, part, false, fill))
-            : empty && box("text-bone-3 opacity-14", {}, picture(empty, px, part, true, fill)))),
+          : what ? box(cx("w-full items-center justify-center", lifted && "opacity-20"), { }, picture(what, px, part, fill))
+            : empty && box(state === "allowed" ? "text-success-4" : state === "invalid" ? "text-error-4" : "text-bone-3 opacity-55 hover:opacity-85 on:opacity-85", {}, picture(empty, px, part, fill, true)))),
       cool > 0 && box("absolute inset-0", { draw: (P, x, y, w, h) => P.pie(x, y, w, h, 6, cool, [0, 0, 0, 0.68]) }),
       hint && text(hint, "absolute left-[7] top-[5] text-xs font-medium leading-none text-bone-2 text-shadow"),
       n !== undefined && text(n, "absolute right-[7] bottom-[6] text-sm font-bold leading-none tabular text-shadow"),
@@ -452,19 +459,19 @@ const kit = (() => {
         P.box(x, y, w, h, [0, 0, 0, 0.6], { r: 1 });
         P.box(x, y, max(2, w * wear), h, look.paint("tone-solid"), { r: 1 });
       } }),
-      state === "invalid" ? mark("bg-error-3", "close") : state === "allowed" && what ? mark("bg-success-3", "check") : worn ? mark("bg-bone-3", "check") : fresh && box("absolute top-[7] right-[7] size-2 rounded-full bg-brass-3"),
+      state === "invalid" ? sign("bg-error-3", "close") : state === "allowed" && what ? sign("bg-success-3", "check") : worn ? sign("bg-bone-3", "check") : fresh && box("absolute top-[7] right-[7] size-2 rounded-full bg-brass-3"),
       box(cx("absolute inset-0 rounded-lg", slotEdge[state] || cx("border border-line on:border-2 on:border-bone-3", control && "hover:border-bone-1 on:hover:border-bone-3"), over && "border-[3]")));
   }
   /** The picture of a slot follows the size the slot really has. */
-  const picture = (name, px, part, flat, fill) =>
+  const picture = (name, px, part, fill, empty) =>
     fill
       ? box(`size-[${round(px * part)}]`, { draw(P, x, y, w, h, look) {
         let n = look.memo.node;
         while (n && n.p.role !== "slot") n = n.parent;
         const s = n ? n.w * part : w;
-        P.thing(name, x + (w - s) / 2, y + (h - s) / 2, s, flat ? look.color : null);
+        P[empty ? "mark" : "thing"](name, x + (w - s) / 2, y + (h - s) / 2, s, look.color);
       } })
-      : thing(name, round(px * part), flat);
+      : (empty ? mark : thing)(name, round(px * part));
   const slots = nest(({ size = "md", cols, gap = "1.5", kids }) =>
     box(cx(cols ? `grid grid-cols-${cols}` : `grid grid-cols-[fill_${THEME.slot[size]}]`, `gap-${gap}`), {}, kids));
 
@@ -642,7 +649,7 @@ const kit = (() => {
     } });
 
   return {
-    icon, thing, spinner, button, group, link, field, input, number, select, autocomplete, menuList, dropdown, context, checkbox, radio, radios, toggle, knob, segmented, stepper, slider,
+    icon, thing, mark, spinner, button, group, link, field, input, number, select, autocomplete, menuList, dropdown, context, checkbox, radio, radios, toggle, knob, segmented, stepper, slider,
     tabs, heading, title, rule, row, card, fold, crumbs, table, badge, count, tag, bar, pips, dial, skeleton, stat, signed: SIGNED, dialog, drawer, popover, alert, toast, toasts,
     slot, slots, carry, carrying, get carried() { return carried; }, itemcard, key, pad, prompt, mouse, gamepad, options: optionsOf,
   };
