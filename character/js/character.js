@@ -127,11 +127,12 @@ const SABLE = [[0, 1.5655, 0.142, 0.0065, 0, -0.93, -0.18], [0.01, 1.5665, 0.139
 const face = (o) => ({ ...each(FACE, 0), ...o }), modes = (...m) => Array.from({ length: MODES }, (_, i) => m[i] || 0);
 export const PEOPLE = {
   Sable: {
+    melanin: 0.025,
     // fitted to the picture by pipeline/facefit.py: jaw, chin, lips
     sculpt: SABLE, earSet: { low: [-6, -2.5, 11], high: [-2.5, 0, 3], lobe: 0.45 }, legs: 1.1, foot: 1.7, shoulders: 0.2, mouth: { border: 1, philtrum: 0.75, corners: 0.9 },
-    oiliness: 0.72, lipMoist: 0.75, air: 34, cleft: 0.6, lidfold: 1, age: 0.32, wrinkles: 0.4, sun: 0, greying: 0, sagging: 0.3, lines: { ...each(LINES, 0), forehead: 0.13, frown: 0.17, "nose to mouth": 0.16, "crow's feet": -0.1, hands: 0.26, forearms: 0.2 }, circles: 0.04, blushAt: { ...each(BLUSH_REGIONS, 0), cheeks: 0.16, nose: 0.1, ears: 0.05 },
+    oiliness: 0.5, lipMoist: 0.6, air: 16, cleft: 0.6, lidfold: 1, age: 0.32, wrinkles: 0.4, sun: 0, greying: 0, sagging: 0.3, lines: { ...each(LINES, 0), forehead: 0.13, frown: 0.17, "nose to mouth": 0.16, "crow's feet": -0.1, hands: 0.26, forearms: 0.2 }, circles: 0.04, blushAt: { ...each(BLUSH_REGIONS, 0), cheeks: 0.16, nose: 0.1, ears: 0.05 },
     brow: { density: 1.9, thickness: 7.4, hair: 0.62, stray: 0.02, brushed: 0.3 }, eyes: { left: "Dark hazel", rim: 0.5, bloodshot: 0.05, lid: 0.3 }, face: { "eye size": 0.8, "eye width": 0.8, "eye open": 0.3, "ear size": -0.75, "ear out": -0.35, "lip fullness": -0.3 },
-    makeup: { cheek: 0.26, cheekColour: [0.7, 0.23, 0.15], lip: 0.85, lipShine: 0.8, lipColour: [0.31, 0.052, 0.036], shadow: 0.62, shadowColour: [0.115, 0.055, 0.038], liner: 0.62, mascara: 0.8, brow: 0.7 },
+    makeup: { cheek: 0.2, cheekColour: [0.66, 0.2, 0.17], lip: 0.85, lipShine: 0.6, lipColour: [0.25, 0.034, 0.042], shadow: 0.62, shadowColour: [0.115, 0.055, 0.038], liner: 0.62, mascara: 0.8, brow: 0.7 },
   },
   1: { seed: 21, melanin: 0.0055, eu: 0.45, blood: 0.0128, carotene: 0.2, oiliness: 0.4, age: 0.25, freckles: 0.75, hairMelanin: 0.42, hairRed: 0.85, veins: 0.7, circles: 0.35, eyes: { left: "Green", rim: 0.6, flecks: 0.4 }, average: 0.75, modes: modes(0.5, -0.6, 0.4, 0.3, -0.5, 0.2), face: face({ "nose length": -0.4, "lip fullness": 0.2 }), moles: 0.25 },
   2: { seed: 33, melanin: 0.011, eu: 0.65, blood: 0.0122, carotene: 0.25, age: 0.72, wrinkles: 0.6, freckles: 0.15, sunspots: 0.45, hairMelanin: 0.3, hairRed: 0.3, grey: 0.7, eyes: { left: "Blue", rim: 0.5, ageRing: 0.4, yellowing: 0.25 }, average: 0.8, modes: modes(-0.7, 0.5, 0.2, -0.6, 0.4, -0.3, 0.3), face: face({ "cheeks": -0.3 }), moles: 0.3 },

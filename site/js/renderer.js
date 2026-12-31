@@ -88,6 +88,7 @@ async function createRenderer(canvas, report = () => {}) {
     cable: program(cableVertex, cableFragment),
     cloth: program(clothVertex, clothFragment),
     bulb: program(bulbVertex, bulbFragment),
+    halo: program(haloVertex, haloFragment),
     dial: program(dialVertex, dialFragment),
     steam: program(steamVertex, steamFragment),
     lamp: program(lampVertex, lampFragment),
@@ -827,6 +828,7 @@ async function createRenderer(canvas, report = () => {}) {
   const STUDIO = [[-2.6, -1.9, 2.5, 12, [17, 13, 8.8]], [1.9, 1.7, 2.7, 12, [7, 8.6, 11]]];
   function drawWalker(f, frame, scene, dt, time, cam) {
     if (sable) {
+      sable.look(f.gaze || "around");
       const on = f.dressed ? JSON.stringify(f.dressed) : wearing;
       if (on !== wearing) sable.wear(JSON.parse((wearing = on)));
       // From above, how far away she would be to look as small through her own lens.
@@ -947,10 +949,10 @@ async function createRenderer(canvas, report = () => {}) {
       gl.disable(gl.BLEND);
     };
     if (f.ghost) {
-      // Through her own eyes: her hands, once they have something to do.
+      // Through her own eyes: what she sees of herself.
       gl.disable(gl.BLEND);
       gl.enable(gl.DEPTH_TEST);
-      if (arms?.up && sable) sable.draw({ block, own: true });
+      if (sable) sable.draw({ block, own: true });
       if (arms?.up) carried();
       return;
     }
@@ -1682,6 +1684,26 @@ async function createRenderer(canvas, report = () => {}) {
       lampGrid.has(key) ? lampGrid.get(key).push(b) : lampGrid.set(key, [b]);
     }
   }
+  const HALOS = small ? 60 : 160,
+    halos = instances([4, 3], new Float32Array(HALOS * 7), gl.DYNAMIC_DRAW);
+  /** The lamps whose glow in the mist is worth drawing, the strongest first. */
+  function shining(cam, time) {
+    const all = [], [x, y, z] = cam.eye, [ax, ay, az] = cam.ahead;
+    for (const b of burners) {
+      const dx = b.at[0] - x, dy = b.at[1] - y, dz = b.at[2] - z, deep = dx * ax + dy * ay + dz * az;
+      if (deep < -1 || deep > 110) continue;
+      const k = b.power / (9 + dx * dx + dy * dy + dz * dz);
+      if (k > 0.004) all.push([k, b]);
+    }
+    all.sort((a, b) => b[0] - a[0]);
+    const n = Math.min(HALOS, all.length);
+    for (let i = 0; i < n; i++) {
+      const b = all[i][1], on = (options.shafts ? 1 - trust(b) : 1) * (b.temper === undefined ? 1 : temper(b.temper, time));
+      halos.data.set([...b.at, Math.min(2.4, b.reach * 0.5), b.hue[0] * on, b.hue[1] * on, b.hue[2] * on], i * 7);
+    }
+    upload(halos);
+    return n;
+  }
   /** How far a lamp's picture may be relied on, 0 to 1. */
   function trust(lamp) {
     const s = slots.find((s) => s.lamp === lamp);
@@ -2172,7 +2194,7 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.shades, shades, ARRAY);
     gl.uniform4fv(u.lampAt, beamsAt);
     gl.uniform3fv(u.lampHue, beamsHue);
-    gl.uniform1f(u.shafts, options.shafts ? 0.03 : 0);
+    gl.uniform1f(u.shafts, options.shafts ? 0.036 : 0);
     gl.uniform1i(u.steps, options.shafts > 1 ? 7 : 4);
     const f = v.figure,
       here = [f?.x ?? 0, f?.y ?? 0, f?.z ?? 0, f && !f.ghost ? 1 : 0];
@@ -2202,6 +2224,21 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.still, scene.depths);
     gl.uniform4fv(u.body, here);
     screen();
+
+    if (options.fog && !ortho) {
+      const n = shining(cam, time);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      u = programs.halo();
+      unit = 0;
+      bind(u.depths, frame.depths);
+      bind(u.noises, noises, VOLUME);
+      gl.uniform1f(u.strength, 0.0036);
+      gl.bindVertexArray(halos.vao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+      gl.disable(gl.BLEND);
+      gl.bindVertexArray(blank);
+    }
 
     // ---------------------------------------------- lens
     let source = targets.hdr;
@@ -2325,7 +2362,14 @@ async function createRenderer(canvas, report = () => {}) {
     late = early = 0;
     slow = 16.7;
     stale = true;
-    if (!small) sable?.detail(on ? "full" : "street").catch((e) => console.warn("Not in full:", e));
+    if (!small) sable?.detail(on || beside ? "full" : "street").catch((e) => console.warn("Not in full:", e));
+  };
+  /** The free camera is so close to her that all of it can be seen. */
+  let beside = false;
+  draw.beside = (on) => {
+    if (on === beside) return;
+    beside = on;
+    if (!small && !sitting) sable?.detail(on ? "full" : "street").catch((e) => console.warn("Not in full:", e));
   };
   /** Make ready what she needs close up: some seconds of work with short waits in it. */
   draw.prepare = () => !small && sable?.prepare().catch((e) => console.warn("Not in full:", e));
@@ -2341,6 +2385,9 @@ async function createRenderer(canvas, report = () => {}) {
   /** Settles when Sable is in the picture, or will not be. */
   draw.herself = herself;
   draw.sable = () => sable;
+  /** Degrees round her, and how much she has run. Her skin shows both. */
+  draw.weather = (o) => sable?.weather(o);
+  draw.steam = district.steam;
   draw.gl = gl;
   draw.clearance = clearance;
   draw.filled = filled;

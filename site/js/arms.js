@@ -13,7 +13,7 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     now = null, // what the gun answered last
     owned = false, // it is among what she wears
     want = false, // it should be in her hand
-    aim = null, // where she faces with it: { yaw, pitch, ready: not raised yet, own: her eyes, when we look through them }
+    aim = null, // where she faces with it: { yaw, pitch, ready: not raised yet, own: tells where her eyes are, when we look through them }
     trigger = false,
     pulled = false,
     raised = 0, // seconds since she raised it
@@ -133,6 +133,12 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
   const HIP = { out: 0.2, ahead: -0.045, up: 0.02, lean: 0.12, flare: 0.1 }; // metres from the middle of her hips to the middle of the gun
 
   // ---------------------------------------------------------------- each step
+  /** Through her own eyes, looking steeply: her body is in the way below, and
+   * above her arm runs out. The gun moves on ahead, or comes nearer. */
+  function clear(eye, { yaw, pitch, ready }) {
+    const s = Math.sin(pitch), c = Math.cos(pitch), on = ready ? Math.max(0, -s) * 0.16 : 0, in_ = Math.max(0, s) * (ready ? 0.1 : 0.16);
+    return [eye[0] + Math.sin(yaw) * (on - in_ * c), eye[1] + Math.cos(yaw) * (on - in_ * c), eye[2] - in_ * s];
+  }
   // The gun was made to be seen past her own eyes. From outside she works lower, before her chest.
   const STREET = { "one ready": { at: [0.33, -0.31, 0.1], turn: [4, 8, 5] }, "two ready": { at: [0.31, -0.33, 0.07], turn: [-4, 10, 7] }, "stock ready": { at: [0.27, -0.3, 0.115], turn: [-12, 8, 6] } };
   let stances = {};
@@ -153,6 +159,7 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     const pull = trigger && raised > 0.16;
     if (pull !== pulled) (pulled = pull) ? h.press() : h.release();
     h.pace = me.speed < 0.15 ? 0 : me.speed < 2.6 ? 1 : 2;
+    h.stride = me.stride;
     h.hold = lamp ? "one" : h.asked || "one";
     // ---- how the gun is held: raised, up for a clip, or hanging
     const up = aim || h.cycle || (h.busy && !h.clip.c.holster);
@@ -160,7 +167,7 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     const eyes = rig.spot(joint("Head"));
     const want_ = [eyes[0] * 0.5, eyes[1] + 0.085, eyes[2] + 0.075 + off.eyes];
     lens = lens.map((v, i) => mix(v, want_[i], near(dt, i === 2 ? 9 : 14)));
-    const eye = aim?.own ? aim.own : M.point(house, lens), facing = aim ? aim.yaw : me.yaw + (me.turn || 0);
+    const eye = aim?.own ? clear(aim.own(), aim) : M.point(house, lens), facing = aim ? aim.yaw : me.yaw + (me.turn || 0);
     now = gun.step(dt, {
       eye, yaw: Math.PI / 2 - facing, pitch: aim ? aim.pitch : 0, floor: me.ground, hip: M.mul(house, hip()),
       carry: [M.mul(house, hanging(me.slack ?? 1)), loose * loose * (3 - 2 * loose)],
@@ -287,14 +294,15 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     trace,
     /** For the renderer, once her body has taken the pose: where her real wrists
      * came out in the world, { at, turn: row by row }, and her eyes in her own
-     * directions. Her arms are not as long as the skeleton's. */
+     * directions. Her arms are not as long as the skeleton's. The gun goes where
+     * her hand is, but through her own eyes it stays with the picture. */
     settle(wrists, eyes) {
       if (!now) return;
       const home = M.back(place());
       for (const side of ["left", "right"]) off[side] = V.sub(M.point(home, wrists[side].at), rig.spot(joint("hand_" + side[0])));
       if (eyes) off.eyes = mix(off.eyes, eyes[2] - rig.spot(joint("Head"))[2] - 0.075, 0.1);
       const { at, turn: t } = wrists.right;
-      if (gun.gun.drawn) gun.settle(M.mul([t[0], t[3], t[6], 0, t[1], t[4], t[7], 0, t[2], t[5], t[8], 0, ...at, 1], M.back(turnOnly(HOME.hand_r))), arms.right * (1 - gun.away));
+      if (gun.gun.drawn && !aim?.own) gun.settle(M.mul([t[0], t[3], t[6], 0, t[1], t[4], t[7], 0, t[2], t[5], t[8], 0, ...at, 1], M.back(turnOnly(HOME.hand_r))), arms.right * (1 - gun.away));
     },
     /** What the renderer has to draw, or null. */
     get shown() { return now && { gun, flash: now.flash, glow: glow > 0.01 && { at: V.mad(now.muzzle, now.way, 0.3), hue: [0.83 * glow, 0.43 * glow, 0.16 * glow] }, spark, up: gun.gun.drawn || !!gun.gun.clip }; },

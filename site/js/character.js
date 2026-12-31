@@ -126,6 +126,7 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     choosing = null, // the place whose spares are out
     trying = null, // [place, id] that is being looked at
     grip = 0, // her facing when the hand took hold
+    slid = [0, 0], // and where the camera was
     from = 0, // where the camera stands, seen from her
     shot = null; // how she stands in the picture, easing towards where she should
   // She has weight. A hand on her pulls like a spring, a stick pushes, and
@@ -160,11 +161,42 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     return { wide: tab === "Character" ? [0.5, 0.445, 0.72] : [(490 + w - 330) / 2 / w, 0.445, 0.72], side: [0.2, 0.52, 0.8], tall: [0.5, 0.235, 0.32] }[shape()];
   }
   const SHY = 0.3, // kept from walls
-    FAR = 4.4;
+    FAR = 4.4,
+    TALL = 1.89, // with heels and hair
+    NEAREST = 0.3; // metres of her from the top of the screen to the bottom, when nearest
+  // How much nearer the camera has come, and what of her that moves away from
+  // where she stood: parts of the screen.
+  const near = { by: 1, x: 0, y: 0 };
+  let bare = false; // so near that the columns are in the way
+  /** Where her middle belongs, and her height. */
+  function aimed() {
+    const [x, y, tall] = frame(), k = near.by - 1, [w, h] = ui.size;
+    // Never so far that nothing of her is left.
+    const across = ((0.3 / TALL) * tall * k * h) / w + Math.min(0.06, k * 0.05), along = 0.5 * tall * k + Math.min(0.22, k * 0.15);
+    near.x = Math.max(-across, Math.min(across, near.x));
+    near.y = Math.max(-along, Math.min(along, near.y));
+    return [x + near.x, y + near.y, tall * near.by];
+  }
+  /** Come nearer, and keep what is at that point of the screen where it is. Without one: her face. */
+  function closer(by, to) {
+    const base = frame(), [x, y, tall] = aimed(), [w, h] = ui.size, half = ((0.17 / TALL) * tall * h) / w,
+      // Beside her the nearest of her counts.
+      px = Math.max(x - half, Math.min(x + half, to ? to[0] / w : base[0])),
+      py = Math.max(y - tall / 2, Math.min(y + tall / 2, to ? to[1] / h : near.by < 1.3 ? y - (0.66 / TALL) * tall : 0.45)),
+      was = near.by;
+    near.by = Math.max(1, Math.min(TALL / NEAREST / base[2], was * by));
+    near.x = px - ((px - x) * near.by) / was - base[0];
+    near.y = py - ((py - y) * near.by) / was - base[1];
+    aimed();
+    if (bare !== (bare = near.by > 1.7)) ui.update();
+  }
   const free = (yaw) => wall(me.x, me.y, me.z + 1.1, -Math.sin(yaw), -Math.cos(yaw), 0, FAR + SHY) - SHY;
   /** The camera while the screen is open. It stands in front of her and stays there; she turns. */
   function look(dt) {
-    const want = frame();
+    const pull = input.holding.has(7) - input.holding.has(6);
+    if (pull) closer(Math.exp(pull * dt * 1.7));
+    if (input.look.y) near.y -= input.look.y * dt * 0.9;
+    const want = aimed();
     if (!shot) {
       // Straight ahead of her, or as near to that as there is room.
       from = me.yaw + Math.PI + ([0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3].find((a) => free(me.yaw + Math.PI + a) >= FAR - 0.1) ?? 0);
@@ -178,7 +210,7 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     shot.far = far < shot.far ? far : shot.far + (far - shot.far) * k;
     const [x, y, tall] = shot.at,
       Z = shot.far,
-      zoom = (2 * tall * Z) / 1.89, // with heels and hair
+      zoom = (2 * tall * Z) / TALL,
       s = Math.sin(yaw), c = Math.cos(yaw),
       side = ((2 * x - 1) * Z * innerWidth) / innerHeight / zoom,
       // To stand high in the picture she needs a low camera. It never goes
@@ -296,12 +328,28 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     const side = (w >= 1400 ? 314 : 232) + 240, reach = tab === "Character" ? [side, side] : [498, 290],
       fade = Math.round(Math.min(120, Math.max(30, w / 2 - side - 40)));
     const all = ["Weapons", ARMOUR && "Armour", "Clothing"].filter(Boolean);
+    const veil = cx("absolute inset-0 duration-slow", bare && "opacity-0");
     return box("absolute inset-0 enter-fade duration-base cursor-grab", {
       solid: true, scope: true, skip: true, label: "Sable Marrow", onBack: close, onTurn: page,
-      onKey: (e) => (e.code === "KeyQ" || e.code === "KeyE") && !e.repeat && (page(1), true),
-      drag: { wait: 4, start: () => (grip = turn.pull = me.yaw), move: (e) => (turn.pull = grip + e.dx * 0.009), end: () => (turn.pull = null) },
+      onKey: (e) => (bare && /^(Arrow|Tab|Enter)/.test(e.code) && (closer(0), false)) || ((e.code === "KeyQ" || e.code === "KeyE") && !e.repeat && (page(1), true)) || (/^(Equal|Minus|NumpadAdd|NumpadSubtract)$/.test(e.code) && (closer(/Equal|Add/.test(e.code) ? 1.3 : 1 / 1.3), true)),
+      onZoom(e) {
+        near.x += e.dx / w;
+        near.y += e.dy / h;
+        closer(e.by, [e.x, e.y]);
+      },
+      // Across turns her, up and down moves the camera along her. The right button moves it both ways.
+      drag: {
+        wait: 4, any: true,
+        start: (e) => ((grip = me.yaw), (slid = [near.x, near.y]), (turn.pull = e.button === 2 ? null : grip)),
+        move(e) {
+          if (e.button === 2) near.x = slid[0] + e.dx / w;
+          else turn.pull = grip + e.dx * 0.009 * near.by ** -0.4;
+          near.y = slid[1] + e.dy / h;
+        },
+        end: () => (turn.pull = null),
+      },
     },
-      wide ? [
+      wide ? [box(veil, { key: "all" },
         // Dark enough to read on as far as the columns reach, then gone before it reaches her.
         box("absolute inset-y-0 left-0 flex", { key: "l" }, box(`w-[${reach[0]}] from-black/90 to-black/60 angle-90`), box(`w-[${fade}] from-black/60 to-black/0 angle-90`)),
         box("absolute inset-y-0 right-0 flex", { key: "r" }, box(`w-[${fade}] from-black/0 to-black/60 angle-90`), box(`w-[${reach[1]}] from-black/60 to-black/90 angle-90`)),
@@ -313,8 +361,8 @@ function createCharacter({ input, me, wall, lamp, wears }) {
           : box(cx("absolute inset-0 flex justify-between px-8 pt-[76]", keys && room ? "pb-[72]" : "pb-8"), { key: "carried" },
             box("w-[466] h-full overflow-y-auto -ml-2 pl-2 pr-3", {}, bag()), box("w-[258]", {}, grid(all, false, "left"))),
         box(cx("absolute bottom-8 flex justify-center", tab === "Character" ? "inset-x-0" : "left-[490] right-[330]"), { key: "name" }, plate()),
-        keys && room && box("absolute left-8 bottom-5", { key: "tips" }, tips(input, tab === "Character" ? [["Del", 2, "Unequip"]] : [])),
-        box("absolute inset-x-0 top-5 flex justify-center", { key: "pages" }, tabs),
+        keys && room && box("absolute left-8 bottom-5", { key: "tips" }, tips(input, [tab === "Character" && ["Del", 2, "Unequip"], ["+", 7, "Closer"]].filter(Boolean))),
+        box("absolute inset-x-0 top-5 flex justify-center", { key: "pages" }, tabs)),
         box("absolute right-5 top-4", { key: "shut" }, shutter),
       ] : [
         box(form === "tall" ? "absolute inset-x-0 bottom-0 top-[42%] bg-ink-0/92 border-t" : "absolute inset-y-0 right-0 left-[40%] bg-ink-0/92 border-l", { key: "sheet", solid: true },
@@ -329,6 +377,8 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     open = false;
     choosing = trying = shot = turn.pull = null;
     turn.rate = me.spin = 0;
+    Object.assign(near, { by: 1, x: 0, y: 0 });
+    bare = false;
     ui.update();
   }
   return {

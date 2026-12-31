@@ -11,7 +11,8 @@
 //   onSteer   gets left, right, up, down first; true when it used it
 //   onKey     gets every key first; true when it used it
 //   onTurn    gets -1 or 1 from the shoulder buttons of a controller
-//   drag      { wait, start, move, end }; wait: pixels before a press is a drag
+//   drag      { wait, any, start, move, end }; wait: pixels before a press is a drag; any: with the right button too
+//   onZoom    gets the wheel where nothing scrolls, and two fingers: { by, x, y, dx, dy }, by: how much nearer
 //   onHover, onFocus, onContext (right button, or X on a controller), onOutside, onBack
 //   solid     lets nothing through to what lies below
 //   scope     keyboard and controller stay inside
@@ -730,6 +731,13 @@ const ui = (() => {
     e.stopImmediatePropagation();
     if (e.cancelable && e.type !== "pointermove") e.preventDefault();
   }
+  let pinch = null; // two fingers on a box that wants them: { memo, id, at: { id: [x, y] } }
+  function pinched(e) {
+    const [a, b] = Object.values(pinch.at), was = [hypot(a[0] - b[0], a[1] - b[1]), (a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    pinch.at[e.pointerId] = [e.clientX, e.clientY];
+    const [c, d] = Object.values(pinch.at), x = (c[0] + d[0]) / 2, y = (c[1] + d[1]) / 2;
+    if (alive(pinch.memo)) call(pinch.memo.node.p.onZoom, { by: max(20, hypot(c[0] - d[0], c[1] - d[1])) / max(20, was[0]), x, y, dx: x - was[1], dy: y - was[2] });
+  }
   const others = new Map(), captured = new Set(); // further fingers and what each holds, pointers that are ours
   function letGo(e, cancelled) {
     const memo = others.get(e.pointerId);
@@ -748,6 +756,16 @@ const ui = (() => {
       if (hand && hand.id !== e.pointerId) {
         const h = hitAt(e.clientX, e.clientY), n = h && upTo(h.n, isControl);
         if (h) take(e);
+        const both = h && !pinch && hand.touch && upTo(h.n, (k) => k.p.onZoom || k.p.solid);
+        if (both?.p.onZoom && hand.memo === both.memo) {
+          // The first finger lets go of what it held: from now on the two work together.
+          if (hand.dragging) call(both.p.drag?.end, { cancelled: true });
+          pinch = { memo: both.memo, at: { [hand.id]: [pointer.x, pointer.y], [e.pointerId]: [e.clientX, e.clientY] } };
+          hand = { id: hand.id };
+          pressed = null;
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
         if (!n || n.p.disabled || layers.length || n.p.edit || n.p.drag?.wait) return;
         others.set(e.pointerId, n.memo);
         canvas.setPointerCapture(e.pointerId);
@@ -777,15 +795,15 @@ const ui = (() => {
       if (e.pointerType === "touch") ui.onTouch?.();
       if (tipping) (tipping = null), (dirty = true);
       clearTimeout(hover.timer);
-      hand = { id: e.pointerId, x: e.clientX, y: e.clientY, touch: e.pointerType === "touch", since: performance.now(), scroller: upTo(h.n, (k) => k.s.scroll && reachOf(k) > 0)?.memo };
+      hand = { id: e.pointerId, button: e.button, x: e.clientX, y: e.clientY, touch: e.pointerType === "touch", since: performance.now(), scroller: upTo(h.n, (k) => k.s.scroll && reachOf(k) > 0)?.memo };
       if (h.bar && e.pointerType !== "touch") {
         const on = e.clientY >= h.thumb[0] && e.clientY < h.thumb[1];
         Object.assign(hand, { bar: h.n.memo, shape: h.bar, from: on ? h.n.memo.scroll : ((e.clientY - h.y0 - h.bar.tall / 2) / (h.bar.h - h.bar.tall)) * h.bar.long });
         h.n.memo.goal = h.n.memo.scroll = hand.from;
         return replace();
       }
-      if (e.button === 2) return;
       const n = upTo(h.n, isControl);
+      if (e.button === 2 && !n?.p.drag?.any) return;
       if (!n || n.p.disabled) return;
       hand.memo = pressed = n.memo;
       if (!n.p.skip) focus(n.memo, false);
@@ -805,6 +823,7 @@ const ui = (() => {
       if (n.p.drag && !n.p.drag.wait) startDrag(n, e);
     },
     pointermove(e) {
+      if (pinch?.at[e.pointerId]) return take(e), pinched(e);
       const other = others.get(e.pointerId)?.node;
       if (other) return take(e), call(other.p.drag?.move, local(e, other));
       if (hand && hand.id !== e.pointerId) return;
@@ -823,7 +842,7 @@ const ui = (() => {
         return replace();
       }
       if (hand.text !== undefined && n) return select(hand.text, letterAt(n, e.clientX, e.clientY));
-      if (hand.dragging) return call(n?.p.drag?.move, { ...local(e, n), dx, dy, startX: hand.x, startY: hand.y });
+      if (hand.dragging) return call(n?.p.drag?.move, { ...local(e, n), button: hand.button, dx, dy, startX: hand.x, startY: hand.y });
       if (hand.panning) {
         const m = hand.scroller, d = m.node.s.scroll === "y" ? was.y - e.clientY : was.x - e.clientX;
         m.goal = m.scroll = m.scroll + d;
@@ -846,6 +865,7 @@ const ui = (() => {
       } else if (n && pressed !== n.memo) (pressed = n.memo), (moved = true);
     },
     pointerup(e) {
+      if (pinch?.at[e.pointerId]) return take(e), (pinch = hand = null);
       if (letGo(e)) return;
       if (!hand || hand.id !== e.pointerId) return;
       take(e);
@@ -865,6 +885,7 @@ const ui = (() => {
       } else hover(e.clientX, e.clientY);
     },
     pointercancel(e) {
+      if (pinch?.at[e.pointerId]) return take(e), (pinch = hand = null);
       if (letGo(e, true)) return;
       if (!hand || hand.id !== e.pointerId) return;
       take(e);
@@ -896,6 +917,8 @@ const ui = (() => {
         moved = true;
         return;
       }
+      const n = upTo(h.n, (k) => k.p.onZoom || k.p.solid);
+      if (n?.p.onZoom && by) call(n.p.onZoom, { by: Math.exp(-clampTo(by, -300, 300) * 0.0022), x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
     },
     contextmenu(e) {
       const h = hitAt(e.clientX, e.clientY);
@@ -910,7 +933,7 @@ const ui = (() => {
     hand.dragging = true;
     hand.grab = !!n.p.drag.wait;
     moved = true;
-    call(n.p.drag.start, { ...local(e, n), startX: hand.x, startY: hand.y });
+    call(n.p.drag.start, { ...local(e, n), button: hand.button, startX: hand.x, startY: hand.y });
   }
   function replace() {
     if (tree) place(tree, 0, 0);

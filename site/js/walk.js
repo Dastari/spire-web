@@ -68,6 +68,7 @@ let arms = null, // the gun in her hands, see arms.js
   mouseAim = false,
   mouseFire = false,
   leaning = 0, // how far the camera has come in over her shoulder, 0 to 1
+  leaving = null, // while it goes back: how long already, and how far in it was
   tiltTo = null, // where the camera tilts by itself
   tiltWas = null; // and where it was before she raised the gun
 let overhead = true,
@@ -375,6 +376,8 @@ function step(dx, dy) {
   }
 }
 const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+/** The way her front has to face: with the gun, and with the view through her own eyes. */
+const facing = () => arms?.facing ?? (!overhead && !flying && !riding && !journey?.auto && ownEyes() ? state.yaw : null);
 /** Move the walker. Input is relative to whichever camera is in use, and the
  * body turns to face the way it goes. Returns whether the player is steering. */
 function move(dt, yaw) {
@@ -403,7 +406,7 @@ function move(dt, yaw) {
     me.vx += (Math.sin(heading) * want - me.vx) * k;
     me.vy += (Math.cos(heading) * want - me.vy) * k;
     const v = Math.hypot(me.vx, me.vy);
-    const front = arms?.facing ?? null;
+    const front = facing();
     if (front !== null && !me.airborne) {
       // Her front stays with the gun. Her legs go where she goes, or backwards.
       let legs = front;
@@ -435,10 +438,10 @@ function move(dt, yaw) {
   // She looks where the player looks, as far as a neck goes.
   me.look = character.open ? character.facing : overhead || riding || flying ? undefined : yaw;
   me.lamp = lampInHand;
-  const front = arms?.facing ?? null;
+  const front = facing(), own = front !== null && ownEyes();
   me.turn = front === null ? 0 : clamp(angle(front - me.yaw), -1.4, 1.4);
   me.raised = !!arms?.aiming;
-  me.lean = me.raised ? sight.pitch : 0;
+  me.lean = me.raised ? sight.pitch : own ? state.pitch * (arms?.drawn ? 1 : 0.6) : 0;
   me.update(dt);
   if (journey) track();
   offer();
@@ -463,6 +466,7 @@ function clearance(yaw, pitch, x, y, dist) {
   }
   return Math.max(Math.min(SNUG, dist), far);
 }
+const REST = 0.12, BACK = 0.95; // seconds the camera waits after aiming, and takes to go back
 /** Hang the camera behind and above the walker. Buildings hold it back. Small
  * things in the way do not: the renderer dissolves them. */
 function aim(dt) {
@@ -470,16 +474,27 @@ function aim(dt) {
   const raised = !!arms?.aiming && !overhead && !ownEyes() && !riding;
   if (raised !== (tiltWas !== null)) {
     // Up with the gun, and back to where it was.
-    tiltTo = raised ? -0.07 : tiltWas;
-    tiltWas = raised ? state.pitch : null;
+    [tiltTo, tiltWas] = raised ? [-0.07, tiltTo ?? state.pitch] : [tiltWas, null];
   }
-  if (tiltTo !== null) {
-    state.pitch += (tiltTo - state.pitch) * (1 - Math.exp(-dt * 10));
-    if (!dt || Math.abs(tiltTo - state.pitch) < 0.01) tiltTo = null;
+  // It comes in quickly. Going back it sets off gently, holds a moment in case
+  // she raises the gun again, and comes to rest without a jolt.
+  if (raised || !dt) leaving = null;
+  else if (leaning > 0 && !leaving) leaving = { t: -REST, from: leaning, pitch: state.pitch };
+  if (leaving) {
+    leaving.t += dt;
+    const k = clamp(leaving.t / BACK, 0, 1), e = k * k * k * (k * (6 * k - 15) + 10);
+    leaning = leaving.from * (1 - e);
+    if (tiltTo !== null) state.pitch = leaving.pitch + (tiltTo - leaving.pitch) * e;
+    if (k === 1) leaving = tiltTo = null;
+  } else {
+    if (tiltTo !== null) {
+      state.pitch += (tiltTo - state.pitch) * (1 - Math.exp(-dt * 10));
+      if (!dt || Math.abs(tiltTo - state.pitch) < 0.01) tiltTo = null;
+    }
+    leaning = dt ? leaning + (raised - leaning) * (1 - Math.exp(-dt * 9)) : +raised;
   }
-  leaning = dt ? leaning + (raised - leaning) * (1 - Math.exp(-dt * 9)) : +raised;
   const wanted = tiltTo === null ? nod(state.pitch) : state.pitch;
-  state.pitch = dt ? state.pitch + (wanted - state.pitch) * Math.min(1, dt * 9) : wanted;
+  state.pitch = dt ? state.pitch + (wanted - state.pitch) * Math.min(1, dt * (leaving ? 3 : 9)) : wanted;
   const { yaw } = state,
     pitch = state.pitch + (arms?.kick || 0) * 0.008,
     s = Math.sin(yaw), c = Math.cos(yaw),
@@ -500,9 +515,12 @@ function aim(dt) {
     back = own || riding || !drawing ? dist : clearance(yaw, pitch, x, y, dist);
   // In at once, out again without haste.
   state.boom = own ? 0 : !dt || state.boom < 0.7 ? back : state.boom + (back - state.boom) * (1 - Math.exp(-dt * (back < state.boom ? 16 : 3)));
-  state.x = x - s * p * state.boom + (own ? s * 0.1 : 0);
-  state.y = y - c * p * state.boom + (own ? c * 0.1 : 0);
-  state.z = seat[2] + shoulder - Math.sin(pitch) * state.boom;
+  if (own) [state.x, state.y, state.z] = eyesNow();
+  else {
+    state.x = x - s * p * state.boom;
+    state.y = y - c * p * state.boom;
+    state.z = seat[2] + shoulder - Math.sin(pitch) * state.boom;
+  }
   state.floor = me.floor;
   // The part of the view that is kept clear, on the floor the walker stands on.
   state.hero = own || riding ? null : [seat[0], seat[1], seat[2], 1.5 + state.boom * 0.1];
@@ -556,7 +574,7 @@ function takeAim(dt) {
   }
   const v = overhead ? districtView : state;
   Object.assign(sight, { yaw: v.yaw, pitch: overhead ? 0 : v.pitch, ready: !up, own: null });
-  if (own) sight.own = [me.x + Math.sin(v.yaw) * 0.1, me.y + Math.cos(v.yaw) * 0.1, me.z + me.hop + shoulder];
+  if (own) sight.own = eyesNow;
   else if (!overhead) {
     // The middle of the picture is what she aims at, seen from her own eyes.
     const p = Math.cos(v.pitch), way = [Math.sin(v.yaw) * p, Math.cos(v.yaw) * p, Math.sin(v.pitch)],
@@ -575,6 +593,15 @@ function takeAim(dt) {
   arms.trigger(up && (mouseFire || thumbFire || key || !!input.held("fire")));
 }
 const aimed = { yaw: 0, pitch: 0 };
+/** Her eyes in the street. Looking down she bends over, so they are ahead of her
+ * body and not in it, and looking up they lie back. The gun asks once she has
+ * taken her step, or it would lag behind the picture by a frame. */
+function eyesNow() {
+  const s = Math.sin(state.yaw), c = Math.cos(state.yaw), p = Math.sin(state.pitch), z = me.z + me.hop + shoulder;
+  let ahead = 0.1 - (riding ? 0 : p * (p < 0 ? 0.24 : 0.2));
+  if (ahead > 0.14) ahead = Math.max(0.1, Math.min(ahead, drawing.wall(me.x, me.y, z, s, c, 0, ahead + 0.1, 0.14)));
+  return [me.x + s * ahead, me.y + c * ahead, z - (riding ? 0 : 0.12 * (1 - Math.cos(state.pitch)))];
+}
 let thumbFire = false;
 /** What her hands have to do with: the gun, a lamp, magazines in her pockets. */
 function carries(worn) {
@@ -1241,6 +1268,22 @@ function listen(dt, v, t) {
   });
   sound.update(dt, ears);
 }
+/** How warm it is where she stands, in degrees, and what it does to her. A
+ * mild night in the street. Water takes some of it, and so does the wind higher
+ * up. Beside a steam vent it is hot. Running warms her from inside. */
+const heat = { air: 16, sweat: 0, wait: 0 };
+function warm(dt) {
+  let air = 15 + 3 * space.covered - clamp((me.z - 8) * 0.22, 0, 6) - clamp((0.5 - me.z) * 2, 0, 5);
+  for (const [x, y, z, size] of drawing.steam) {
+    const d = Math.hypot(me.x - x, me.y - y, (me.z + 0.8 - z) * 0.7);
+    air += (size > 0.45 ? 24 : 17) * clamp(1 - d / 4.5, 0, 1) ** 1.5;
+  }
+  heat.air += (Math.min(40, air) - heat.air) * (1 - Math.exp(-dt / 5));
+  heat.sweat = clamp(heat.sweat + (me.speed > 2.6 ? dt / 50 : -dt / 70), 0, 0.6);
+  if ((heat.wait -= dt) > 0) return;
+  heat.wait = 3;
+  drawing.weather({ air: Math.round(heat.air / 2) * 2, sweat: Math.round(heat.sweat * 5) / 5 });
+}
 /** How freely sound travels from somewhere to the listener, 0 to 1. */
 function reach(x, y, z) {
   const open = (up) => {
@@ -1336,7 +1379,7 @@ createRenderer(canvas)
     jump(0);
     let last = performance.now(),
       counted = [last, 0],
-      ready = false, whole = false, quiet = 0, stood = "";
+      ready = false, close = false, whole = false, quiet = 0, stood = "";
     function frame(now) {
       requestAnimationFrame(frame);
       show(now);
@@ -1358,6 +1401,9 @@ createRenderer(canvas)
       v.hands = clockHands();
       v.figure = me.pose(!facing && !flying && !overhead && state.boom < 0.75);
       draw.portrait(facing);
+      // From close by she is drawn in full.
+      const away = facing || (overhead && !flying) ? 99 : Math.hypot(v.x - me.x, v.y - me.y, v.z - me.z - 1.2);
+      if (ready) draw.beside((close = away < (close ? 3.9 : 3.4)));
       // Her finest pictures are made ready while nothing moves, or behind the menu.
       if (!ready) {
         const still = `${me.x} ${me.y} ${me.yaw} ${v.yaw} ${v.pitch}`;
@@ -1371,6 +1417,8 @@ createRenderer(canvas)
         v.figure.twirl = facing;
         v.figure.dressed = character.dressed;
         v.figure.arms = arms.shown;
+        // On her own screen she looks back. Aiming she looks where the shot would go. Else her eyes wander.
+        v.figure.gaze = facing ? "you" : (arms.aiming && arms.mark()) || "around";
         v.figure.settle = arms.settle;
         v.figure.held = arms.arms;
       }
@@ -1380,6 +1428,7 @@ createRenderer(canvas)
       ui.frame(now);
       draw.pace(now - last, Math.max(16.7, least));
       listen(delta, v, t);
+      warm(delta);
       last = now;
       counted[1]++;
       if (now - counted[0] > 500) {

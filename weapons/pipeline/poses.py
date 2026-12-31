@@ -16,6 +16,7 @@ from shapes import turn
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "poses.json")
 F4 = hands.FINGERS[1:]
 mm = lambda *p: np.array(p) / 1000
+UP = 32  # millimetres from a cartridge in the fingers down to its place in the magazine
 
 
 def things():
@@ -84,6 +85,30 @@ def left_knob():
     return {"knob": (M, a)}
 
 
+def right_load():
+    """A cartridge between thumb and first finger, over the magazine, and the
+    thumb that has pushed it under the lips. In the magazine's own place; the
+    cartridge lies in the middle, UP above where it ends."""
+    from shapes import Model
+    mag = [p for p in ammo.build(1, "mag20").patches if p.node == "mag"]
+    m = Model()
+    ammo.cartridge(m)
+    base = ammo.along(ammo.FIRST, ammo.SEAT)
+    shell = grasp.Thing(m.patches, 0.0006)
+    def lies(up):
+        t = grasp.Thing(mag, 0.0014)
+        t.P = np.concatenate([t.P, shell.P + (base + [0, up, 0]) / 1000])
+        t.N = np.concatenate([t.N, shell.N])
+        t.tree = grasp.cKDTree(t.P)
+        return t
+    x, y = base[0], base[1]
+    rest = curl(38, 62, 40, (0, 10, 12, 14))
+    M = grasp.place(True, mm(x - 38, y + UP + 34, 92), (0.42, -0.24, -1), (0.05, -1, 0.2))
+    pinch, a = grasp.solve(lies(UP), True, M, rest, [("thumb", mm(x + 8, y + UP + 4.2, 0), (-0.2, 1, 0.1)), ("index", mm(x + 17, y + UP - 4.0, 0), (0.25, -1, 0))], hold=0.5)
+    press, b = grasp.solve(lies(0), True, pinch - np.array([[0, 0, 0, 0], [0, 0, 0, UP / 1000], [0, 0, 0, 0], [0, 0, 0, 0]]), a, [("thumb", mm(x + 8, y + 4.2, 0), (-0.1, 1, 0)), ("index", mm(ammo.REAR + ammo.DEEP, y - 12, 2), (1, 0, 0.1))], hold=0.5)
+    return {"pinch": (pinch, a), "press": (press, b)}
+
+
 def left_free():
     return {"open": (grasp.place(False, mm(-200, -190, -90), (0.85, 0.35, 0.2), (-0.2, 0.1, 1)), curl(16, 24, 15, (0, -5, 10, 10))),
             "fold": (grasp.place(False, mm(-78, 58, -92), (0.10, -0.06, 1), (0, -1, -0.05)), curl(28, 38, 24, (0, 15, 20, 20))),
@@ -113,16 +138,16 @@ def grips(poses):
     return out
 
 
-RIGHT = ("trigger", "grip", "selector", "pull")
+RIGHT = ("trigger", "grip", "selector", "pull", "pinch", "press")
 
 
 def job(name):
     return globals()[name]()
 
 
-def build(which=("right", "left_mag", "left_release", "left_knob", "left_free")):
+def build(which=("right", "left_mag", "left_release", "left_knob", "left_free", "right_load")):
     out = {}
-    with ProcessPoolExecutor(5) as pool:
+    with ProcessPoolExecutor(6) as pool:
         for r in pool.map(job, which):
             out.update(r)
     return out
@@ -149,4 +174,4 @@ def load(path=OUT):
 
 
 if __name__ == "__main__":
-    save(build(sys.argv[1:] or ("right", "left_mag", "left_release", "left_knob", "left_free")))
+    save(build(sys.argv[1:] or ("right", "left_mag", "left_release", "left_knob", "left_free", "right_load")))

@@ -1005,6 +1005,8 @@ float lampReach(int i,vec3 p,vec3 n,out float inside){ // the head has a picture
     if(far>0.)b=reachIn(i,i*2,(shadeClip[i*2]*vec4(p+n*.004+lampDir[i]*.002,1.)).xyz,shadeSpan.x,ib);
     inside=mix(ia,ib,step(.5,far)); return mix(a,b,far);
 }
+/** The game's film drains colour, most where it is dark. An iris gets as much more as it will lose there. */
+uniform float stock; vec3 rich(vec3 c){float g=dot(c,vec3(.32,.55,.13)); return max(vec3(0.),g+(c-g)*(1.+stock));}
 vec3 soft(vec3 n){return max(vec3(0.),sh[0]+sh[1]*n.y+sh[2]*n.z+sh[3]*n.x+sh[4]*n.x*n.y+sh[5]*n.y*n.z+sh[6]*(3.*n.z*n.z-1.)+sh[7]*n.x*n.z+sh[8]*(n.x*n.x-n.y*n.y));}
 float pow5(float x){float y=x*x;return y*y*x;}
 /** GGX times visibility times pi: multiply by light, F and n.l. A wide lamp
@@ -1090,6 +1092,7 @@ void plain(vec3 c){over=vec4(c,1.);o1=vec4(0.,0.,0.,1.);o2=vec4(0.);o3=vec4(0.);
 #else
 layout(location=0) out vec4 pixel;
 void plain(vec3 c){pixel=vec4(c,1.);}
+float flesh=0.; // how much of it is skin, for a game whose film would drain it
 #endif
 `;
 const skinVertex = VIEW + BONES + REGIONS + BLUSHED + `
@@ -1244,7 +1247,7 @@ void main(){
 #ifdef FULL
     over=vec4(spec,1.); o1=vec4(keep,1.); o2=vec4(lit+through,1.); o3=vec4(D,distance(eye.xyz,p));
 #else
-    pixel=vec4(lit*keep+spec,1.);
+    pixel=vec4(lit*keep+spec,1.); flesh=1.;
 #endif
 }`;
 /** Puts the picture together: light under the skin spreads, then takes the
@@ -1265,7 +1268,8 @@ vec3 curve(vec3 c){ // straight for ordinary light, rolls off above
 void main(){
 #ifdef FULL
     vec2 here=gl_FragCoord.xy-origin; ivec2 at=ivec2(here); vec4 l=texelFetch(lit,at,0),c=texelFetch(colour,at,0),o=texelFetch(over,at,0); vec3 col=o.rgb;
-    if(l.a>.004){
+    if(raw>2.5&&l.a<=.004)discard;
+    if(l.a>.004&&raw<2.5){
         vec4 t=texelFetch(travel,at,0)/l.a; vec3 d=max(t.rgb*.4,vec3(.004)); float scale=frame.z/(t.w*1000.),top=max(d.r,max(d.g,d.b)); vec3 q=l.rgb/l.a;
         if(top*scale>.35){
             vec3 sum=vec3(0.),w=vec3(0.);
@@ -1284,7 +1288,7 @@ void main(){
 #endif
 #ifdef FULL
     gl_FragDepth=gl_FragCoord.z;
-    if(raw>1.5){ if(c.a<=0.)discard; pixel=vec4(col,min(1.,c.a)); 
+    if(raw>1.5){ if(c.a<=0.)discard; pixel=vec4(col,min(1.,raw>2.5?l.a:c.a)); 
         float z=texelFetch(deep,at,0).r; if(z>beyond){ // at an edge some cards mix her depth with nothing's
  for(int i=0;i<9;i++)z=min(z,texelFetch(deep,clamp(at+ivec2(i%3-1,i/3-1),ivec2(0),ivec2(frame.xy)-1),0).r); if(z>beyond)z=frame.w; } gl_FragDepth=z; return; } // over a game's picture: how much of the point is hers
 #endif
@@ -2131,7 +2135,7 @@ uniform vec4 ring[2];   // melanin round the pupil, how wide, dark rim, flecks
 uniform vec4 wedge[2];  // a slice of another colour: angle, half width, its melanin, on
 uniform vec4 white_;    // bloodshot, yellowing, blue cast, age ring
 uniform vec4 whitePigment; // melanin specks in the white, wetness, contrast of the fibres, tired rims
-uniform float lidUp[34],lidLow[34];
+uniform float lidUp[34],lidLow[34],eyeLight;
 vec3 stroma(vec4 k,vec3 light,float fibre){ // light goes in, partly scatters back, partly meets melanin
     vec3 eu=vec3(1.05,1.95,3.3),ph=vec3(.42,1.55,4.6),s=mix(eu,ph,k.y);
     vec3 blue=vec3(.105,.185,.30)*k.z*(.55+.9*fibre)+vec3(.20,.215,.215)*k.z*k.z*fibre*.75;   // fine fibres scatter blue, thick ones white
@@ -2153,6 +2157,8 @@ void main(){
     // ---- light
     vec3 N=normalize(normal),nw=normalize(transpose(M)*n); vec3 amb=soft(normalize(nw+vec3(0.,0.,.1)))*shade; vec3 inside_=vec3(0.); float reach[3]; float fr=pow5(1.-max(0.,dot(nw,V)))*.98+.02;
     for(int i=0;i<3;i++){reach[i]=0.; if(i>=lamps)continue; float g; reach[i]=lampReach(i,p,N,g)*mix(1.,open,.72);}
+    // The eye light: a small lamp just over the lens that lights nothing else, as strong as what lights her face.
+    vec3 face=soft(V); for(int i=0;i<lamps;i++)face+=lampHue[i]*.32*mix(.35,1.,reach[i]); vec3 obie=face*eyeLight; amb+=obie*mix(.05,.22,open);
     // ---- white of the eye
     float ang=atan(h.y,h.x),lon=acos(clamp(normalize(h).z,-1.,1.)); vec3 sp=normalize(h)*vec3(1.,1.,1.);
     float shot=white_.x; vec3 sc=mix(vec3(.60,.565,.53),vec3(.58,.49,.32),white_.y); sc=mix(sc,vec3(.60,.66,.74),white_.z*.55);
@@ -2186,9 +2192,9 @@ void main(){
         fibre=max(0.,fibre-.38*pit-.35*folds);
         vec3 gn=normalize(vec3(-u*.24*(collar*sign(z-col_)*1.2+.2)+.20*vec2(-u.y,u.x)*(f1-.5),1.));
         // Light bends in as well and gathers on the far side.
-        vec3 il=soft(normalize(transpose(M)*vec3(0.,0.,1.)))*shade*.92;
+        vec3 il=soft(normalize(transpose(M)*vec3(0.,0.,1.)))*shade*.92+obie*1.5;
         for(int i=0;i<lamps;i++){vec3 L=M*lampDir[i]; if(L.z<-.1)continue; vec3 li=-refract(-L,vec3(0.,0.,1.),1./1.376); float g=max(0.,dot(gn,li)); float gather=1.+.95*dot(x.xy/ri,-L.xy)*smoothstep(-.1,.4,L.z); float rim=smoothstep(-.05,.35,L.z+.55*dot(x.xy/ri,-L.xy)); il+=lampHue[i]*reach[i]*g*max(.12,gather)*rim;}
-        vec3 ic=stroma(mix_,il,fibre); ic*=1.-.55*pit*(1.-.5*mix_.x);
+        vec3 ic=stroma(mix_,il,fibre); ic=rich(ic)*(1.-.55*pit*(1.-.5*mix_.x));
         // Without the dark layer light comes back through from inside the eye.
         float glow=1.-iris[side].w; vec3 back=vec3(.62,.115,.085)*(amb*.5+whiteLit*.42); ic+=glow*back*exp(-mix_.x*vec3(1.2,2.2,3.4)*2.)*(.42+.5*(1.-fibre));
         ic*=1.-ring[side].z*.86*smoothstep(.76,1.0,r)*(1.-.4*glow); ic*=mix(1.,.55,smoothstep(.10,.0,z)); // dark rim, dark edge at the pupil
@@ -2203,6 +2209,7 @@ void main(){
     vec3 nt=normalize(n+.010*(vec3(value(h*900.,81),value(h*900.,82),.5)-.5)*(1.-in_)); nw=normalize(transpose(M)*nt); float ndv=max(.03,dot(nw,V)); vec3 R=reflect(-V,nw); float wetness=whitePigment.y;
     float so=smoothstep(-.10,.16,up-el)*smoothstep(-.06,.10,el-low); vec3 rh=R; vec3 spec=fr*textureLod(around,rh,mix(2.2,.35,wetness)).rgb*mix(.10,1.,so);
     for(int i=0;i<lamps;i++){vec3 H=normalize(lampDir[i]+V); float nl=max(0.,dot(nw,lampDir[i])); if(nl<=0.)continue; spec+=lampHue[i]*nl*mix(reach[i],reach[i]*so,.6)*glint(mix(.05,.012,wetness),max(0.,dot(nw,H)),nl,ndv,lampSize[i]*.55)*(.02+.98*pow5(1.-max(0.,dot(V,H))));}
+    if(eyeLight>0.){ vec3 L=normalize(V+vec3(0.,0.,.42)),H=normalize(L+V); spec+=min(obie*3.2*glint(.045,max(0.,dot(nw,H)),max(.05,dot(nw,L)),ndv,.02)*.05,face*5.); }
     plain(col+spec*wetness);
 }`;
 // Lashes, the dark behind lips and in the nostrils, and the line of tears.
@@ -2263,8 +2270,8 @@ function pupilWidth(luminance, age = 35, field = 60) {
 function createGaze(random = Math.random) {
   const s = {
     turn: 0, // how far the head follows the eyes, 0 to 1
-    follow: "you", // you, lamp, point, around, ahead
-    point: [0, 1, 1.6], pupil: "auto", dilation: 0, blinking: true, rate: 17, lids: [0, 0], squint: 0, heavy: 0, rest: 0, focus: 1, wobble: 0,
+    follow: "you", // you, lamp, point, ahead, around: ahead, but alive
+    point: [0, 1, 1.6], pupil: "auto", dilation: 0, blinking: true, rate: 17, lids: [0, 0], squint: 0, heavy: 0, rest: 0, focus: 1, wobble: 0, widest: 8.6, // the pupils, in mm
   };
   let yaw = [0, 0], pitch = [0, 0], from = null, t0 = 0, span = 0.05, goal = [0, 0, 1], held = [0, 0], tremor = [0, 0], next = 0, small = 0, aim = [0, 0], wide = [3.5, 3.5], clock = 0,
     blink = { at: 1.4, start: -9, full: 1, double: false }, headYaw = 0, headPitch = 0;
@@ -2283,7 +2290,9 @@ function createGaze(random = Math.random) {
     clock += dt;
     const mid = scale(add(head.eyes[0], head.eyes[1]), 0.5);
     if (s.follow === "around") {
-      if (clock > next) { const a = (random() - 0.5) * 1.0, b = (random() - 0.42) * 0.42, d = 1.2 + 6 * random() ** 2; aim = [a, b]; goal = add(mid, add(add(scale(head.front, d), scale(head.right, Math.tan(a) * d)), scale(head.up, Math.tan(b) * d))); next = clock + 0.5 + 2.6 * random() ** 1.6; }
+      // The way she faces, never quite the same spot. It goes with her head.
+      if (clock > next) { aim = [(random() - 0.5) * 0.13, (random() - 0.6) * 0.08]; next = clock + 1.4 + 3 * random(); }
+      goal = add(mid, add(add(scale(head.front, 6), scale(head.right, aim[0] * 6)), scale(head.up, aim[1] * 6)));
     } else goal = s.follow === "you" ? targets.you : s.follow === "lamp" ? targets.lamp : s.follow === "point" ? s.point : add(mid, scale(head.front, 6));
     // Small jumps that keep a steady gaze alive.
     if (clock > small) { small = clock + 0.7 + 1.4 * random(); held = [(random() - 0.5) * 0.012, (random() - 0.5) * 0.009]; }
@@ -2313,7 +2322,7 @@ function createGaze(random = Math.random) {
     // Pupils: quick to narrow, slow to widen, never quite still.
     const auto = pupilWidth(luminance, age), near = 1 - 0.18 * Math.min(1, 0.5 / Math.max(0.3, Math.hypot(...sub(goal, mid)))), base = s.pupil === "auto" ? auto * near * (1 + s.dilation * 0.6) : s.pupil,
       hippus = s.pupil === "auto" ? 1 + 0.018 * Math.sin(clock * 1.9) + 0.014 * Math.sin(clock * 3.3 + 1) : 1;
-    for (let e = 0; e < 2; e++) { const w = Math.min(8.6, Math.max(1.4, base * hippus)), rate = w < wide[e] ? 5.5 : 1.3; wide[e] += (w - wide[e]) * Math.min(1, dt * rate); }
+    for (let e = 0; e < 2; e++) { const w = Math.min(s.widest, Math.max(1.4, base * hippus)), rate = w < wide[e] ? 5.5 : 1.3; wide[e] += (w - wide[e]) * Math.min(1, dt * rate); }
     return { yaw: yaw.map((v) => v + tremor[0] * (1 - s.wobble) + shake[0]), pitch: pitch.map((v) => v + tremor[1]), closed, squint: [s.squint, s.squint], pupil: wide };
   }
   return { state: s, update, blink: () => { blink.at = clock; }, calm: () => { blink.start = -9; blink.at = clock + 3; }, still: () => { small = 1e9; held = [0, 0]; } , settle: () => { wide = [null, null].map(() => 3.5); } };
@@ -2944,7 +2953,7 @@ return { createMachine, readLines, sew };
 const solver_ = (() => {
 // Built from pipeline/cloth/solver.c by build.sh: one step of the live cloth.
 const SOLVER =
-  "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";
+  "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";
 return { SOLVER };
 })();
 // ---------------------------------------------------------------- cloth.js
@@ -3035,18 +3044,22 @@ function createCloth(nets, rest, bone, weight, E = null) {
   // Steps are H long, so nothing depends on how many pictures there are in a
   // second. When pictures come late they grow longer, and in the end the cloth falls behind:
   // late pictures must not make the next one later.
-  const H = 1 / 120, MOST = E ? 5 : 3, SLOW = 1 / 60, DEAD = 0.92, AIR = 0.7, STEEP = 0.34, e_ = [0, 0, 0], f_ = [0, 0, 0], o_ = [0, 0, 0];
+  const H = 1 / 120, MOST = E ? 5 : 3, SLOW = 1 / 60, DEAD = 0.92, AIR = 0.7, STEEP = 0.34,
+    // Heavy wool. DAMP: speed kept in a step. SHAPE: how hard it keeps the shape it was cut in, CREEP: how much of that is slow giving
+    // way and not a spring. LATE: seconds until her own speed has reached it, THROW: how much a start or a stop throws it, FULL: turns
+    // faster than this, in radians a second, lift it no further.
+    DAMP = 0.965, SHAPE = 1.6, CREEP = 0.93, LATE = 0.13, THROW = 0.82, FULL = 2.6, e_ = [0, 0, 0], f_ = [0, 0, 0], o_ = [0, 0, 0];
   // How she herself moves, in her own directions: metres and radians a second, and how fast that changes.
   const ride = { vx: 0, vy: 0, w: 0, ax: 0, ay: 0, aw: 0 };
   /** Every point's goal goes on by a share of what is left. */
   function lead(s, m) { if (E) { how[16] = m[0]; how[17] = m[1]; E.lead(s); return; } for (let i = 0; i < n * 3; i++) goal[i] += (next[i] - goal[i]) * s; outward(m); }
   let H0 = H; const box = nets.map(() => new Float32Array(6)); let tugOf = "";
   function sub(limbs, o, h = H) {
-    const hh = h * h, part = h / H, g = -9.81 * hh, damp = Math.pow(0.982, part) * (h / H0), FAST = 3.2 * h, wx = o.wind[0], wy = o.wind[1], loose = o.loose ?? 1, { vx: RX, vy: RY, w: W, ax: AX, ay: AY, aw: AW } = ride, turning = W || AW || RX || RY || AX || AY;
+    const hh = h * h, part = h / H, g = -9.81 * hh, damp = Math.pow(DAMP, part) * (h / H0), FAST = 3.2 * h, wx = o.wind[0], wy = o.wind[1], loose = o.loose ?? 1, { vx: RX, vy: RY } = ride, W = Math.max(-FULL, Math.min(FULL, ride.w)), AX = ride.ax * THROW, AY = ride.ay * THROW, AW = ride.aw * THROW, turning = W || AW || RX || RY || AX || AY;
     H0 = h;
-    { const key = part.toFixed(4) + loose; if (key !== tugOf) { tugOf = key; for (let i = 0; i < n; i++) tug[i] = 1 - Math.pow(1 - pull[i] * (pull[i] < 0.5 ? loose : 1), part); } }
+    { const key = part.toFixed(4) + loose; if (key !== tugOf) { tugOf = key; for (let i = 0; i < n; i++) tug[i] = 1 - Math.pow(1 - pull[i] * (pull[i] < 0.5 ? loose * SHAPE : 1), part); } }
     if (E) {
-      how.set([h, hh, g, damp, FAST, wx, wy, turning ? 1 : 0, RX, RY, W, AX, AY, AW, time, 0, o.middle[0], o.middle[1], DEAD, STEEP, AIR]); many_[5] = o.rounds || 4; many_[3] = limbs.length;
+      how.set([h, hh, g, damp, FAST, wx, wy, turning ? 1 : 0, RX, RY, W, AX, AY, AW, time, 0, o.middle[0], o.middle[1], DEAD, STEEP, AIR, CREEP]); many_[5] = o.rounds || 4; many_[3] = limbs.length;
       limbs.forEach(([a, b, ra, rb, leg], k) => { const q = k * 10; arms[q] = a[0]; arms[q + 1] = a[1]; arms[q + 2] = a[2]; arms[q + 3] = b[0]; arms[q + 4] = b[1]; arms[q + 5] = b[2]; arms[q + 6] = ra; arms[q + 7] = rb; arms[q + 8] = leg ? 1 : 0; arms[q + 9] = a.out ? 1 : 0; });
       E.move();
     } else for (let i = 0; i < n; i++) {
@@ -3058,7 +3071,8 @@ function createCloth(nets, rest, bone, weight, E = null) {
         const x = was[k], y = was[k + 1], ux = vx / h, uy = vy / h; // air holds it back as well
         p[k] += (W * W * x + AW * y + 2 * W * uy - AX - AIR * (RX - W * y)) * hh; p[k + 1] += (W * W * y - AW * x - 2 * W * ux - AY - AIR * (RY + W * x)) * hh;
       }
-      const s = tug[i]; p[k] += (goal[k] - p[k]) * s; p[k + 1] += (goal[k + 1] - p[k + 1]) * s; p[k + 2] += (goal[k + 2] - p[k + 2]) * s;
+      const s = tug[i], dx = (goal[k] - p[k]) * s, dy = (goal[k + 1] - p[k + 1]) * s, dz = (goal[k + 2] - p[k + 2]) * s; // back into shape, without the rebound of a spring
+      p[k] += dx; p[k + 1] += dy; p[k + 2] += dz; was[k] += dx * CREEP; was[k + 1] += dy * CREEP; was[k + 2] += dz * CREEP;
     }
     if (o.touch) { const t = o.touch, a = t.from, d = t.way, r = t.radius; // a finger along a line of sight
       for (let i = 0; i < n; i++) { if (!mass[i]) continue; const k = i * 3, x = p[k] - a[0], y = p[k + 1] - a[1], z = p[k + 2] - a[2], s = x * d[0] + y * d[1] + z * d[2], ux = x - s * d[0], uy = y - s * d[1], uz = z - s * d[2], q = len(ux, uy, uz); if (q > r * 2.5 || (t.depth && s > t.depth + 0.12)) continue; const w = Math.exp(-(q * q) / (r * r)); p[k] += t.push[0] * w; p[k + 1] += t.push[1] * w; p[k + 2] += t.push[2] * w; } }
@@ -3108,7 +3122,7 @@ function createCloth(nets, rest, bone, weight, E = null) {
       if (fresh || !o.live || !before) { lead(1, o.middle); p.set(goal); was.set(goal); H0 = H; before = limbs; for (const k in ride) ride[k] = 0; const f = fresh; fresh = false; if (o.live && f) for (let i = 0; i < (o.settle ?? 50); i++) sub(limbs, o); return; }
       owed += dt; if (owed < 0.003) return; dt = owed; owed = 0; // too short to be worth a step
       const many = Math.max(1, Math.min(MOST, Math.ceil(dt / H - 0.02))), h = Math.min(dt / many, SLOW);
-      const from = { vx: ride.vx, vy: ride.vy, w: ride.w }, to = r || { vx: 0, vy: 0, w: 0 };
+      const from = { vx: ride.vx, vy: ride.vy, w: ride.w }, late = 1 - Math.exp(-dt / LATE), to = {}; for (const k in from) to[k] = from[k] + ((r?.[k] || 0) - from[k]) * late;
       ride.ax = (to.vx - from.vx) / dt; ride.ay = (to.vy - from.vy) / dt; ride.aw = (to.w - from.w) / dt;
       for (let k = 1; k <= many; k++) { // she moves on evenly between two pictures
         const t = k / many; lead(1 / (many - k + 1), o.middle); ride.vx = from.vx + (to.vx - from.vx) * t; ride.vy = from.vy + (to.vy - from.vy) * t; ride.w = from.w + (to.w - from.w) * t;
@@ -3527,11 +3541,12 @@ const SABLE = [[0, 1.5655, 0.142, 0.0065, 0, -0.93, -0.18], [0.01, 1.5665, 0.139
 const face = (o) => ({ ...each(FACE, 0), ...o }), modes = (...m) => Array.from({ length: MODES }, (_, i) => m[i] || 0);
 const PEOPLE = {
   Sable: {
+    melanin: 0.025,
     // fitted to the picture by pipeline/facefit.py: jaw, chin, lips
     sculpt: SABLE, earSet: { low: [-6, -2.5, 11], high: [-2.5, 0, 3], lobe: 0.45 }, legs: 1.1, foot: 1.7, shoulders: 0.2, mouth: { border: 1, philtrum: 0.75, corners: 0.9 },
-    oiliness: 0.72, lipMoist: 0.75, air: 34, cleft: 0.6, lidfold: 1, age: 0.32, wrinkles: 0.4, sun: 0, greying: 0, sagging: 0.3, lines: { ...each(LINES, 0), forehead: 0.13, frown: 0.17, "nose to mouth": 0.16, "crow's feet": -0.1, hands: 0.26, forearms: 0.2 }, circles: 0.04, blushAt: { ...each(BLUSH_REGIONS, 0), cheeks: 0.16, nose: 0.1, ears: 0.05 },
+    oiliness: 0.5, lipMoist: 0.6, air: 16, cleft: 0.6, lidfold: 1, age: 0.32, wrinkles: 0.4, sun: 0, greying: 0, sagging: 0.3, lines: { ...each(LINES, 0), forehead: 0.13, frown: 0.17, "nose to mouth": 0.16, "crow's feet": -0.1, hands: 0.26, forearms: 0.2 }, circles: 0.04, blushAt: { ...each(BLUSH_REGIONS, 0), cheeks: 0.16, nose: 0.1, ears: 0.05 },
     brow: { density: 1.9, thickness: 7.4, hair: 0.62, stray: 0.02, brushed: 0.3 }, eyes: { left: "Dark hazel", rim: 0.5, bloodshot: 0.05, lid: 0.3 }, face: { "eye size": 0.8, "eye width": 0.8, "eye open": 0.3, "ear size": -0.75, "ear out": -0.35, "lip fullness": -0.3 },
-    makeup: { cheek: 0.26, cheekColour: [0.7, 0.23, 0.15], lip: 0.85, lipShine: 0.8, lipColour: [0.31, 0.052, 0.036], shadow: 0.62, shadowColour: [0.115, 0.055, 0.038], liner: 0.62, mascara: 0.8, brow: 0.7 },
+    makeup: { cheek: 0.2, cheekColour: [0.66, 0.2, 0.17], lip: 0.85, lipShine: 0.6, lipColour: [0.25, 0.034, 0.042], shadow: 0.62, shadowColour: [0.115, 0.055, 0.038], liner: 0.62, mascara: 0.8, brow: 0.7 },
   },
   1: { seed: 21, melanin: 0.0055, eu: 0.45, blood: 0.0128, carotene: 0.2, oiliness: 0.4, age: 0.25, freckles: 0.75, hairMelanin: 0.42, hairRed: 0.85, veins: 0.7, circles: 0.35, eyes: { left: "Green", rim: 0.6, flecks: 0.4 }, average: 0.75, modes: modes(0.5, -0.6, 0.4, 0.3, -0.5, 0.2), face: face({ "nose length": -0.4, "lip fullness": 0.2 }), moles: 0.25 },
   2: { seed: 33, melanin: 0.011, eu: 0.65, blood: 0.0122, carotene: 0.25, age: 0.72, wrinkles: 0.6, freckles: 0.15, sunspots: 0.45, hairMelanin: 0.3, hairRed: 0.3, grey: 0.7, eyes: { left: "Blue", rim: 0.5, ageRing: 0.4, yellowing: 0.25 }, average: 0.8, modes: modes(-0.7, 0.5, 0.2, -0.6, 0.4, -0.3, 0.3), face: face({ "cheeks": -0.3 }), moles: 0.3 },
@@ -4075,6 +4090,8 @@ async function createView(canvas, body, biology, character, gameBase, options = 
     // The finishing pass reads whole pixels of its own picture.
     if (u.origin) gl.uniform2f(u.origin, o.x, o.y);
     screen(gl);
+    // Over a game's picture: where she is skin, the fourth number is left low, so that its film knows.
+    if (o.full && o.over) { gl.uniform1f(u.raw, 3); gl.colorMask(false, false, false, true); gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA); screen(gl); gl.colorMask(true, true, true, true); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
   }
   /** Everything that takes long, one piece a picture: the table of colours, the shape, the skin's pictures. */
   async function paint() {
@@ -4159,7 +4176,7 @@ void main(){
     if(mirrorAt>-90.){ vec4 f=texelFetch(floorSeen,ivec2(gl_FragCoord.xy*2.),0); float up=p.z-mirrorAt; if(up<.004||f.x<=0.)discard; seen=f.x*exp(-up*(.35+3.*f.y)); if(seen<.004)discard; }
     herself_();
     if(dots>.5&&pixel.a<.995){ float g=fract(52.9829189*fract(dot(gl_FragCoord.xy+5.588238*mod(sideY.w,64.),vec2(.06711056,.00583715)))); if(pixel.a<g)discard; pixel.a=1.; }
-    if(mirrorAt>-90.)pixel=vec4(pixel.rgb*seen,seen*.8);
+    if(mirrorAt>-90.)pixel=vec4(pixel.rgb*seen,seen*.8); else pixel.a=1.-flesh;
 }`;
 const edit = (s) => (s.includes("lampDir[3]") && s.includes("out vec4 pixel") ? s.replace("void main(){", HEAD + "void herself_(){") + TAIL : s);
 // ---- how much a level, polished floor shows at every point of the picture
@@ -4193,7 +4210,7 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
   if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("no float pictures");
   gl.getExtension("OES_texture_float_linear"); if (load) files.load = load;
   const street = typeof detail === "string" ? DETAIL[detail] : { ...DETAIL.medium, ...detail }, character = createCharacter();
-  character.load({ ...PEOPLE[person] }); character.look.turn = 0; // the game turns her head
+  character.load({ ...PEOPLE[person] }); character.look.turn = 0; character.look.widest = 4.6; // the game turns her head. Pupils as wide as the dark would have them hide her eyes
   const [body, biology] = await Promise.all([loadBody(base + "data/body.gz"), loadBiology(base + "data/biology.gz")]);
   let D = street;
   // While she loads the game goes on drawing. Before every wait the pipe is put
@@ -4210,8 +4227,8 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
     Object.assign(settings, { pause, breath, easy: async () => { if (performance.now() - began > share) await breath(); } }, how);
     try { return await work(); } finally { pipe.back(kept); long.push(Math.round(performance.now() - clock)); report?.({ slices: long }); for (const k of ["light", "later", "edit", "pause", "breath", "easy"]) settings[k] = old[k]; }
   }
-  const extra = { mirrorAt: -99, dots: 1, floor: null }, blackout = texture(gl, gl.RGBA8, 1, 1);
-  const dress = (u) => { if (u.mirrorAt) gl.uniform1f(u.mirrorAt, extra.mirrorAt); if (u.dots) gl.uniform1f(u.dots, extra.dots); bind(gl, u, "floorSeen", extra.floor || blackout); };
+  const extra = { mirrorAt: -99, dots: 1, floor: null, stock: 1, eyeLight: 0.38 }, blackout = texture(gl, gl.RGBA8, 1, 1);
+  const dress = (u) => { if (u.mirrorAt) gl.uniform1f(u.mirrorAt, extra.mirrorAt); if (u.dots) gl.uniform1f(u.dots, extra.dots); if (u.stock) gl.uniform1f(u.stock, extra.stock); if (u.eyeLight) gl.uniform1f(u.eyeLight, extra.eyeLight); bind(gl, u, "floorSeen", extra.floor || blackout); };
   let floorP, overP, airP, cityP, view;
   Object.assign(settings, { unit: UNIT, trust: true }); // whether a frame buffer is whole is never asked: the answer waits for all that the card still has to do
   await aside({ light: true, later, edit }, async () => {
@@ -4363,8 +4380,8 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
       view.draw(flags({ own: !!o.own && !wet, thin: wet ? 1 : 0, block: b, w: b[32], h: b[33], near: near && !wet, hairs: Math.round(flags().hairs * (wet ? 0.35 : 1)), segments: D.segments }));
       if (wet) { gl.bindFramebuffer(gl.FRAMEBUFFER, into); gl.viewport(...box); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(overP.program); bind(gl, overP, "seen", half.t); screen(gl); }
     },
-    /** Air in degrees (sweat, flush) and how wet she is, 0 to 1. The skin is drawn afresh, so not every picture. */
-    weather({ air: a, wet }) { const v = {}; if (a !== undefined && Math.abs(a - character.values.air) >= 1) v.air = a; if (wet !== undefined && Math.abs(wet - character.values.wet) >= 0.12) v.wet = wet; if (Object.keys(v).length) character.set(v); },
+    /** Air in degrees (sweat, flush, pallor), how wet she is, and sweat of her own from running, both 0 to 1. The skin is drawn afresh, so not every picture. */
+    weather({ air: a, wet, sweat }) { const v = {}; if (sweat !== undefined && Math.abs(sweat - character.values.sweat) >= 0.1) v.sweat = sweat; if (a !== undefined && Math.abs(a - character.values.air) >= 1) v.air = a; if (wet !== undefined && Math.abs(wet - character.values.wet) >= 0.12) v.wet = wet; if (Object.keys(v).length) character.set(v); },
     /** Where her eyes go: "you" (the camera), "ahead", "around", or a point in the world. */
     look(at) { if (Array.isArray(at)) { character.look.follow = "point"; character.look.point = at; } else character.look.follow = at; },
   };

@@ -168,3 +168,9 @@ craigsmith | CC0 1.0
 https://freesound.org/people/craigsmith/sounds/675947/
 675947_2524442-hq.mp3
 hitwater 1: 0.956 -> 29.694; hitwater 2: 2.790 -> 30.314
+
+9mm Snap Caps Load into Magazine (dummy rounds)
+loganzsound | CC0 1.0
+https://freesound.org/people/loganzsound/sounds/873155/
+873155_16682330-hq.mp3
+load 1: 0.276 -> 31.034; load 2: 2.680 -> 31.344; load 3: 4.300 -> 31.654; load 4: 6.220 -> 31.964

@@ -224,6 +224,8 @@ float lampReach(int i,vec3 p,vec3 n,out float inside){ // the head has a picture
     if(far>0.)b=reachIn(i,i*2,(shadeClip[i*2]*vec4(p+n*.004+lampDir[i]*.002,1.)).xyz,shadeSpan.x,ib);
     inside=mix(ia,ib,step(.5,far)); return mix(a,b,far);
 }
+/** The game's film drains colour, most where it is dark. An iris gets as much more as it will lose there. */
+uniform float stock; vec3 rich(vec3 c){float g=dot(c,vec3(.32,.55,.13)); return max(vec3(0.),g+(c-g)*(1.+stock));}
 vec3 soft(vec3 n){return max(vec3(0.),sh[0]+sh[1]*n.y+sh[2]*n.z+sh[3]*n.x+sh[4]*n.x*n.y+sh[5]*n.y*n.z+sh[6]*(3.*n.z*n.z-1.)+sh[7]*n.x*n.z+sh[8]*(n.x*n.x-n.y*n.y));}
 float pow5(float x){float y=x*x;return y*y*x;}
 /** GGX times visibility times pi: multiply by light, F and n.l. A wide lamp

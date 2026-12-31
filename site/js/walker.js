@@ -43,6 +43,10 @@ const GAITS = [
   ["Sprint_Loop", 8.25],
 ];
 
+// What carries a turn to the side and a look up or down: joint, share of the
+// turn, share of a lifted chin. BOWED: how far up and down the two clips aim.
+const BENT = [["spine_01", 0.3, 0], ["spine_02", 0.32, 0], ["spine_03", 0.3, 0.14], ["neck_01", 0.04, 0.3], ["Head", 0.04, 0.28]], BOWED = 1.22;
+
 function createWalker(rig, ground) {
   const clips = rig?.clips || {};
   const w = {
@@ -51,11 +55,12 @@ function createWalker(rig, ground) {
     spin: 0,         // radians a second that something else than her legs turns her
     crouch: false, formal: false, lamp: false,
     turn: 0,         // how far her upper body is turned from her legs, to where she aims
-    lean: 0,         // how far up she looks along the gun
+    lean: 0,         // how far up she looks along the gun, or with her own eyes
     raised: false,   // she looks along it
     back: false,     // she walks backwards
     hold: null,      // whatever has her arms sets them, once she is posed: (dt) => how much of each
     slack: 1,        // how far the arms may hang by themselves
+    stride: 0,       // how far she is through two steps, 0 to 1
     hop: 0, rising: 0, airborne: false,
     bones: rig?.bones, torch: null, flame: [5.2, 4.3, 2.3],
     calm: { left: 1, right: 1 }, // how far each arm may hang by itself: when she stands or walks and has nothing in it
@@ -67,7 +72,7 @@ function createWalker(rig, ground) {
   // of the hold is left, `z`: the floor under it, `lift`: a small step's arc.
   const leg = () => ({ held: false, down: true, x: 0, y: 0, yaw: 0, k: 0, ox: 0, oy: 0, oa: 0, z: null, step: 0 });
   const feet = { l: leg(), r: leg() };
-  let gaze = 0, twist = 0, tilt = 0, chin = 0, lastX = 0, lastY = 0;
+  let bends = null, gaze = 0, twist = 0, tilt = 0, chin = 0, lastX = 0, lastY = 0;
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   let now = null;      // the action in charge
   const fading = [];   // earlier ones on their way out
@@ -181,6 +186,7 @@ function createWalker(rig, ground) {
     }
 
     // ---------------------------------------------------------- the mixture
+    bends ||= ["Down", "Up"].map((way) => rig.between("Pistol_Aim_Neutral", "Pistol_Aim_" + way, BENT.map(([name]) => name)));
     rig.clear();
     let taken = 0;
     const layers = [];
@@ -215,6 +221,7 @@ function createWalker(rig, ground) {
       const creep = 0.718 * length("Crouch_Fwd_Loop");
       stride = (sum ? stride / sum : 1.3) * (1 - low) + creep * low;
       phase = (phase + ((w.back ? -pace : pace) * dt) / stride + 1) % 1;
+      w.stride = phase;
       const up = base * (1 - low), down = base * low;
       rig.mix("Idle_Loop", clock % length("Idle_Loop"), up * idle);
       rig.mix("Walk_Loop", phase * length("Walk_Loop"), up * weights[0] * (1 - formal));
@@ -229,18 +236,23 @@ function createWalker(rig, ground) {
     rig.settle();
     rig.overlay("Idle_Torch_Loop", clock % length("Idle_Torch_Loop"), lampK * (1 - 0.9 * taken), true);
     rig.chain();
-    // Her upper body follows the gun, her legs the way she walks.
+    // Her upper body follows the gun, her legs the way she walks. Up and down
+    // she bends as she does in the clips that aim there.
     twist = ease(twist, w.turn * (1 - taken), 14);
     tilt = ease(tilt, w.lean * (1 - taken), 12);
     // Bent low she lifts her head to see along it.
     chin = ease(chin, w.raised ? low * (1 - taken) : 0, 10);
-    if (Math.abs(twist) + Math.abs(tilt) + chin > 0.003)
-      [["spine_01", 0.3, 0.1, 0], ["spine_02", 0.32, 0.15, 0], ["spine_03", 0.3, 0.2, 0.14], ["neck_01", 0.04, 0.2, 0.3], ["Head", 0.04, 0.25, 0.28]].reduce((at, [name, k, up, nod]) => {
+    if (Math.abs(twist) + Math.abs(tilt) + chin > 0.003) {
+      const way = bends[tilt < 0 ? 0 : 1], much = Math.min(1.1, Math.abs(tilt) / BOWED);
+      BENT.reduce((at, [name, k, nod], i) => {
         at += twist * k;
+        const c = Math.cos(at), s = Math.sin(at), [by, [x, y, z]] = way[i];
         rig.twist(rig.id[name], twist * k);
-        rig.spin(rig.id[name], tilt * up + chin * nod, [Math.cos(at), -Math.sin(at), 0]);
+        rig.spin(rig.id[name], by * much, [c * x + s * y, c * y - s * x, z]);
+        if (chin * nod > 0.002) rig.spin(rig.id[name], chin * nod, [c, -s, 0]);
         return at;
       }, 0);
+    }
 
     // ---------------------------------------------------------- the gaze
     // Head, neck and chest share a look to where the player looks.

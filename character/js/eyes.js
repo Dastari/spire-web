@@ -29,7 +29,7 @@ uniform vec4 ring[2];   // melanin round the pupil, how wide, dark rim, flecks
 uniform vec4 wedge[2];  // a slice of another colour: angle, half width, its melanin, on
 uniform vec4 white_;    // bloodshot, yellowing, blue cast, age ring
 uniform vec4 whitePigment; // melanin specks in the white, wetness, contrast of the fibres, tired rims
-uniform float lidUp[34],lidLow[34];
+uniform float lidUp[34],lidLow[34],eyeLight;
 vec3 stroma(vec4 k,vec3 light,float fibre){ // light goes in, partly scatters back, partly meets melanin
     vec3 eu=vec3(1.05,1.95,3.3),ph=vec3(.42,1.55,4.6),s=mix(eu,ph,k.y);
     vec3 blue=vec3(.105,.185,.30)*k.z*(.55+.9*fibre)+vec3(.20,.215,.215)*k.z*k.z*fibre*.75;   // fine fibres scatter blue, thick ones white
@@ -51,6 +51,8 @@ void main(){
     // ---- light
     vec3 N=normalize(normal),nw=normalize(transpose(M)*n); vec3 amb=soft(normalize(nw+vec3(0.,0.,.1)))*shade; vec3 inside_=vec3(0.); float reach[3]; float fr=pow5(1.-max(0.,dot(nw,V)))*.98+.02;
     for(int i=0;i<3;i++){reach[i]=0.; if(i>=lamps)continue; float g; reach[i]=lampReach(i,p,N,g)*mix(1.,open,.72);}
+    // The eye light: a small lamp just over the lens that lights nothing else, as strong as what lights her face.
+    vec3 face=soft(V); for(int i=0;i<lamps;i++)face+=lampHue[i]*.32*mix(.35,1.,reach[i]); vec3 obie=face*eyeLight; amb+=obie*mix(.05,.22,open);
     // ---- white of the eye
     float ang=atan(h.y,h.x),lon=acos(clamp(normalize(h).z,-1.,1.)); vec3 sp=normalize(h)*vec3(1.,1.,1.);
     float shot=white_.x; vec3 sc=mix(vec3(.60,.565,.53),vec3(.58,.49,.32),white_.y); sc=mix(sc,vec3(.60,.66,.74),white_.z*.55);
@@ -84,9 +86,9 @@ void main(){
         fibre=max(0.,fibre-.38*pit-.35*folds);
         vec3 gn=normalize(vec3(-u*.24*(collar*sign(z-col_)*1.2+.2)+.20*vec2(-u.y,u.x)*(f1-.5),1.));
         // Light bends in as well and gathers on the far side.
-        vec3 il=soft(normalize(transpose(M)*vec3(0.,0.,1.)))*shade*.92;
+        vec3 il=soft(normalize(transpose(M)*vec3(0.,0.,1.)))*shade*.92+obie*1.5;
         for(int i=0;i<lamps;i++){vec3 L=M*lampDir[i]; if(L.z<-.1)continue; vec3 li=-refract(-L,vec3(0.,0.,1.),1./1.376); float g=max(0.,dot(gn,li)); float gather=1.+.95*dot(x.xy/ri,-L.xy)*smoothstep(-.1,.4,L.z); float rim=smoothstep(-.05,.35,L.z+.55*dot(x.xy/ri,-L.xy)); il+=lampHue[i]*reach[i]*g*max(.12,gather)*rim;}
-        vec3 ic=stroma(mix_,il,fibre); ic*=1.-.55*pit*(1.-.5*mix_.x);
+        vec3 ic=stroma(mix_,il,fibre); ic=rich(ic)*(1.-.55*pit*(1.-.5*mix_.x));
         // Without the dark layer light comes back through from inside the eye.
         float glow=1.-iris[side].w; vec3 back=vec3(.62,.115,.085)*(amb*.5+whiteLit*.42); ic+=glow*back*exp(-mix_.x*vec3(1.2,2.2,3.4)*2.)*(.42+.5*(1.-fibre));
         ic*=1.-ring[side].z*.86*smoothstep(.76,1.0,r)*(1.-.4*glow); ic*=mix(1.,.55,smoothstep(.10,.0,z)); // dark rim, dark edge at the pupil
@@ -101,6 +103,7 @@ void main(){
     vec3 nt=normalize(n+.010*(vec3(value(h*900.,81),value(h*900.,82),.5)-.5)*(1.-in_)); nw=normalize(transpose(M)*nt); float ndv=max(.03,dot(nw,V)); vec3 R=reflect(-V,nw); float wetness=whitePigment.y;
     float so=smoothstep(-.10,.16,up-el)*smoothstep(-.06,.10,el-low); vec3 rh=R; vec3 spec=fr*textureLod(around,rh,mix(2.2,.35,wetness)).rgb*mix(.10,1.,so);
     for(int i=0;i<lamps;i++){vec3 H=normalize(lampDir[i]+V); float nl=max(0.,dot(nw,lampDir[i])); if(nl<=0.)continue; spec+=lampHue[i]*nl*mix(reach[i],reach[i]*so,.6)*glint(mix(.05,.012,wetness),max(0.,dot(nw,H)),nl,ndv,lampSize[i]*.55)*(.02+.98*pow5(1.-max(0.,dot(V,H))));}
+    if(eyeLight>0.){ vec3 L=normalize(V+vec3(0.,0.,.42)),H=normalize(L+V); spec+=min(obie*3.2*glint(.045,max(0.,dot(nw,H)),max(.05,dot(nw,L)),ndv,.02)*.05,face*5.); }
     plain(col+spec*wetness);
 }`;
 // Lashes, the dark behind lips and in the nostrils, and the line of tears.
@@ -161,8 +164,8 @@ export function pupilWidth(luminance, age = 35, field = 60) {
 export function createGaze(random = Math.random) {
   const s = {
     turn: 0, // how far the head follows the eyes, 0 to 1
-    follow: "you", // you, lamp, point, around, ahead
-    point: [0, 1, 1.6], pupil: "auto", dilation: 0, blinking: true, rate: 17, lids: [0, 0], squint: 0, heavy: 0, rest: 0, focus: 1, wobble: 0,
+    follow: "you", // you, lamp, point, ahead, around: ahead, but alive
+    point: [0, 1, 1.6], pupil: "auto", dilation: 0, blinking: true, rate: 17, lids: [0, 0], squint: 0, heavy: 0, rest: 0, focus: 1, wobble: 0, widest: 8.6, // the pupils, in mm
   };
   let yaw = [0, 0], pitch = [0, 0], from = null, t0 = 0, span = 0.05, goal = [0, 0, 1], held = [0, 0], tremor = [0, 0], next = 0, small = 0, aim = [0, 0], wide = [3.5, 3.5], clock = 0,
     blink = { at: 1.4, start: -9, full: 1, double: false }, headYaw = 0, headPitch = 0;
@@ -181,7 +184,9 @@ export function createGaze(random = Math.random) {
     clock += dt;
     const mid = scale(add(head.eyes[0], head.eyes[1]), 0.5);
     if (s.follow === "around") {
-      if (clock > next) { const a = (random() - 0.5) * 1.0, b = (random() - 0.42) * 0.42, d = 1.2 + 6 * random() ** 2; aim = [a, b]; goal = add(mid, add(add(scale(head.front, d), scale(head.right, Math.tan(a) * d)), scale(head.up, Math.tan(b) * d))); next = clock + 0.5 + 2.6 * random() ** 1.6; }
+      // The way she faces, never quite the same spot. It goes with her head.
+      if (clock > next) { aim = [(random() - 0.5) * 0.13, (random() - 0.6) * 0.08]; next = clock + 1.4 + 3 * random(); }
+      goal = add(mid, add(add(scale(head.front, 6), scale(head.right, aim[0] * 6)), scale(head.up, aim[1] * 6)));
     } else goal = s.follow === "you" ? targets.you : s.follow === "lamp" ? targets.lamp : s.follow === "point" ? s.point : add(mid, scale(head.front, 6));
     // Small jumps that keep a steady gaze alive.
     if (clock > small) { small = clock + 0.7 + 1.4 * random(); held = [(random() - 0.5) * 0.012, (random() - 0.5) * 0.009]; }
@@ -211,7 +216,7 @@ export function createGaze(random = Math.random) {
     // Pupils: quick to narrow, slow to widen, never quite still.
     const auto = pupilWidth(luminance, age), near = 1 - 0.18 * Math.min(1, 0.5 / Math.max(0.3, Math.hypot(...sub(goal, mid)))), base = s.pupil === "auto" ? auto * near * (1 + s.dilation * 0.6) : s.pupil,
       hippus = s.pupil === "auto" ? 1 + 0.018 * Math.sin(clock * 1.9) + 0.014 * Math.sin(clock * 3.3 + 1) : 1;
-    for (let e = 0; e < 2; e++) { const w = Math.min(8.6, Math.max(1.4, base * hippus)), rate = w < wide[e] ? 5.5 : 1.3; wide[e] += (w - wide[e]) * Math.min(1, dt * rate); }
+    for (let e = 0; e < 2; e++) { const w = Math.min(s.widest, Math.max(1.4, base * hippus)), rate = w < wide[e] ? 5.5 : 1.3; wide[e] += (w - wide[e]) * Math.min(1, dt * rate); }
     return { yaw: yaw.map((v) => v + tremor[0] * (1 - s.wobble) + shake[0]), pitch: pitch.map((v) => v + tremor[1]), closed, squint: [s.squint, s.squint], pupil: wide };
   }
   return { state: s, update, blink: () => { blink.at = clock; }, calm: () => { blink.start = -9; blink.at = clock + 3; }, still: () => { small = 1e9; held = [0, 0]; } , settle: () => { wide = [null, null].map(() => 3.5); } };

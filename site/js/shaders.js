@@ -69,6 +69,14 @@ vec3 glow(vec3 p){
     vec3 q=vec3((p.xy-CENTER+80.)/160.,(p.z+3.)/64.);
     return textureLod(fluence,q,0.).rgb;
 }
+/** What of it a mist sends to the eye. The stored light is smeared over a
+ * metre, so taken as it is every bank would shine by itself. Far from a lamp
+ * it stays dark; right beside one it does not run away. */
+vec3 hangs(vec3 p){
+    vec3 g=glow(p);
+    float l=dot(g,vec3(.3,.5,.2));
+    return g*(.16+.84*smoothstep(.02,.4,l))*.5/(1.+1.3*l);
+}
 const vec3 NIGHT=vec3(.0065,.0098,.0145);
 `;
 
@@ -1204,6 +1212,57 @@ void main(){
     pixel=vec4(c*a*min(1.,max(dim,.15)),a*min(1.,tone.a)*dim);
 }`;
 
+// What one lamp lights of the mist between the lens and the wall behind it,
+// worked out in one go. The nearest lamps have beams with shadows instead.
+const haloVertex = `
+precision highp sampler3D;
+layout(location=0) in vec4 place; // w: how far it shows
+layout(location=1) in vec3 hue;
+uniform sampler2D depths;
+uniform sampler3D noises;
+flat out vec4 lamp;
+flat out vec3 tone;
+${view}
+void main(){
+    vec2 q=vec2(gl_VertexID%2,gl_VertexID/2)*2.-1.;
+    vec3 o=place.xyz-eye.xyz,V=normalize(o);
+    float d=length(o),R=min(place.w,d*.8);
+    // How much of the lamp itself is in sight.
+    vec4 c=clip*vec4(place.xyz,1.);
+    float seen=0.;
+    if(c.w>.1){
+        vec2 at=c.xy/c.w,px=vec2(.10/(ahead.w*size.x),.10/(ahead.w*size.y))/c.w*2.;
+        for(int i=0;i<5;i++){
+            vec2 s=at+vec2(i==1?1.:i==2?-1.:0.,i==3?1.:i==4?-1.:0.)*px;
+            float n=textureLod(depths,s*.5+.5,0.).r*2.-1.,far=.09/max(1.0004-n,1e-6);
+            seen+=smoothstep(c.w-1.1,c.w-.5,far)*.2;
+        }
+    }
+    float bank=textureLod(noises,place.xyz*vec3(.034,.034,.085)+vec3(sideX.w*.0052,-sideX.w*.0034,-sideX.w*.006),0.).a;
+    lamp=vec4(place.xyz,R);
+    tone=hue/(1.+.06*dot(hue,vec3(.3,.5,.2)))*seen*mix(.5,1.6,smoothstep(.3,.7,bank))*exp(-d*.016)*smoothstep(2.,9.,d);
+    vec3 side=normalize(cross(V,vec3(0.,0.,1.))),up=cross(side,V);
+    vec3 p=place.xyz+(side*q.x+up*q.y)*R/sqrt(1.-R*R/(d*d));
+    gl_Position=max(tone.r,max(tone.g,tone.b))<1e-4?vec4(2.,2.,2.,1.):clip*vec4(p,1.);
+}`;
+const haloFragment = `
+flat in vec4 lamp;
+flat in vec3 tone;
+uniform sampler2D depths;
+uniform float strength;
+out vec4 pixel;
+${view}
+void main(){
+    vec2 at=gl_FragCoord.xy*size.zw;
+    vec3 end=locate(at*2.-1.,textureLod(depths,at,0.).r)-eye.xyz,o=lamp.xyz-eye.xyz;
+    float far=min(length(end),200.);
+    vec3 dir=normalize(end);
+    float b=dot(o,dir),h2=max(0.,dot(o,o)-b*b),k=1.-h2/(lamp.w*lamp.w);
+    if(k<=0.)discard;
+    float h=sqrt(h2+.06);
+    pixel=vec4(tone*strength*k*k*(atan((far-b)/h)+atan(b/h))/h,0.);
+}`;
+
 const dialVertex = `
 layout(location=0) in vec4 dial;  // centre, radius
 layout(location=1) in vec2 face;
@@ -1590,7 +1649,7 @@ vec3 rays(vec3 start,vec3 dir,float t0,float t1,float far,float jitter,float lef
             if(open<=0.)continue;
             // Smoke hangs in the beam, and every bank of mist catches it.
             float smoke=texture(noises,p*vec3(.075,.075,.11)-vec3(t*.004,0.,t*.009)).a;
-            float thick=.14+.5*smoothstep(.32,.72,smoke)+6.*mist(p,t).x;
+            float thick=.14+.5*smoothstep(.32,.72,smoke)+5.*mist(p,t).x;
             // Vapour sends most of the light on, so a lamp ahead blazes.
             float c=-dot(v,dir)/d,phase=.84/pow(1.16-.8*c,1.5);
             // The hood of a lamp keeps its light off the sky.
@@ -1677,7 +1736,7 @@ void main(){
                 vec2 d=mist(p,t);
                 if(d.x<=.0004)continue;
                 // Lamps strike the crest of a bank. Its foot lies in shade.
-                vec3 lit=glow(p+vec3(0.,0.,.25))*(.3+.95*d.y)*(shafts>0.?.72:1.)+vec3(.0065,.0105,.012)*(.4+.8*d.y);
+                vec3 lit=hangs(p+vec3(0.,0.,.25))*(.3+.95*d.y)+vec3(.0040,.0066,.0078)*(.4+.8*d.y);
                 float step_=1.-exp(-d.x*weight*w);
                 low.rgb+=low.a*step_*lit;
                 low.a*=1.-step_;
@@ -1694,7 +1753,7 @@ void main(){
             vec3 p=start+dir*(t0+dt*s);
             float d=.0021+.0016*exp(-max(0.,p.z)*.16);
             if(eye.w>0.)d*=mix(.22,1.,smoothstep(5.,34.,eye.w));
-            vec3 s_=glow(p)*mix(.72,.5,min(1.,shafts))+vec3(.006,.0095,.0115);
+            vec3 s_=hangs(p)*.9+vec3(.0040,.0064,.0078);
             for(int k=0;k<3;k++){
                 vec3 v=p-stands[k];
                 float along=dot(v,beams[k]),miss=length(v-beams[k]*along);
@@ -1748,6 +1807,8 @@ void main(){
     a/=total;
     ivec2 at=ivec2(gl_FragCoord.xy);
     vec3 c=texelFetch(source,at,0).rgb*a.a+a.rgb;
+    // Skin leaves its mark in the fourth number of whatever moves. The film reads it.
+    float skin=texelFetch(depths,at,0).r<texelFetch(still,at,0).r?clamp(1.-texelFetch(source,at,0).a,0.,1.)*a.a:0.;
     vec3 ray=ahead.xyz+sideX.xyz*(uv.x*2.-1.)+sideY.xyz*(uv.y*2.-1.),mid=body.xyz+vec3(0.,0.,.95);
     float deep=dot(mid-eye.xyz,ahead.xyz);
     vec3 q=eye.xyz+ray*deep;
@@ -1756,11 +1817,12 @@ void main(){
         // outline is feathered here, or she would look cut out with scissors.
         float px=ahead.w*deep,spread=clamp(.0045/px,.75,1.5);
         vec4 hers=vec4(0.),rest=vec4(0.);
+        float bare=0.;
         bool own_=her(at,deep);
         for(int i=-2;i<3;i++)for(int j=-2;j<3;j++){
             ivec2 k=at+ivec2(i,j);
-            vec4 t=vec4(min(texelFetch(source,k,0).rgb,vec3(8.)),1.)*exp(-.5*float(i*i+j*j)/(spread*spread));
-            if(her(k,deep))hers+=t;else rest+=t;
+            vec4 s=texelFetch(source,k,0),t=vec4(min(s.rgb,vec3(8.)),1.)*exp(-.5*float(i*i+j*j)/(spread*spread));
+            if(her(k,deep)){hers+=t;bare+=clamp(1.-s.a,0.,1.)*t.w;}else rest+=t;
         }
         float cover=hers.w/(hers.w+rest.w);
         if(cover>0.){
@@ -1789,9 +1851,10 @@ void main(){
             front+=wrap.rgb*.1*(wrap.w*.1)*.55;
             vec3 back=own_&&rest.w>0.?rest.rgb/rest.w*a.a+a.rgb:c;
             c=mix(back,front,cover);
+            skin=bare/hers.w*cover;
         }
     }
-    pixel=vec4(min(c,vec3(60.)),1.);
+    pixel=vec4(min(c,vec3(60.)),1.-skin);
 }`;
 
 // ------------------------------------------------------------ lens
@@ -1873,13 +1936,18 @@ void main(){
     vec2 shift=q*r*.0065;
     vec3 c=vec3(texture(source,uv+shift).r,texture(source,uv).g,texture(source,uv-shift).b);
     vec3 b=texture(bloom,uv).rgb*glowing;
-    c=mix(c,b*.23,.07)+b*.016;
+    c=mix(c,b*.23,.035)+b*.006;
     // Light that went through the film came back off its base as a red rim.
     c+=vec3(1.,.27,.07)*max(0.,dot(b,vec3(.3,.5,.2))-.5)*.02*flare;
     vec3 streak=texture(streaks,uv).rgb;
-    c+=mix(streak,vec3(dot(streak,vec3(.33)))*vec3(.8,.95,1.15),.35)*.5*flare;
+    c+=mix(streak,vec3(dot(streak,vec3(.33)))*vec3(.8,.95,1.15),.35)*.16*flare;
     c*=exposure*(1.-.95*r);
+    vec3 own=c*vec3(.98,1.,1.14); // skin under yellow lamps still looks like skin
+    float skin=1.-texture(source,uv).a;
     float v=dot(c,vec3(.25,.6,.15));
+    // What no lamp reaches falls away into black.
+    float deep=mix(1.,mix(.5,1.,smoothstep(0.,.1,v)),noir*1.6);
+    c*=deep;own*=mix(1.,deep,.6);v*=deep;
     // Silver-rich shadows drained of colour, lamplight left alone.
     float dark=1.-smoothstep(0.,.22,v);
     c=mix(c,v*vec3(.72,1.06,.98),dark*.5);
@@ -1891,6 +1959,8 @@ void main(){
     float grey=dot(c,vec3(.32,.55,.13)),most=max(c.g,c.b);
     float keep=max(smoothstep(.45,.78,(c.r-most)/(c.r+1e-4)),max(.8*gold,.45*warm*smoothstep(.12,.8,grey)));
     c=mix(c,grey*vec3(.985,1.,1.02),noir*.92*(1.-keep));
+    // Skin keeps most of its own colour, and holds it under a strong lamp.
+    if(skin>0.)c=mix(c,own/(1.+1.3*dot(own,vec3(.32,.55,.13))),.52*skin);
     c=max(vec3(0.),(c-.0016)*1.06);
     // Clipped lamps keep some of their colour instead of burning to white.
     float top=max(c.r,max(c.g,c.b));

@@ -391,6 +391,7 @@ class Arms {
 //   const gun = new Handling(facts, poses, moves);
 //   gun.on((name, where) => ...)             events: shot, case out, bolt back ...
 //   gun.press(); gun.release(); gun.play("reload"); gun.aim = true;
+//   gun.stride = 0.25;                       how far she is through two steps (0 to 1), if somebody knows
 //   const now = gun.step(seconds);
 //     now.gun     matrix of the gun, seen from the eye: x forward, y up, z right
 //     now.nodes   matrix of every moving part in the gun's space
@@ -497,7 +498,7 @@ class Handling {
     const ready = (this.aim || this.down || this.cycle) && this.setting !== "0" ? 1 : 0; this.finger.to = [ready]; this.finger.step(left, 3.6, 0.95);
     this.pull.to = [this.down && !(this.clip && !this.clip.soft) ? 1 : 0]; this.pull.step(left, 9.5, 0.9);
     this.running.to = [clamp(this.pace, 0, 2)]; this.running.step(left, 1.6, 1);
-    const p = this.running.x[0], beat = p < 1 ? this.moves.walk.beat : this.moves.walk.beat + (this.moves.run.beat - this.moves.walk.beat) * (p - 1); this.phase += left * beat * (p > 0.02 ? 1 : 0);
+    const p = this.running.x[0], beat = p < 1 ? this.moves.walk.beat : this.moves.walk.beat + (this.moves.run.beat - this.moves.walk.beat) * (p - 1); this.phase = this.stride ?? this.phase + left * beat * (p > 0.02 ? 1 : 0);
     this.flash = Math.max(0, this.flash - left / 0.030); this.heat = Math.max(0, this.heat - left * 0.035);
     return this.look();
   }
@@ -540,9 +541,9 @@ class Handling {
     // breath and steps
     const b = m.breath, [bm, bt] = aim ? b.aim : b.ready, w = this.t * 6.2832 / b.every;
     add([Math.sin(w * 0.5 + 1) * 0.4 * bm, Math.sin(w) * bm, Math.sin(w * 0.37) * 0.8 * bm], [Math.sin(w - 0.5) * bt + Math.sin(w * 2.9) * bt * 0.13, Math.sin(w * 0.61 + 2) * bt * 0.8 + Math.sin(w * 3.7) * bt * 0.1, Math.sin(w * 0.43) * bt], still * (this.hold === "one" ? 1.35 : 1));
-    if (pace > 0.01) {
-      const p = this.phase * 6.2832, k1 = clamp(pace) * (1 - clamp(pace - 1)), k2 = clamp(pace - 1), calm = aim ? 0.25 : 1, st = (a, f) => Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** f;
-      for (const [g, k] of [[m.walk, k1], [m.run, k2]]) add([Math.sin(p * 2 + 0.6) * g.move[0], -(Math.abs(Math.sin(p)) ** 0.8) * g.move[1] * 1.3 + g.move[1] * 0.6 + Math.sin(p * 2 + 0.3) * g.move[1] * 0.35, st(p + 0.3, 0.8) * g.move[2]], [Math.sin(p * 2 - 0.5) * g.turn[0], st(p + 0.05, 0.85) * g.turn[1], st(p - 0.35, 0.9) * g.turn[2]], k * calm * still);
+    if (pace > 0.01) { // one round of the phase is two steps: to either side once, down with each foot
+      const p = this.phase * 6.2832, k1 = clamp(pace) * (1 - clamp(pace - 1)), k2 = clamp(pace - 1), calm = aim ? 0.35 : 1, side = Math.sin(p), down = Math.cos(p * 2 + 0.4);
+      for (const [g, k] of [[m.walk, k1], [m.run, k2]]) add([Math.sin(p * 2) * g.move[0], down * g.move[1], side * g.move[2]], [Math.sin(p * 2 - 0.5) * g.turn[0], Math.sin(p - 0.3) * g.turn[1], Math.sin(p - 0.7) * g.turn[2]], k * calm * still);
     }
     const k = this.kick.x, d = this.drag.x; add([k[0], k[1], k[2]], [k[3] + d[0], k[4] + d[1], k[5] + d[2]], still);
     const gun = M.mul(M.put([s[0], s[1], s[2]], Q.aim(s[3], s[4], s[5])), M.put(V.mul(this.pivot, -1)));
@@ -784,5 +785,5 @@ Carried.out = ([x, y, z]) => [x, -z, y];
 Carried.STREET = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
 Carried.HOUSE = M.back(Carried.STREET);
 Carried.CUBE = "uniform samplerCube uAround; vec3 around(vec3 d, float rough) { return textureLod(uAround, vec3(d.x, -d.z, d.y), rough * 6.5).rgb; }\n";
-return { V, Q, M, Handling, Falling, elbow, Carried, sounds: {"shot":[[0.085,0.42],[1.2249,0.42]],"tail":[[2.9149,1.7],[4.7849,1.7]],"dry":[[6.6548,0.16],[6.9848,0.22]],"selector":[[7.3748,0.16],[7.7048,0.18]],"release":[[8.0547,0.2]],"magout":[[8.4247,0.45],[9.0447,0.45]],"magin":[[9.6647,0.65],[10.4846,0.65]],"magdrop":[[11.3046,0.9],[12.3746,0.6]],"boltback":[[13.1446,0.22],[13.5346,0.22]],"boltforward":[[13.9245,0.11],[14.2045,0.24]],"stock":[[14.6145,0.52],[15.3045,0.34]],"holster":[[15.8144,0.4],[16.3844,0.48]],"grab":[[17.0344,0.45]],"case":[[17.6544,0.45],[18.2744,0.5],[18.9443,0.68],[19.7943,0.55],[20.5143,0.68]],"casemetal":[[21.3643,0.55],[22.0842,0.4],[22.6542,0.5]],"hitstone":[[23.3242,0.65],[24.1442,0.65],[24.9641,0.65],[25.7841,0.4]],"hitmetal":[[26.3541,0.36],[26.8841,0.36],[27.4141,0.38],[27.964,0.7]],"hitwood":[[28.834,0.22],[29.224,0.3]],"hitwater":[[29.6939,0.45],[30.3139,0.55]]} };
+return { V, Q, M, Handling, Falling, elbow, Carried, sounds: {"shot":[[0.085,0.42],[1.2249,0.42]],"tail":[[2.9149,1.7],[4.7849,1.7]],"dry":[[6.6548,0.16],[6.9848,0.22]],"selector":[[7.3748,0.16],[7.7048,0.18]],"release":[[8.0547,0.2]],"magout":[[8.4247,0.45],[9.0447,0.45]],"magin":[[9.6647,0.65],[10.4846,0.65]],"magdrop":[[11.3046,0.9],[12.3746,0.6]],"boltback":[[13.1446,0.22],[13.5346,0.22]],"boltforward":[[13.9245,0.11],[14.2045,0.24]],"stock":[[14.6145,0.52],[15.3045,0.34]],"holster":[[15.8144,0.4],[16.3844,0.48]],"grab":[[17.0344,0.45]],"case":[[17.6544,0.45],[18.2744,0.5],[18.9443,0.68],[19.7943,0.55],[20.5143,0.68]],"casemetal":[[21.3643,0.55],[22.0842,0.4],[22.6542,0.5]],"hitstone":[[23.3242,0.65],[24.1442,0.65],[24.9641,0.65],[25.7841,0.4]],"hitmetal":[[26.3541,0.36],[26.8841,0.36],[27.4141,0.38],[27.964,0.7]],"hitwood":[[28.834,0.22],[29.224,0.3]],"hitwater":[[29.6939,0.45],[30.3139,0.55]],"load":[[31.0339,0.14],[31.3439,0.14],[31.6539,0.14],[31.9638,0.14]]} };
 })();

@@ -352,6 +352,8 @@ export async function createView(canvas, body, biology, character, gameBase, opt
     // The finishing pass reads whole pixels of its own picture.
     if (u.origin) gl.uniform2f(u.origin, o.x, o.y);
     screen(gl);
+    // Over a game's picture: where she is skin, the fourth number is left low, so that its film knows.
+    if (o.full && o.over) { gl.uniform1f(u.raw, 3); gl.colorMask(false, false, false, true); gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA); screen(gl); gl.colorMask(true, true, true, true); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
   }
   /** Everything that takes long, one piece a picture: the table of colours, the shape, the skin's pictures. */
   async function paint() {

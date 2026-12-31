@@ -4,6 +4,7 @@
 //   const gun = new Handling(facts, poses, moves);
 //   gun.on((name, where) => ...)             events: shot, case out, bolt back ...
 //   gun.press(); gun.release(); gun.play("reload"); gun.aim = true;
+//   gun.stride = 0.25;                       how far she is through two steps (0 to 1), if somebody knows
 //   const now = gun.step(seconds);
 //     now.gun     matrix of the gun, seen from the eye: x forward, y up, z right
 //     now.nodes   matrix of every moving part in the gun's space
@@ -111,7 +112,7 @@ class Handling {
     const ready = (this.aim || this.down || this.cycle) && this.setting !== "0" ? 1 : 0; this.finger.to = [ready]; this.finger.step(left, 3.6, 0.95);
     this.pull.to = [this.down && !(this.clip && !this.clip.soft) ? 1 : 0]; this.pull.step(left, 9.5, 0.9);
     this.running.to = [clamp(this.pace, 0, 2)]; this.running.step(left, 1.6, 1);
-    const p = this.running.x[0], beat = p < 1 ? this.moves.walk.beat : this.moves.walk.beat + (this.moves.run.beat - this.moves.walk.beat) * (p - 1); this.phase += left * beat * (p > 0.02 ? 1 : 0);
+    const p = this.running.x[0], beat = p < 1 ? this.moves.walk.beat : this.moves.walk.beat + (this.moves.run.beat - this.moves.walk.beat) * (p - 1); this.phase = this.stride ?? this.phase + left * beat * (p > 0.02 ? 1 : 0);
     this.flash = Math.max(0, this.flash - left / 0.030); this.heat = Math.max(0, this.heat - left * 0.035);
     return this.look();
   }
@@ -154,9 +155,9 @@ class Handling {
     // breath and steps
     const b = m.breath, [bm, bt] = aim ? b.aim : b.ready, w = this.t * 6.2832 / b.every;
     add([Math.sin(w * 0.5 + 1) * 0.4 * bm, Math.sin(w) * bm, Math.sin(w * 0.37) * 0.8 * bm], [Math.sin(w - 0.5) * bt + Math.sin(w * 2.9) * bt * 0.13, Math.sin(w * 0.61 + 2) * bt * 0.8 + Math.sin(w * 3.7) * bt * 0.1, Math.sin(w * 0.43) * bt], still * (this.hold === "one" ? 1.35 : 1));
-    if (pace > 0.01) {
-      const p = this.phase * 6.2832, k1 = clamp(pace) * (1 - clamp(pace - 1)), k2 = clamp(pace - 1), calm = aim ? 0.25 : 1, st = (a, f) => Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** f;
-      for (const [g, k] of [[m.walk, k1], [m.run, k2]]) add([Math.sin(p * 2 + 0.6) * g.move[0], -(Math.abs(Math.sin(p)) ** 0.8) * g.move[1] * 1.3 + g.move[1] * 0.6 + Math.sin(p * 2 + 0.3) * g.move[1] * 0.35, st(p + 0.3, 0.8) * g.move[2]], [Math.sin(p * 2 - 0.5) * g.turn[0], st(p + 0.05, 0.85) * g.turn[1], st(p - 0.35, 0.9) * g.turn[2]], k * calm * still);
+    if (pace > 0.01) { // one round of the phase is two steps: to either side once, down with each foot
+      const p = this.phase * 6.2832, k1 = clamp(pace) * (1 - clamp(pace - 1)), k2 = clamp(pace - 1), calm = aim ? 0.35 : 1, side = Math.sin(p), down = Math.cos(p * 2 + 0.4);
+      for (const [g, k] of [[m.walk, k1], [m.run, k2]]) add([Math.sin(p * 2) * g.move[0], down * g.move[1], side * g.move[2]], [Math.sin(p * 2 - 0.5) * g.turn[0], Math.sin(p - 0.3) * g.turn[1], Math.sin(p - 0.7) * g.turn[2]], k * calm * still);
     }
     const k = this.kick.x, d = this.drag.x; add([k[0], k[1], k[2]], [k[3] + d[0], k[4] + d[1], k[5] + d[2]], still);
     const gun = M.mul(M.put([s[0], s[1], s[2]], Q.aim(s[3], s[4], s[5])), M.put(V.mul(this.pivot, -1)));

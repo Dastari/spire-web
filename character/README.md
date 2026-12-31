@@ -100,7 +100,7 @@ Off shows at once. On takes four pictures, and the cloth has settled when it
 appears. The undergarments are part of her and always stay on.
 
     her.look("you" | "ahead" | "around" | [x, y, z])
-    her.weather({ air: 20, wet: 0 })   degrees, and 0 to 1
+    her.weather({ air: 20, wet: 0, sweat: 0 })   degrees, and 0 to 1
 
 ## The character screen
 

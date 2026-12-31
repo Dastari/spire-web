@@ -222,6 +222,18 @@ async function loadFigure(blob) {
         for (let r = 0; r < 3; r++) world[o + r * 4] = R[r * 3] * v[0] + R[r * 3 + 1] * v[1] + R[r * 3 + 2] * v[2] + (col === 3 ? p[r] : 0);
       }
   }
+  /** How each of these joints turns by itself, from one clip's first pose to
+   * another's: [angle, line], for spin(). Leaves the skeleton in disorder. */
+  function between(from, to, names) {
+    const pose = (name) => (clear(), mix(name, 0, 1), settle(), chain(), names.map((n) => world.slice(id[n] * 12, id[n] * 12 + 12))),
+      a = pose(from), b = pose(to), three = [0, 1, 2],
+      whole = names.map((_, i) => three.map((r) => three.map((c) => three.reduce((s, k) => s + b[i][r * 4 + k] * a[i][c * 4 + k], 0))));
+    return whole.map((m, i) => {
+      const e = i ? three.map((r) => three.map((c) => three.reduce((s, k) => s + m[r][k] * whole[i - 1][c][k], 0))) : m,
+        v = [e[2][1] - e[1][2], e[0][2] - e[2][0], e[1][0] - e[0][1]], l = size3(v);
+      return [Math.atan2(l, e[0][0] + e[1][1] + e[2][2] - 1), l > 1e-6 ? v.map((x) => x / l) : [1, 0, 0]];
+    });
+  }
   /** Bend one leg so its ankle ends `by` away from where it was animated, with
    * the foot turned by `turn`. Returns how far it fell short. */
   function plant(side, by, turn = 0) {
@@ -282,5 +294,5 @@ async function loadFigure(blob) {
     }
     return bones;
   }
-  return { mesh, clips, joints: J, id, bones, world, inverse, clear, mix, settle, overlay, chain, spot, plant, twist, spin, sink, skin };
+  return { mesh, clips, joints: J, id, bones, world, inverse, clear, mix, settle, overlay, chain, spot, plant, twist, spin, between, sink, skin };
 }

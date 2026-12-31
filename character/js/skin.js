@@ -28,6 +28,7 @@ void plain(vec3 c){over=vec4(c,1.);o1=vec4(0.,0.,0.,1.);o2=vec4(0.);o3=vec4(0.);
 #else
 layout(location=0) out vec4 pixel;
 void plain(vec3 c){pixel=vec4(c,1.);}
+float flesh=0.; // how much of it is skin, for a game whose film would drain it
 #endif
 `;
 export const skinVertex = VIEW + BONES + REGIONS + BLUSHED + `
@@ -182,7 +183,7 @@ void main(){
 #ifdef FULL
     over=vec4(spec,1.); o1=vec4(keep,1.); o2=vec4(lit+through,1.); o3=vec4(D,distance(eye.xyz,p));
 #else
-    pixel=vec4(lit*keep+spec,1.);
+    pixel=vec4(lit*keep+spec,1.); flesh=1.;
 #endif
 }`;
 /** Puts the picture together: light under the skin spreads, then takes the
@@ -203,7 +204,8 @@ vec3 curve(vec3 c){ // straight for ordinary light, rolls off above
 void main(){
 #ifdef FULL
     vec2 here=gl_FragCoord.xy-origin; ivec2 at=ivec2(here); vec4 l=texelFetch(lit,at,0),c=texelFetch(colour,at,0),o=texelFetch(over,at,0); vec3 col=o.rgb;
-    if(l.a>.004){
+    if(raw>2.5&&l.a<=.004)discard;
+    if(l.a>.004&&raw<2.5){
         vec4 t=texelFetch(travel,at,0)/l.a; vec3 d=max(t.rgb*.4,vec3(.004)); float scale=frame.z/(t.w*1000.),top=max(d.r,max(d.g,d.b)); vec3 q=l.rgb/l.a;
         if(top*scale>.35){
             vec3 sum=vec3(0.),w=vec3(0.);
@@ -222,7 +224,7 @@ void main(){
 #endif
 #ifdef FULL
     gl_FragDepth=gl_FragCoord.z;
-    if(raw>1.5){ if(c.a<=0.)discard; pixel=vec4(col,min(1.,c.a)); 
+    if(raw>1.5){ if(c.a<=0.)discard; pixel=vec4(col,min(1.,raw>2.5?l.a:c.a)); 
         float z=texelFetch(deep,at,0).r; if(z>beyond){ // at an edge some cards mix her depth with nothing's
  for(int i=0;i<9;i++)z=min(z,texelFetch(deep,clamp(at+ivec2(i%3-1,i/3-1),ivec2(0),ivec2(frame.xy)-1),0).r); if(z>beyond)z=frame.w; } gl_FragDepth=z; return; } // over a game's picture: how much of the point is hers
 #endif

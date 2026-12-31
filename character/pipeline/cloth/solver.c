@@ -21,7 +21,7 @@ typedef struct { float a[3], b[3], ra, rb, leg, sure; } Limb;
 static Limb limb[32];
 static int net[16 * 2];
 static float box[16][6];
-static float o[32]; /* h hh fall damp fast wx wy turning RX RY W AX AY AW time - mx my dead steep air - */
+static float o[32]; /* h hh fall damp fast wx wy turning RX RY W AX AY AW time - mx my dead steep air creep */
 static int c[8];    /* points, fours, lies, limbs, nets, rounds */
 OUT("at") int at(int k) {
   switch (k) { case 0: return (int)p; case 1: return (int)was; case 2: return (int)goal; case 3: return (int)next; case 4: return (int)X0; case 5: return (int)tug; case 6: return (int)mass; case 7: return (int)reach; case 8: return (int)down_; case 9: return (int)weight; case 10: return (int)M; case 11: return (int)bone; case 12: return (int)top; case 13: return (int)over; case 14: return (int)four; case 15: return (int)LI; case 16: return (int)LF; case 17: return (int)limb; case 18: return (int)net; case 19: return (int)o; case 20: return (int)c; case 21: return (int)away; }
@@ -45,14 +45,14 @@ OUT("lead") void lead(float s) {
   for (int i = 0; i < n; i++) { float x = goal[i * 3] - o[16], y = goal[i * 3 + 1] - o[17], l = SQRT(x * x + y * y); if (l == 0) l = 1; away[i * 2] = x / l; away[i * 2 + 1] = y / l; }
 }
 OUT("move") void move(void) {
-  const float h = o[0], hh = o[1], fall = o[2] * .8f, damp = o[3], fast = o[4], wx = o[5], wy = o[6], RX = o[8], RY = o[9], W = o[10], AX = o[11], AY = o[12], AW = o[13], time = o[14], AIR = o[20]; const int wind = wx != 0 || wy != 0, turning = o[7] != 0;
+  const float h = o[0], hh = o[1], fall = o[2] * .8f, damp = o[3], fast = o[4], wx = o[5], wy = o[6], RX = o[8], RY = o[9], W = o[10], AX = o[11], AY = o[12], AW = o[13], time = o[14], AIR = o[20], creep = o[21]; const int wind = wx != 0 || wy != 0, turning = o[7] != 0;
   for (int i = 0, k = 0; i < c[0]; i++, k += 3) {
     if (mass[i] == 0) { p[k] = goal[k]; p[k + 1] = goal[k + 1]; p[k + 2] = goal[k + 2]; continue; }
     float gust = wind ? (.5f + .5f * sine(time * 2.1f + p[k] * 7 + p[k + 1] * 5) * sine(time * 3.7f + p[k + 2] * 6)) * hh : 0;
     float vx = (p[k] - was[k]) * damp, vy = (p[k + 1] - was[k + 1]) * damp, vz = (p[k + 2] - was[k + 2]) * damp, x = p[k], y = p[k + 1]; was[k] = x; was[k + 1] = y; was[k + 2] = p[k + 2];
     float v = SQRT(vx * vx + vy * vy + vz * vz), lag = v > fast ? fast / v : 1; p[k] += vx * lag + wx * gust; p[k + 1] += vy * lag + wy * gust; p[k + 2] += vz * lag + fall;
     if (turning) { float ux = vx / h, uy = vy / h; p[k] += (W * W * x + AW * y + 2 * W * uy - AX - AIR * (RX - W * y)) * hh; p[k + 1] += (W * W * y - AW * x - 2 * W * ux - AY - AIR * (RY + W * x)) * hh; }
-    float s = tug[i]; p[k] += (goal[k] - p[k]) * s; p[k + 1] += (goal[k + 1] - p[k + 1]) * s; p[k + 2] += (goal[k + 2] - p[k + 2]) * s;
+    float s = tug[i], dx = (goal[k] - p[k]) * s, dy = (goal[k + 1] - p[k + 1]) * s, dz = (goal[k + 2] - p[k + 2]) * s; p[k] += dx; p[k + 1] += dy; p[k + 2] += dz; was[k] += dx * creep; was[k + 1] += dy * creep; was[k + 2] += dz * creep; /* back into shape without a spring's rebound */
   }
 }
 static inline void threads(void) {

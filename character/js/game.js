@@ -29,7 +29,7 @@ void main(){
     if(mirrorAt>-90.){ vec4 f=texelFetch(floorSeen,ivec2(gl_FragCoord.xy*2.),0); float up=p.z-mirrorAt; if(up<.004||f.x<=0.)discard; seen=f.x*exp(-up*(.35+3.*f.y)); if(seen<.004)discard; }
     herself_();
     if(dots>.5&&pixel.a<.995){ float g=fract(52.9829189*fract(dot(gl_FragCoord.xy+5.588238*mod(sideY.w,64.),vec2(.06711056,.00583715)))); if(pixel.a<g)discard; pixel.a=1.; }
-    if(mirrorAt>-90.)pixel=vec4(pixel.rgb*seen,seen*.8);
+    if(mirrorAt>-90.)pixel=vec4(pixel.rgb*seen,seen*.8); else pixel.a=1.-flesh;
 }`;
 const edit = (s) => (s.includes("lampDir[3]") && s.includes("out vec4 pixel") ? s.replace("void main(){", HEAD + "void herself_(){") + TAIL : s);
 // ---- how much a level, polished floor shows at every point of the picture
@@ -63,7 +63,7 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
   if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("no float pictures");
   gl.getExtension("OES_texture_float_linear"); if (load) files.load = load;
   const street = typeof detail === "string" ? DETAIL[detail] : { ...DETAIL.medium, ...detail }, character = createCharacter();
-  character.load({ ...PEOPLE[person] }); character.look.turn = 0; // the game turns her head
+  character.load({ ...PEOPLE[person] }); character.look.turn = 0; character.look.widest = 4.6; // the game turns her head. Pupils as wide as the dark would have them hide her eyes
   const [body, biology] = await Promise.all([loadBody(base + "data/body.gz"), loadBiology(base + "data/biology.gz")]);
   let D = street;
   // While she loads the game goes on drawing. Before every wait the pipe is put
@@ -80,8 +80,8 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
     Object.assign(settings, { pause, breath, easy: async () => { if (performance.now() - began > share) await breath(); } }, how);
     try { return await work(); } finally { pipe.back(kept); long.push(Math.round(performance.now() - clock)); report?.({ slices: long }); for (const k of ["light", "later", "edit", "pause", "breath", "easy"]) settings[k] = old[k]; }
   }
-  const extra = { mirrorAt: -99, dots: 1, floor: null }, blackout = texture(gl, gl.RGBA8, 1, 1);
-  const dress = (u) => { if (u.mirrorAt) gl.uniform1f(u.mirrorAt, extra.mirrorAt); if (u.dots) gl.uniform1f(u.dots, extra.dots); bind(gl, u, "floorSeen", extra.floor || blackout); };
+  const extra = { mirrorAt: -99, dots: 1, floor: null, stock: 1, eyeLight: 0.38 }, blackout = texture(gl, gl.RGBA8, 1, 1);
+  const dress = (u) => { if (u.mirrorAt) gl.uniform1f(u.mirrorAt, extra.mirrorAt); if (u.dots) gl.uniform1f(u.dots, extra.dots); if (u.stock) gl.uniform1f(u.stock, extra.stock); if (u.eyeLight) gl.uniform1f(u.eyeLight, extra.eyeLight); bind(gl, u, "floorSeen", extra.floor || blackout); };
   let floorP, overP, airP, cityP, view;
   Object.assign(settings, { unit: UNIT, trust: true }); // whether a frame buffer is whole is never asked: the answer waits for all that the card still has to do
   await aside({ light: true, later, edit }, async () => {
@@ -233,8 +233,8 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
       view.draw(flags({ own: !!o.own && !wet, thin: wet ? 1 : 0, block: b, w: b[32], h: b[33], near: near && !wet, hairs: Math.round(flags().hairs * (wet ? 0.35 : 1)), segments: D.segments }));
       if (wet) { gl.bindFramebuffer(gl.FRAMEBUFFER, into); gl.viewport(...box); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(overP.program); bind(gl, overP, "seen", half.t); screen(gl); }
     },
-    /** Air in degrees (sweat, flush) and how wet she is, 0 to 1. The skin is drawn afresh, so not every picture. */
-    weather({ air: a, wet }) { const v = {}; if (a !== undefined && Math.abs(a - character.values.air) >= 1) v.air = a; if (wet !== undefined && Math.abs(wet - character.values.wet) >= 0.12) v.wet = wet; if (Object.keys(v).length) character.set(v); },
+    /** Air in degrees (sweat, flush, pallor), how wet she is, and sweat of her own from running, both 0 to 1. The skin is drawn afresh, so not every picture. */
+    weather({ air: a, wet, sweat }) { const v = {}; if (sweat !== undefined && Math.abs(sweat - character.values.sweat) >= 0.1) v.sweat = sweat; if (a !== undefined && Math.abs(a - character.values.air) >= 1) v.air = a; if (wet !== undefined && Math.abs(wet - character.values.wet) >= 0.12) v.wet = wet; if (Object.keys(v).length) character.set(v); },
     /** Where her eyes go: "you" (the camera), "ahead", "around", or a point in the world. */
     look(at) { if (Array.isArray(at)) { character.look.follow = "point"; character.look.point = at; } else character.look.follow = at; },
   };

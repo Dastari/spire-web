@@ -84,18 +84,22 @@ export function createCloth(nets, rest, bone, weight, E = null) {
   // Steps are H long, so nothing depends on how many pictures there are in a
   // second. When pictures come late they grow longer, and in the end the cloth falls behind:
   // late pictures must not make the next one later.
-  const H = 1 / 120, MOST = E ? 5 : 3, SLOW = 1 / 60, DEAD = 0.92, AIR = 0.7, STEEP = 0.34, e_ = [0, 0, 0], f_ = [0, 0, 0], o_ = [0, 0, 0];
+  const H = 1 / 120, MOST = E ? 5 : 3, SLOW = 1 / 60, DEAD = 0.92, AIR = 0.7, STEEP = 0.34,
+    // Heavy wool. DAMP: speed kept in a step. SHAPE: how hard it keeps the shape it was cut in, CREEP: how much of that is slow giving
+    // way and not a spring. LATE: seconds until her own speed has reached it, THROW: how much a start or a stop throws it, FULL: turns
+    // faster than this, in radians a second, lift it no further.
+    DAMP = 0.965, SHAPE = 1.6, CREEP = 0.93, LATE = 0.13, THROW = 0.82, FULL = 2.6, e_ = [0, 0, 0], f_ = [0, 0, 0], o_ = [0, 0, 0];
   // How she herself moves, in her own directions: metres and radians a second, and how fast that changes.
   const ride = { vx: 0, vy: 0, w: 0, ax: 0, ay: 0, aw: 0 };
   /** Every point's goal goes on by a share of what is left. */
   function lead(s, m) { if (E) { how[16] = m[0]; how[17] = m[1]; E.lead(s); return; } for (let i = 0; i < n * 3; i++) goal[i] += (next[i] - goal[i]) * s; outward(m); }
   let H0 = H; const box = nets.map(() => new Float32Array(6)); let tugOf = "";
   function sub(limbs, o, h = H) {
-    const hh = h * h, part = h / H, g = -9.81 * hh, damp = Math.pow(0.982, part) * (h / H0), FAST = 3.2 * h, wx = o.wind[0], wy = o.wind[1], loose = o.loose ?? 1, { vx: RX, vy: RY, w: W, ax: AX, ay: AY, aw: AW } = ride, turning = W || AW || RX || RY || AX || AY;
+    const hh = h * h, part = h / H, g = -9.81 * hh, damp = Math.pow(DAMP, part) * (h / H0), FAST = 3.2 * h, wx = o.wind[0], wy = o.wind[1], loose = o.loose ?? 1, { vx: RX, vy: RY } = ride, W = Math.max(-FULL, Math.min(FULL, ride.w)), AX = ride.ax * THROW, AY = ride.ay * THROW, AW = ride.aw * THROW, turning = W || AW || RX || RY || AX || AY;
     H0 = h;
-    { const key = part.toFixed(4) + loose; if (key !== tugOf) { tugOf = key; for (let i = 0; i < n; i++) tug[i] = 1 - Math.pow(1 - pull[i] * (pull[i] < 0.5 ? loose : 1), part); } }
+    { const key = part.toFixed(4) + loose; if (key !== tugOf) { tugOf = key; for (let i = 0; i < n; i++) tug[i] = 1 - Math.pow(1 - pull[i] * (pull[i] < 0.5 ? loose * SHAPE : 1), part); } }
     if (E) {
-      how.set([h, hh, g, damp, FAST, wx, wy, turning ? 1 : 0, RX, RY, W, AX, AY, AW, time, 0, o.middle[0], o.middle[1], DEAD, STEEP, AIR]); many_[5] = o.rounds || 4; many_[3] = limbs.length;
+      how.set([h, hh, g, damp, FAST, wx, wy, turning ? 1 : 0, RX, RY, W, AX, AY, AW, time, 0, o.middle[0], o.middle[1], DEAD, STEEP, AIR, CREEP]); many_[5] = o.rounds || 4; many_[3] = limbs.length;
       limbs.forEach(([a, b, ra, rb, leg], k) => { const q = k * 10; arms[q] = a[0]; arms[q + 1] = a[1]; arms[q + 2] = a[2]; arms[q + 3] = b[0]; arms[q + 4] = b[1]; arms[q + 5] = b[2]; arms[q + 6] = ra; arms[q + 7] = rb; arms[q + 8] = leg ? 1 : 0; arms[q + 9] = a.out ? 1 : 0; });
       E.move();
     } else for (let i = 0; i < n; i++) {
@@ -107,7 +111,8 @@ export function createCloth(nets, rest, bone, weight, E = null) {
         const x = was[k], y = was[k + 1], ux = vx / h, uy = vy / h; // air holds it back as well
         p[k] += (W * W * x + AW * y + 2 * W * uy - AX - AIR * (RX - W * y)) * hh; p[k + 1] += (W * W * y - AW * x - 2 * W * ux - AY - AIR * (RY + W * x)) * hh;
       }
-      const s = tug[i]; p[k] += (goal[k] - p[k]) * s; p[k + 1] += (goal[k + 1] - p[k + 1]) * s; p[k + 2] += (goal[k + 2] - p[k + 2]) * s;
+      const s = tug[i], dx = (goal[k] - p[k]) * s, dy = (goal[k + 1] - p[k + 1]) * s, dz = (goal[k + 2] - p[k + 2]) * s; // back into shape, without the rebound of a spring
+      p[k] += dx; p[k + 1] += dy; p[k + 2] += dz; was[k] += dx * CREEP; was[k + 1] += dy * CREEP; was[k + 2] += dz * CREEP;
     }
     if (o.touch) { const t = o.touch, a = t.from, d = t.way, r = t.radius; // a finger along a line of sight
       for (let i = 0; i < n; i++) { if (!mass[i]) continue; const k = i * 3, x = p[k] - a[0], y = p[k + 1] - a[1], z = p[k + 2] - a[2], s = x * d[0] + y * d[1] + z * d[2], ux = x - s * d[0], uy = y - s * d[1], uz = z - s * d[2], q = len(ux, uy, uz); if (q > r * 2.5 || (t.depth && s > t.depth + 0.12)) continue; const w = Math.exp(-(q * q) / (r * r)); p[k] += t.push[0] * w; p[k + 1] += t.push[1] * w; p[k + 2] += t.push[2] * w; } }
@@ -157,7 +162,7 @@ export function createCloth(nets, rest, bone, weight, E = null) {
       if (fresh || !o.live || !before) { lead(1, o.middle); p.set(goal); was.set(goal); H0 = H; before = limbs; for (const k in ride) ride[k] = 0; const f = fresh; fresh = false; if (o.live && f) for (let i = 0; i < (o.settle ?? 50); i++) sub(limbs, o); return; }
       owed += dt; if (owed < 0.003) return; dt = owed; owed = 0; // too short to be worth a step
       const many = Math.max(1, Math.min(MOST, Math.ceil(dt / H - 0.02))), h = Math.min(dt / many, SLOW);
-      const from = { vx: ride.vx, vy: ride.vy, w: ride.w }, to = r || { vx: 0, vy: 0, w: 0 };
+      const from = { vx: ride.vx, vy: ride.vy, w: ride.w }, late = 1 - Math.exp(-dt / LATE), to = {}; for (const k in from) to[k] = from[k] + ((r?.[k] || 0) - from[k]) * late;
       ride.ax = (to.vx - from.vx) / dt; ride.ay = (to.vy - from.vy) / dt; ride.aw = (to.w - from.w) / dt;
       for (let k = 1; k <= many; k++) { // she moves on evenly between two pictures
         const t = k / many; lead(1 / (many - k + 1), o.middle); ride.vx = from.vx + (to.vx - from.vx) * t; ride.vy = from.vy + (to.vy - from.vy) * t; ride.w = from.w + (to.w - from.w) * t;
