@@ -1,0 +1,170 @@
+Lowtown | Skorpion vz. 61 recordings
+
+Every recording is dedicated to the public domain under CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+
+None of them is a Skorpion: other pistols, airsoft guns and stand-ins are used.
+
+The only derived files are gun.mp3 and gun.json. make.py rebuilds them.
+All takes were trimmed, filtered, level matched, faded and converted to mono;
+the shots were also softly saturated to equal loudness. The Freesound files are
+its public MP3 previews. Each take below: name and number (from one), then its
+start in the original -> start in gun.mp3, in seconds.
+
+The Free Firearm Sound Library
+Still North Media (Ben Jaszczak) | CC0 1.0
+https://opengameart.org/content/the-free-firearm-sound-library
+(archive: Prepared SFX Library.7z)
+
+F_47P.wav  Bersa .380 ACP, near, front of shooter
+shot 1: 0.334 -> 0.085; shot 3: 4.418 -> 1.225
+
+F_41P.wav  Bersa .380 ACP, mid distance (only the echo is used)
+tail 1: 0.438 -> 2.915; tail 2: 4.818 -> 4.785
+
+G_31P.wav  Carl Gustav M45 9 mm SMG, near, front of shooter, single shot
+shot 2: 0.310 -> 0.675; shot 4: 3.508 -> 1.815; shot 5: 6.742 -> 2.365
+
+Glock 17 Trigger Pull
+qubodup (first pull of Stoniac's CC0 Glock17_Trigger) | CC0 1.0
+https://freesound.org/people/qubodup/sounds/842748/
+842748_71257-hq.mp3
+dry 1: 0.002 -> 6.655
+
+9mm Handgun Being Dry Fired
+serøutōnin--deprivəd | CC0 1.0
+https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/674568/
+674568_7157894-hq.mp3
+dry 2: 0.026 -> 6.985
+
+Pocket Pistol safety switch
+mahecic | CC0 1.0
+https://freesound.org/people/mahecic/sounds/803265/
+803265_16571147-hq.mp3
+selector 1: 1.348 -> 7.375; selector 2: 4.386 -> 7.705
+
+Taurus G2c Magazine Release
+NoonerBear | CC0 1.0
+https://freesound.org/people/NoonerBear/sounds/589845/
+589845_3670066-hq.mp3
+release 1: 0.110 -> 8.055
+
+A small pistol's magazine being removed
+serøutōnin--deprivəd | CC0 1.0
+https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/719243/
+719243_7157894-hq.mp3
+magout 1: 0.008 -> 8.425
+
+Browning Hi-Power handgun having its magazine removed and replaced 3x
+serøutōnin--deprivəd | CC0 1.0
+https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/674743/
+674743_7157894-hq.mp3
+magout 2: 4.490 -> 9.045; magin 1: 2.114 -> 9.665; magin 2: 6.384 -> 10.485
+
+GUNRif_M1 GARAND CLIP DROP_MP.wav (a steel rifle clip, not a pistol magazine)
+MPierluissi | CC0 1.0
+https://freesound.org/people/MPierluissi/sounds/460853/
+460853_4986614-hq.mp3
+magdrop 1: 0.602 -> 11.305; magdrop 2: 7.782 -> 12.375
+
+gun_cocking.wav (airsoft pistol)
+Department64 | CC0 1.0
+https://freesound.org/people/Department64/sounds/90965/
+90965_861714-hq.mp3
+boltback 1: 0.258 -> 13.145; boltback 2: 1.472 -> 13.535
+
+Springfield Armory 1911 Slide Release
+areniporgen | CC0 1.0
+https://freesound.org/people/areniporgen/sounds/827946/
+827946_15072041-hq.mp3
+boltforward 1: 0.004 -> 13.925
+
+Pistol slide release.mp3
+ngphil22 | CC0 1.0
+https://freesound.org/people/ngphil22/sounds/233320/
+233320_4216178-hq.mp3
+boltforward 2: 0.050 -> 14.204
+
+A rifle stock being unfolded. full sequence (airsoft AK-47)
+serøutōnin--deprivəd | CC0 1.0
+https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/719242/
+719242_7157894-hq.mp3
+stock 1: 0.336 -> 14.614; stock 2: 0.944 -> 15.305
+
+Holster Pistol
+nioczkus | CC0 1.0
+https://freesound.org/people/nioczkus/sounds/388819/
+388819_932959-hq.mp3
+holster 1: 0.214 -> 15.814
+
+GUNHndl_Revolver Removal from Leather Holster_HvD_OwSFX
+Hano_van_Dalen | CC0 1.0
+https://freesound.org/people/Hano_van_Dalen/sounds/767312/
+767312_15758192-hq.mp3
+holster 2: 6.050 -> 16.384
+
+GUNMech_handling_and_movement_sounds.mp3
+Artninja | CC0 1.0
+https://freesound.org/people/Artninja/sounds/704968/
+704968_10996917-hq.mp3
+grab 1: 3.440 -> 17.034
+
+Brass bullet shell casing drop onto concrete, multiple takes
+GrayJoy | CC0 1.0
+https://freesound.org/people/GrayJoy/sounds/210102/
+210102_3278936-hq.mp3
+case 1: 0.060 -> 17.654; case 2: 2.336 -> 18.274; case 3: 4.108 -> 18.944; case 4: 7.634 -> 19.794; case 5: 9.958 -> 20.514
+
+Small Metal Drop on Portable Grill Surface (a metal piece, not a case)
+loganzsound | CC0 1.0
+https://freesound.org/people/loganzsound/sounds/872962/
+872962_16682330-hq.mp3
+casemetal 1: 0.070 -> 21.364
+
+Coindrop on Metal (coins, not cases)
+Sheyvan | CC0 1.0
+https://freesound.org/people/Sheyvan/sounds/475087/
+475087_3248005-hq.mp3
+casemetal 2: 0.014 -> 22.084; casemetal 3: 9.030 -> 22.654
+
+Foley_Impact_Stones_Strong_Debris_Stereo_DS.wav
+Nox_Sound | CC0 1.0
+https://freesound.org/people/Nox_Sound/sounds/554148/
+554148_9250976-hq.mp3
+hitstone 1: 0.024 -> 23.324; hitstone 2: 4.272 -> 24.144; hitstone 3: 8.018 -> 24.964
+
+Concrete Hit 2 (axe on brick)
+dslrguide | CC0 1.0
+https://freesound.org/people/dslrguide/sounds/321478/
+321478_5485024-hq.mp3
+hitstone 4: 0.458 -> 25.784
+
+Foley bullet hit metal 02.wav
+martian | CC0 1.0
+https://freesound.org/people/martian/sounds/182263/
+182263_84709-hq.mp3
+hitmetal 1: 4.470 -> 26.354; hitmetal 2: 7.300 -> 26.884; hitmetal 3: 12.440 -> 27.414
+
+S20-20 Bonanza ricochets.wav (film effects library)
+craigsmith | CC0 1.0
+https://freesound.org/people/craigsmith/sounds/675954/
+675954_2524442-hq.mp3
+hitmetal 4: 10.698 -> 27.964
+
+Single rock hitting wood.wav
+worthahep88 | CC0 1.0
+https://freesound.org/people/worthahep88/sounds/319226/
+319226_3443504-hq.mp3
+hitwood 1: 0.172 -> 28.834
+
+Single Rock hitting wood 4.wav
+worthahep88 | CC0 1.0
+https://freesound.org/people/worthahep88/sounds/319227/
+319227_3443504-hq.mp3
+hitwood 2: 0.068 -> 29.224
+
+S31-17 Bullets hitting water.wav
+craigsmith | CC0 1.0
+https://freesound.org/people/craigsmith/sounds/675947/
+675947_2524442-hq.mp3
+hitwater 1: 0.956 -> 29.694; hitwater 2: 2.790 -> 30.314

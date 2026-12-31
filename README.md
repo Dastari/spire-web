@@ -85,7 +85,7 @@ and the gun with its magazines. The checks bring made-up things of their own, fr
 
 Sable herself is `site/js/sable.js` and the `sable-` files in `site/data/`. They
 are put together by `python3 pipeline/sable.py [folder]` from the modules of the
-character lab, so change her there. She moves on the skeleton and the clips of
+character lab in [`character/`](character/README.md), so change her there. She moves on the skeleton and the clips of
 `figure.gz`; her skirt, apron and hair are worked out live. The earlier figure in
 `heroine.js` stands in where the graphics card cannot draw her.
 
@@ -101,7 +101,7 @@ magazine takes one from her pockets, 20 before 10. Rounds are not used up yet.
 
 | File | What it does |
 | --- | --- |
-| `site/js/weapons.js`, `site/data/arms-*` | Model, materials, movements, flash, smoke, falling cases. Put together by `pipeline/arms.py` from the weapon lab, so change it there |
+| `site/js/weapons.js`, `site/data/arms-*` | Model, materials, movements, flash, smoke, falling cases. Put together by `pipeline/arms.py` from the weapon lab in [`weapons/`](weapons/README.md), so change it there |
 | `site/js/arms.js` | The gun in her hands: arms and fingers, where it hangs, aim, shots |
 | `site/data/gun.mp3` | Its sounds, all from recordings of other guns |
 

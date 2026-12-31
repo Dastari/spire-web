@@ -1,0 +1,24 @@
+Her body, skin, hair and clothes
+
+Body shape and skeleton
+GNM Body, a parametric model of the human body (Google)
+Apache License 2.0, full text in LICENSE-GNM.txt
+Changed: reduced to 15,100 points, shaped to one person, feet, toes, nails,
+navel and undergarments modelled anew, smooth surface without anatomy.
+
+Colour of skin
+Worked out from published measurements; only numbers made from them are shipped.
+Absorption of haemoglobin after S. Prahl, and of melanin after S. Jacques,
+Oregon Medical Laser Center, https://omlc.org
+Reflectance of human skin: C. Cooksey, D. Allen, B. Tsai, Reference Data Set
+of Human Skin Reflectance, NIST, public domain (work of the US government),
+used to test the result, https://doi.org/10.6028/jres.122.026
+
+Methods, from published papers
+Spreading of light under the skin after P. Christensen and B. Burley (2015),
+light on hair after S. Marschner et al. (2003) and B. Karis (2016), colour of
+a spectrum after C. Wyman, P.-P. Sloan and P. Shirley (2013), cloth after
+M. Macklin et al., XPBD (2016).
+
+Hair, clothes, embroidery, pictures of the skin
+Made for this game. The filigree is the game's own drawing.

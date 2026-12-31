@@ -1,0 +1,3 @@
+"""Rough numbers: how far does the hair outline stand off the head in the concept picture? (pixels -> mm with the solved camera)"""
+import sys,numpy as np,json; sys.path.insert(0,'hairmesh/in'); import overlay as o
+v,f=o.load('hairmesh/in/head.obj'); q,z=o.project(v); m=v[:,1]>1.55; i=np.argmin(np.where(m,q[:,1],1e9)); print('skull top px',q[i].round(1),'depth',z[i].round(3),'mm per px',round(1000*z[i]/o.K[0,0],2)); h,_=o.load('hairmesh/in/current-game-hair.obj'); qh,_=o.project(h); print('old hair px box',qh.min(0).round(),qh.max(0).round()); print('head px x range above y1.60',q[v[:,1]>1.6].min(0).round(),q[v[:,1]>1.6].max(0).round())

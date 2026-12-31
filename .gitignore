@@ -3,3 +3,5 @@ node_modules/
 *.so
 build/
 .env
+# beside the painting she was made after, which is not ours to give away
+character/shots/*-beside-original.jpg
