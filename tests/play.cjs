@@ -91,6 +91,55 @@ const parts = {
     await page.keyboard.press("c");
     await wait(300);
     check("C goes overhead", await get(() => overhead));
+    // The free camera leaves her standing, flies where it looks and stays inside the city.
+    for (const from of ["overhead", "street"]) {
+      await get((way) => { flying && land(); if (overhead !== (way === "overhead")) switchCamera(); }, from);
+      await wait(300);
+      const view = await get(() => ({ v: { ...(overhead ? districtView : state) }, me: [me.x, me.y, me.z] }));
+      await page.keyboard.press("n");
+      await wait(200);
+      const start = await get(() => ({ ...flight }));
+      await page.keyboard.down("w");
+      await wait(900);
+      await page.keyboard.up("w");
+      const end = await get(() => ({ ...flight, me: [me.x, me.y, me.z] }));
+      const run = [end.x - start.x, end.y - start.y, end.z - start.z], far = Math.hypot(...run),
+        p = Math.cos(start.pitch), line = [Math.sin(start.yaw) * p, Math.cos(start.yaw) * p, Math.sin(start.pitch)];
+      const straight = run.reduce((a, v, i) => a + v * line[i], 0) / far;
+      check(`N frees the camera from the ${from} view`, far > 1.5 && straight > 0.999, `${far.toFixed(1)} m`);
+      check("she stays where she is", Math.hypot(...end.me.map((v, i) => v - view.me[i])) < 0.02);
+      await page.keyboard.press("n");
+      await wait(400);
+      check("N goes back", await get((way) => !flying && overhead === (way === "overhead"), from));
+    }
+    await page.keyboard.press("n");
+    await get(() => ((airspeed = 40), (flight.pitch = 1.5)));
+    await page.keyboard.down("Shift");
+    await page.keyboard.down("w");
+    await wait(1500);
+    const top = await get(() => flight.z);
+    await get(() => (flight.pitch = 0));
+    await wait(2500);
+    await page.keyboard.up("w");
+    await page.keyboard.up("Shift");
+    const edge = await get(() => Math.hypot(flight.x - 7.85, flight.y - 11.55));
+    check("the free camera stays inside the city", top > 50 && top <= 56 && edge <= 76.01, `${top.toFixed(0)} m up, ${edge.toFixed(0)} m out`);
+    await get(() => findHer());
+    check("R finds her", await get(() => Math.abs(angle(Math.atan2(me.x - flight.x, me.y - flight.y) - flight.yaw)) < 0.01));
+    await page.keyboard.press("Space");
+    check("her own keys rest meanwhile", await get(() => !me.airborne && !me.hop));
+    // A slow moment in the air must not leave the street blurred.
+    const sharp = await get(() => {
+      land();
+      const before = drawing.info().quality;
+      takeOff();
+      for (let i = 0; i < 300; i++) drawing.pace(120);
+      const air = drawing.info().quality;
+      land();
+      return [before, air, drawing.info().quality];
+    });
+    check("landing brings the resolution back", sharp[2] === sharp[0] && sharp[1] <= sharp[0], sharp.map((q) => q.toFixed(2)).join(", "));
+    await get(() => ((airspeed = 5), overhead || switchCamera()));
     await page.keyboard.press("c");
     // A lift, by its prompt.
     await get(() => {
@@ -145,6 +194,15 @@ const parts = {
       check(`quality ${q}`, !r.err, `${r.width}x${r.height}, ${r.count} blocks`);
     }
     await page.evaluate(() => menu.change({ quality: "auto" }));
+    await get(() => menu.open("Views"));
+    const camera = page.getByRole("button", { name: /^Camera: / });
+    const ways = [];
+    for (let i = 0; i < 3; i++) {
+      await camera.press("ArrowRight");
+      await wait(60);
+      ways.push(await camera.getAttribute("aria-label") + " " + (await get(() => (flying ? "free" : overhead ? "overhead" : "street"))));
+    }
+    check("the menu picks the camera", ways.join() === "Camera: Overhead overhead,Camera: Free free,Camera: Street street", ways.join());
     // Sound by slider
     await get(() => menu.open("Sound"));
     await press("ArrowDown", "ArrowLeft", "ArrowLeft");

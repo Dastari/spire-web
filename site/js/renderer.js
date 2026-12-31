@@ -2036,6 +2036,17 @@ async function createRenderer(canvas, report = () => {}) {
     late = early = rested = 0;
     stale = true;
   };
+  /** Remember the resolution. Call the result to have it back. */
+  draw.keep = () => {
+    const kept = [quality, ceiling];
+    return () => {
+      if (options.resolution || quality === kept[0]) return;
+      [quality, ceiling] = kept;
+      late = early = rested = 0;
+      slow = 16.7;
+      stale = true;
+    };
+  };
   draw.set = (changes) => {
     Object.assign(options, changes);
     const to = options.resolution || quality;

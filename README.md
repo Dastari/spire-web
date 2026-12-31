@@ -38,7 +38,12 @@ what E does. That can be turned off under Gameplay.
 | Jump, roll, crouch | Space, Q, X | A, B, LT |
 | Lift, tram | E | X |
 | Overhead view, first person | C, V | down, R3 |
+| Free camera, and back | N | *Views*, or bind a button |
 | Menu, directory, movements | Esc, G, T | Menu, View, up |
+
+The free camera flies where it looks and through walls: W A S D, E or Space up,
+Q or X down, Shift for four times the speed, the wheel to set it, a drag to look,
+R to face her. She stays put or goes on walking her route.
 
 Every key and button can be changed under *Controls*. The camera tilts between
 30 and 60 degrees and stays 2 to 10 metres away, less where a house

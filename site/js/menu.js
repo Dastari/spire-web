@@ -213,7 +213,7 @@ function createMenu({ settings, input, apply, game }) {
       return [search, results];
     },
     Views: () => [
-      choice("Camera", [[false, "Street"], [true, "Overhead"]], game.overhead, game.look),
+      choice("Camera", [["street", "Street"], ["overhead", "Overhead"], ["free", "Free"]], game.camera, game.look),
       choice("Levels shown", [[null, "All"], ...game.levels.map(([, name], i) => [i, name])], game.level, game.showLevel),
       heading("Viewpoints"),
       ...game.viewpoints.map((v, i) => link(v.label, () => look(() => game.jump(i)))),

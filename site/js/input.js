@@ -22,6 +22,7 @@ const ACTIONS = {
   further: ["Further away", "Minus", 4, "Camera"],
   view: ["Street or overhead view", "KeyC", 13, "Camera"],
   eyes: ["Through the walker's eyes", "KeyV", 11, "Camera"],
+  free: ["Free camera", "KeyN", null, "Camera"],
   recentre: ["Look where the walker looks", "KeyR", null, "Camera"],
   levelUp: ["Show one level more", "PageUp", 15, "Camera"],
   levelDown: ["Lift one level off", "PageDown", 14, "Camera"],
@@ -74,6 +75,8 @@ function createInput(saved = {}) {
   }
   defaults();
   for (const name of Object.keys(ACTIONS)) {
+    // An action newer than the stored choices leaves their keys alone.
+    if (saved.keys && !(name in saved.keys) && Object.values(saved.keys).includes(keys[name])) keys[name] = null;
     if (saved.keys && name in saved.keys) keys[name] = saved.keys[name];
     if (saved.buttons && name in saved.buttons) buttons[name] = saved.buttons[name];
   }

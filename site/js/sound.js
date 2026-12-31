@@ -448,7 +448,7 @@ function createSound() {
     const run = clamp(((detail.speed || 0) - 1.4) / 3.8);
     foot = -foot;
     const pan = foot * 0.105;
-    const level = (0.39 + 0.33 * run) * (state?.walker?.crouch ? 0.32 : 1) *
+    const level = (0.39 + 0.33 * run) * (detail.level ?? 1) * (state?.walker?.crouch ? 0.32 : 1) *
       (0.94 + 0.12 * random() + 0.026 * foot);
     const pitch = (surface === "brick" || surface === "setts" ? 0.99 : bank === paving ? 0.91 : 0.955)
       + 0.11 * run + foot * 0.012 + (random() - 0.5) * 0.056;

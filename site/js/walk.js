@@ -64,6 +64,7 @@ const LEVELS = [
 const districtView = {};
 const touches = new Map();
 let overhead = true,
+  flying = false, // the free camera is out, wherever the other two stand
   zoom = 1,
   current = 0,
   drag,
@@ -85,6 +86,98 @@ let overhead = true,
  * still has no course to keep. */
 function lookAside(by) {
   if (idle < 0.35) glance += by;
+}
+
+// ------------------------------------------------------------- free camera
+// Flies where it looks and through walls. She stays where she is, or goes on
+// walking her route. The view it left is still there on the way back.
+const flight = { ortho: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, hero: null },
+  wing = [0, 0, 0]; // metres a second
+let airspeed = 5,
+  sharpen = null, // brings back the resolution the street had
+  told = 0; // when to stop explaining
+function takeOff() {
+  if (flying) return;
+  const v = overhead ? districtView : state,
+    // The overhead view has no eye. Start as far off as shows the same.
+    back = overhead ? Math.min(v.ortho * 1.35, 60) : 0,
+    p = Math.cos(v.pitch);
+  Object.assign(flight, {
+    x: v.x - Math.sin(v.yaw) * p * back,
+    y: v.y - Math.cos(v.yaw) * p * back,
+    z: v.z - Math.sin(v.pitch) * back,
+    yaw: v.yaw,
+    pitch: v.pitch,
+  });
+  wing.fill(0);
+  flying = true;
+  sharpen = drawing?.keep();
+  told = seconds() + 6;
+  fence();
+}
+function land() {
+  if (!flying) return;
+  flying = false;
+  sharpen?.();
+  if (!overhead) aim(0);
+}
+/** Keep the camera above the water, below the lid and inside the wall. */
+function fence() {
+  const x = flight.x - CENTER[0],
+    y = flight.y - CENTER[1],
+    out = Math.max(1, Math.hypot(x, y) / 76);
+  flight.x = CENTER[0] + x / out;
+  flight.y = CENTER[1] + y / out;
+  flight.z = clamp(flight.z, -2.2, 56);
+}
+function throttle(by) {
+  airspeed = clamp(airspeed * Math.exp(by), 0.3, 40);
+  told = seconds() + 3;
+}
+function tip(dx, dy) {
+  flight.yaw += dx;
+  flight.pitch = clamp(flight.pitch + dy, -1.54, 1.54);
+}
+function fly(dt) {
+  const { held, look } = input,
+    ahead = held("forward") - held("back") + advance - input.move.y,
+    side = held("right") - held("left") + strafe + input.move.x,
+    rise = Math.max(held("jump"), held("interact")) - Math.max(held("crouch"), held("roll"));
+  tip(
+    dt * (1.9 * (held("turnRight") - held("turnLeft")) + 2.7 * settings.stick * look.x),
+    dt * (1.1 * (held("turnUp") - held("turnDown")) - 1.6 * settings.stick * look.y * upright()),
+  );
+  const rate = held("closer") - held("further");
+  if (rate) throttle(rate * dt * 1.5);
+  const s = Math.sin(flight.yaw),
+    c = Math.cos(flight.yaw),
+    p = Math.cos(flight.pitch),
+    v = (airspeed * (held("run") || hurry ? 4 : 1)) / Math.max(1, Math.hypot(ahead, side, rise)),
+    ease = 1 - Math.exp(-dt * 7);
+  [s * p * ahead + c * side, c * p * ahead - s * side, Math.sin(flight.pitch) * ahead + rise].forEach((want, i) => {
+    wing[i] += (want * v - wing[i]) * ease;
+  });
+  flight.x += wing[0] * dt;
+  flight.y += wing[1] * dt;
+  flight.z += wing[2] * dt;
+  fence();
+  // The level floor below is the one that can mirror.
+  flight.floor = undefined;
+  for (let h = flight.z - 0.2; h > -3; h -= 0.9) {
+    const on = cityNav.stand(flight.x, flight.y, h, 0.5);
+    if (on === null) continue;
+    if (!cityNav.stairs()) flight.floor = on;
+    break;
+  }
+  move(dt, state.yaw);
+}
+/** Turn the free camera to face her. */
+function findHer() {
+  const x = me.x - flight.x,
+    y = me.y - flight.y,
+    z = me.z + 1.1 - flight.z;
+  flight.yaw = Math.atan2(x, y);
+  flight.pitch = clamp(Math.atan2(z, Math.hypot(x, y)), -1.54, 1.54);
 }
 
 // ------------------------------------------------------------- overhead view
@@ -214,6 +307,10 @@ function showPower() {
 addEventListener("resize", () => fit());
 canvas.onwheel = (e) => {
   e.preventDefault();
+  if (flying) {
+    throttle(-clamp(e.deltaY * (e.deltaMode ? 0.05 : 0.0016), -0.5, 0.5));
+    return;
+  }
   if (!overhead) {
     reachOut(clamp(e.deltaY * (e.deltaMode ? 0.05 : 0.0016), -0.5, 0.5));
     return;
@@ -274,8 +371,8 @@ const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
  * body turns to face the way it goes. Returns whether the player is steering. */
 function move(dt, yaw) {
   const { held } = input;
-  const forward = held("forward") - held("back") + advance - input.move.y,
-    right = held("right") - held("left") + strafe + input.move.x,
+  const forward = flying ? 0 : held("forward") - held("back") + advance - input.move.y,
+    right = flying ? 0 : held("right") - held("left") + strafe + input.move.x,
     push = Math.min(1, Math.hypot(forward, right));
   if (push > 0.05) stopAuto();
   // Forward means away from the camera when she sets off. After that only
@@ -316,7 +413,7 @@ function move(dt, yaw) {
     me.z = Math.abs(rise) > 1.2 || Math.abs(rise) < 0.0005 ? me.ground : me.z + rise * Math.min(1, dt * 15);
   }
   // She looks where the player looks, as far as a neck goes.
-  me.look = overhead || riding ? undefined : yaw;
+  me.look = overhead || riding || flying ? undefined : yaw;
   me.lamp = lampWish ?? (overhead && following && settings.lamp);
   me.update(dt);
   if (journey) track();
@@ -532,9 +629,18 @@ function offer() {
         action = () => takeLift(shaft[i], to);
       }
   }
+  let does = "interact";
+  if (flying) {
+    // Without keys the line is the way back, so it stays.
+    const brief = seconds() < told || input.device === "touch";
+    text = brief ? "Leave the free camera" : "";
+    note = brief ? `${airspeed.toFixed(airspeed < 10 ? 1 : 0)} m/s` : "";
+    action = land;
+    does = "free";
+  }
   offered = action;
   const button = get("prompt"),
-    line = settings.hints && (text || note) ? [input.device, input.label("interact"), text, note].join("|") : "";
+    line = (settings.hints || flying) && (text || note) ? [input.device, input.label(does), text, note].join("|") : "";
   if (button.dataset.line === line) return;
   button.dataset.line = line;
   button.hidden = !line;
@@ -544,7 +650,7 @@ function offer() {
     return words ? [e] : [];
   };
   button.replaceChildren(
-    ...(text && input.device !== "touch" ? [menu.cap("interact")] : []), ...part("span", text), ...part("small", note),
+    ...(text && input.device !== "touch" ? [menu.cap(does)] : []), ...part("span", text), ...part("small", note),
   );
 }
 get("prompt").onclick = () => offered?.();
@@ -783,6 +889,8 @@ async function fullscreen(on = !document.fullscreenElement) {
   navigator.keyboard?.lock?.(["Escape"]).catch(() => {});
 }
 const free = () => !riding && !busy;
+// Her own actions rest while the free camera is out. Their keys fly it.
+const GROUNDED = new Set(["jump", "roll", "crouch", "march", "interact", "eyes", "levelUp", "levelDown"]);
 const PRESSED = {
   jump: () => free() && me.jump(),
   roll: () => free() && me.roll(),
@@ -791,11 +899,12 @@ const PRESSED = {
   interact: () => offered?.(),
   lamp: () => carryLamp(),
   auto: () => walkRoute(),
-  view: () => switchCamera(),
+  view: () => (flying ? land() : switchCamera()),
+  free: () => (flying ? land() : takeOff()),
   eyes() {
     if (!overhead) state.dist = ownEyes() ? settings.distance : 0;
   },
-  recentre: () => (overhead ? reset() : (swing = me.yaw)),
+  recentre: () => (flying ? findHer() : overhead ? reset() : (swing = me.yaw)),
   levelUp: () => overhead && showLevel(level === null ? null : level + 1),
   levelDown: () => overhead && showLevel((level ?? LEVELS.length) - 1),
   menu: () => menu.toggle(),
@@ -807,7 +916,7 @@ const PRESSED = {
 };
 input.press = (name) => {
   sound.start();
-  if (me) PRESSED[name]?.();
+  if (me && !(flying && GROUNDED.has(name))) PRESSED[name]?.();
 };
 input.changed = () => {
   document.body.dataset.device = input.device;
@@ -863,11 +972,25 @@ canvas.onpointermove = (e) => {
     const p = [...touches.values()].find((t) => t.pointerId !== e.pointerId);
     const len = (t) =>
       Math.max(5, Math.hypot(t.clientX - p.clientX, t.clientY - p.clientY));
+    if (flying) {
+      // Two fingers: apart to go in, together to go out, up and down to rise.
+      const by = Math.log(len(e) / len(old)) * 6,
+        q = Math.cos(flight.pitch);
+      flight.x += Math.sin(flight.yaw) * q * by;
+      flight.y += Math.cos(flight.yaw) * q * by;
+      flight.z += Math.sin(flight.pitch) * by + dy * 0.01;
+      return;
+    }
     if (overhead) {
       magnify(len(old) / len(e));
       following = false;
       pan(dx * 0.5, dy * 0.5);
     } else reachOut(Math.log(len(old) / len(e)) * 1.4);
+    return;
+  }
+  if (flying) {
+    const rate = (2.5 * settings.mouse) / Math.max(480, innerHeight);
+    tip(dx * rate, -dy * rate * upright());
     return;
   }
   const steers = e.pointerType !== "mouse" || !(e.buttons & 1) || e.buttons & 2,
@@ -935,7 +1058,8 @@ const space = { walls: new Float32Array(8).fill(8), roof: 24, drop: 0, covered: 
   ears = { x: 0, y: 0, z: 0, yaw: 0, space, walker: {}, reach };
 let ray = 0;
 function listen(dt, v, t) {
-  if (overhead) Object.assign(ears, { x: v.x, y: v.y, z: v.z + 1.5 });
+  if (flying) Object.assign(ears, { x: v.x, y: v.y, z: v.z });
+  else if (overhead) Object.assign(ears, { x: v.x, y: v.y, z: v.z + 1.5 });
   else Object.assign(ears, { x: me.x, y: me.y, z: me.z + 1.6 });
   const { x, y, z } = ears,
     feel = drawing.clearance;
@@ -959,7 +1083,7 @@ function listen(dt, v, t) {
   space.drop += (Math.max(...edges) - space.drop) * ease;
   const now = trainAt();
   Object.assign(ears, {
-    yaw: v.yaw, overhead, ortho: v.ortho || 0, riding: !!riding,
+    yaw: v.yaw, overhead: overhead && !flying, ortho: v.ortho || 0, riding: !!riding && !flying,
     tram: { angle: now.angle, open: now.open, stop: now.stop },
     lifts: v.lifts, hands: v.hands,
   });
@@ -979,9 +1103,12 @@ function reach(x, y, z) {
   return open(0) ? 1 : open(4) ? 0.6 : 0.25;
 }
 function heard(name) {
-  if (overhead && districtView.ortho > 32) return;
+  if (!flying && overhead && districtView.ortho > 32) return;
+  // From the free camera she is heard from where it hangs.
+  const off = flying ? Math.hypot(me.x - flight.x, me.y - flight.y, me.z - flight.z) : 0;
+  if (off > 22) return;
   cityNav.stand(me.x, me.y, me.ground, 0.3);
-  sound.event(name, { surface: cityNav.ground(), speed: me.speed, wet: me.ground < 2.5 });
+  sound.event(name, { surface: cityNav.ground(), speed: me.speed, wet: me.ground < 2.5, level: 1 / (1 + (off / 5) ** 2) });
   if (settings.rumble && name === "land") input.rumble(0.35, 0.5, 110);
 }
 // Browsers only allow sound after a first touch or key.
@@ -991,14 +1118,22 @@ for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => soun
 const menu = createMenu({
   settings, input, apply,
   game: {
-    levels: LEVELS, viewpoints, places, jump, fullscreen, showLevel,
+    levels: LEVELS, viewpoints, places, fullscreen,
+    jump: (i) => (land(), jump(i)),
+    showLevel: (i) => (land(), showLevel(i)),
     journey: () => journey,
-    auto: walkRoute, skip: skipRoute, forget: endJourney, go: startJourney,
-    overhead: () => overhead,
-    look: (up) => up !== overhead && switchCamera(),
+    auto: walkRoute, skip: skipRoute, forget: endJourney,
+    go: (place) => (land(), startJourney(place)),
+    camera: () => (flying ? "free" : overhead ? "overhead" : "street"),
+    look(way) {
+      if (way === "free") return takeOff();
+      land();
+      if ((way === "overhead") !== overhead) switchCamera();
+    },
     level: () => level,
-    power: showPower,
+    power: () => (land(), showPower()),
     overview() {
+      land();
       if (!overhead) switchCamera();
       reset();
     },
@@ -1044,19 +1179,20 @@ createRenderer(canvas)
       if (now - last < least - 3) return;
       input.poll();
       const delta = clamp((now - last) / 1000, 0.001, 0.1);
-      if (overhead) orbit(delta);
+      if (flying) fly(delta);
+      else if (overhead) orbit(delta);
       else update(delta);
-      const v = overhead ? districtView : state,
+      const v = flying ? flight : overhead ? districtView : state,
         t = now / 1000;
       v.tram = cityNav.tram(t).angle;
       v.lifts = [0, 1, 2, 3].map((i) => cityNav.lift(i, t));
       v.hands = clockHands();
-      v.figure = me.pose(!overhead && state.boom < 0.75);
+      v.figure = me.pose(!flying && !overhead && state.boom < 0.75);
       if (v.figure) {
         v.figure.ground = cityNav.stand;
         v.figure.windTime = t;
       }
-      if (v.figure) v.figure.ring = riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
+      if (v.figure) v.figure.ring = flying || riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
       draw(v, t);
       draw.pace(now - last, Math.max(16.7, least));
       listen(delta, v, t);
