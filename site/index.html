@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1"
+    />
+    <title>Lowtown · Spire Arcana</title>
+    <meta name="robots" content="noindex" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 54 54'%3E%3Cpath fill='%23000' d='M0 0h54v54H0z'/%3E%3Cpath fill='%23c8332a' transform='translate(6)' d='M20 0h2l1 41-2 12-2-12zM15 11l2-4v34l-2-4zm10-4 2 4v26l-2 4zM0 16h13v3H3zm4 6h9v3H7zm5 6h4v4zM42 16H29v3h10zm-4 6h-9v3h6zm-5 6h-4v4z'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="overhead">
+    <canvas
+      tabindex="0"
+      aria-label="Lowtown rotatable district and first-person walkthrough"
+    ></canvas>
+    <div id="fade" aria-hidden="true"></div>
+    <div id="hud" hidden>
+      <header>
+        <svg width="42" height="54" viewBox="0 0 42 54" fill="currentColor" aria-hidden="true">
+          <path
+            d="M20 0h2l1 41-2 12-2-12zM15 11l2-4v34l-2-4zm10-4 2 4v26l-2 4zM0 16h13v3H3zm4 6h9v3H7zm5 6h4v4zM42 16H29v3h10zm-4 6h-9v3h6zm-5 6h-4v4z"
+          />
+        </svg>
+        <div>
+          <div class="eyebrow">Spire Arcana · Band 7</div>
+          <h1>Lowtown</h1>
+        </div>
+      </header>
+      <div id="tools">
+        <button id="find" class="wide" title="Directory and directions (G)">Directory</button>
+        <button id="switch" class="wide" title="Switch camera (C)">Walk streets</button>
+        <button id="hide" aria-label="Hide interface" title="Hide interface (H)">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 12Q12 -2 22 12Q12 26 2 12Z" />
+            <circle cx="12" cy="12" r="3.6" />
+          </svg>
+        </button>
+        <button id="full" aria-label="Toggle fullscreen" title="Fullscreen (F)">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15" />
+          </svg>
+        </button>
+      </div>
+      <section id="directory" hidden aria-label="Directory">
+        <div class="head">
+          <h2>Directory</h2>
+          <button id="closeDirectory" aria-label="Close directory">
+            <svg viewBox="0 0 24 24"><path d="M5 5 19 19M19 5 5 19" /></svg>
+          </button>
+        </div>
+        <input id="search" type="search" placeholder="Find a door, stop or square" aria-label="Find a place" autocomplete="off" />
+        <div id="results"></div>
+      </section>
+      <section id="journey" hidden aria-label="Directions" aria-live="polite">
+        <div class="head">
+          <h2 id="goal"></h2>
+          <button id="cancel" aria-label="Clear the route">
+            <svg viewBox="0 0 24 24"><path d="M5 5 19 19M19 5 5 19" /></svg>
+          </button>
+        </div>
+        <ol id="steps"></ol>
+        <div class="row">
+          <button id="auto" class="wide">Walk me there</button>
+          <button id="skip" class="wide">Skip to the door</button>
+        </div>
+      </section>
+      <div id="orbit">
+        <span
+          ><svg viewBox="0 0 24 24">
+            <rect x="5" y="2" width="14" height="20" rx="7" />
+            <path d="M12 3v6" /></svg
+          >Drag to rotate</span
+        >
+        <span><kbd>Shift</kbd> Drag to pan</span>
+        <span
+          ><svg viewBox="0 0 24 24">
+            <path d="M12 2v20m-5-15 5-5 5 5M7 17l5 5 5-5" /></svg
+          >Scroll to zoom</span
+        >
+      </div>
+      <div id="help">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span>
+        <span
+          ><svg viewBox="0 0 24 24">
+            <rect x="5" y="2" width="14" height="20" rx="7" />
+            <path d="M12 3v6" />
+          </svg>
+          Drag to look</span
+        >
+        <span><kbd>Shift</kbd> Run</span>
+        <span><kbd>G</kbd> Directory</span>
+      </div>
+      <button id="prompt" class="wide" hidden></button>
+      <div id="board" hidden aria-live="off"></div>
+      <div id="stick" aria-label="Drag to walk"><i></i></div>
+      <div id="zoom">
+        <button id="power" title="Power column (P)" aria-label="Power column" aria-pressed="false">
+          <svg viewBox="0 0 24 24">
+            <path d="M8 2v4l-3 3v12M16 2v4l3 3v12M12 2v20M3 12h18M3 17h18M6 5h12" />
+          </svg>
+        </button>
+        <button id="focus" title="Market close-up / district view" aria-label="Market close-up or district view">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="7.6" />
+            <circle cx="12" cy="12" r="2.5" />
+            <path d="M12 1v5m0 12v5M1 12h5m12 0h5" />
+          </svg>
+        </button>
+        <button id="minus" aria-label="Zoom out">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
+        </button>
+        <button id="home" title="Reset view (R)" aria-label="Reset view">
+          <svg id="needle" viewBox="0 0 32 32" fill="currentColor">
+            <path fill="#c8332a" d="m16 2 5 16-5-3-5 3Z" />
+            <path d="m16 30-4-11 4-2 4 2Z" />
+          </svg>
+        </button>
+        <button id="plus" aria-label="Zoom in">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
+        </button>
+      </div>
+      <nav aria-label="Jump to a viewpoint">
+        <button id="prev" title="Previous viewpoint" aria-label="Previous viewpoint">
+          <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg>
+        </button>
+        <div id="place" aria-live="polite">Market Walk</div>
+        <button id="next" title="Next viewpoint" aria-label="Next viewpoint">
+          <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+      </nav>
+    </div>
+    <button id="show" hidden aria-label="Show interface">Show controls</button>
+    <div id="status" role="status">Entering Lowtown</div>
+    <script src="js/boot.js"></script>
+  </body>
+</html>
