@@ -155,6 +155,25 @@ const parts = {
     check("keys: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
+  async load() {
+    // Every file fails once. The city must still be whole.
+    const seen = new Set();
+    let broken = 0;
+    const { browser, page, errors } = await open({
+      before: (page) =>
+        page.route(/\/(js|data)\/(?!boot)/, (route) => {
+          const url = route.request().url();
+          if (seen.has(url)) return route.continue();
+          seen.add(url);
+          broken++;
+          return route.abort("connectionreset");
+        }),
+    });
+    await page.evaluate(() => drawing.whole);
+    const real = errors.filter((e) => !/Failed to load resource/.test(e));
+    check("the city loads over a broken connection", broken > 30 && !real.length, `${broken} files failed once ${real.join(" | ")}`);
+    await browser.close();
+  },
   async menu() {
     const { browser, page, errors } = await open();
     const get = (f) => page.evaluate(f), wait = (ms) => page.waitForTimeout(ms);
@@ -260,11 +279,16 @@ const parts = {
     const fake = () => {
       const pad = { id: "Xbox Wireless Controller", index: 0, connected: true, mapping: "standard", timestamp: 1, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
       window.pad = pad;
+      // A pad is read once a frame, and a busy machine draws few of them.
+      const hold = async () => {
+        await new Promise((r) => setTimeout(r, 120));
+        for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      };
       window.tap = async (i) => {
         pad.buttons[i] = { pressed: true, value: 1 };
-        await new Promise((r) => setTimeout(r, 120));
+        await hold();
         pad.buttons[i] = { pressed: false, value: 0 };
-        await new Promise((r) => setTimeout(r, 120));
+        await hold();
       };
       navigator.getGamepads = () => [pad];
     };

@@ -8,11 +8,26 @@
     stamp = new URL(document.currentScript.src).search;
   // The last two read the plan of the city as they start.
   const scripts = ["mesh", "shaders", "figure", "heroine", "renderer", "walker", "sound", "input", "menu", "nav", "walk"];
+  /** Try again for some fifteen seconds when the connection drops. */
+  async function persist(get) {
+    for (let pause = 500; ; pause *= 2) {
+      try {
+        return await get();
+      } catch (e) {
+        if (pause > 8000) throw e;
+        await new Promise((ok) => setTimeout(ok, pause));
+      }
+    }
+  }
+  const address = (name) => "js/" + name + ".js" + stamp,
+    // Fetched side by side beforehand, so that none can fail once they run.
+    ready = Promise.all(scripts.map((name) => persist(() => fetch(address(name)).then((r) => r.blob()))));
+  ready.catch(() => {});
   const run = (name) =>
     new Promise((ok, fail) => {
       const s = document.createElement("script");
-      s.async = false; // fetched side by side, run in order
-      s.src = "js/" + name + ".js" + stamp;
+      s.async = false; // run in order
+      s.src = address(name);
       s.onload = ok;
       s.onerror = () => fail(Error("A script could not be loaded."));
       document.body.append(s);
@@ -20,27 +35,42 @@
   try {
     if (!window.DecompressionStream)
       throw Error("This browser is too old for Lowtown. Please update it.");
-    const programs = Promise.all(scripts.slice(0, -2).map(run)),
-      index = await fetch("data/city.json" + stamp);
-    if (!index.ok) throw Error("The city plans could not be loaded.");
-    const plan = await index.json(),
-      first = plan.first.map((k) => plan.files[k]),
+    const programs = ready.then(() => Promise.all(scripts.slice(0, -2).map(run)));
+    programs.catch(() => {}); // reported below
+    const plan = await persist(async () => {
+      const r = await fetch("data/city.json" + stamp);
+      return r.ok && r.json();
+    });
+    if (!plan) throw Error("The city plans could not be loaded.");
+    const first = plan.first.map((k) => plan.files[k]),
       total = first.reduce((n, name) => n + plan.sizes[name], 0);
     let done = 0;
     async function fetchFile(name, urgent) {
+      const file = await persist(() => attempt(name, urgent));
+      if (!file) throw Error("Part of the city is missing: " + name);
+      return file;
+    }
+    async function attempt(name, urgent) {
       // The stamp changes with the content, so a file may be kept for good.
       const r = await fetch(`data/${name}?v=${plan.stamps[name]}`, { priority: urgent ? "high" : "low" });
-      if (!r.ok) throw Error("Part of the city is missing: " + name);
+      if (!r.ok) return null;
       if (!urgent) return r.blob();
       const reader = r.body.getReader(),
         parts = [];
-      for (;;) {
-        const { done: end, value } = await reader.read();
-        if (end) return new Blob(parts);
-        parts.push(value);
-        done += value.length;
-        const percent = Math.min(99, Math.round((100 * done) / total));
-        line.style.transform = `scaleX(${percent / 100})`;
+      let got = 0;
+      try {
+        for (;;) {
+          const { done: end, value } = await reader.read();
+          if (end) return new Blob(parts);
+          parts.push(value);
+          got += value.length;
+          done += value.length;
+          const percent = Math.min(99, Math.round((100 * done) / total));
+          line.style.transform = `scaleX(${percent / 100})`;
+        }
+      } catch (e) {
+        done -= got;
+        throw e;
       }
     }
     const urgent = Object.fromEntries(first.map((name) => [name, fetchFile(name, true)])),

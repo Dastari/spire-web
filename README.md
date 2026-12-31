@@ -129,7 +129,8 @@ CHROME=/path/to/chrome URL=http://localhost:8000/ node tests/play.cjs
 CHROME=/path/to/chrome URL=http://localhost:8000/ node tests/sound.cjs
 ```
 
-`play.cjs` uses keys, mouse, menu, a pretend controller and touch. `sound.cjs`
+`play.cjs` uses keys, mouse, menu, a pretend controller, touch and a broken
+connection. Name parts to run only those: `play.cjs keys menu`. `sound.cjs`
 measures what comes out of the speakers.
 
 ## Credits
