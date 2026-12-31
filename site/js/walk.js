@@ -1188,7 +1188,8 @@ createRenderer(canvas)
     switchCamera();
     jump(0);
     let last = performance.now(),
-      counted = [last, 0];
+      counted = [last, 0],
+      ready = false, whole = false, quiet = 0, stood = "";
     function frame(now) {
       requestAnimationFrame(frame);
       show(now);
@@ -1209,10 +1210,19 @@ createRenderer(canvas)
       v.lifts = [0, 1, 2, 3].map((i) => cityNav.lift(i, t));
       v.hands = clockHands();
       v.figure = me.pose(!facing && !flying && !overhead && state.boom < 0.75);
+      draw.portrait(facing);
+      // Her finest pictures are made ready while nothing moves, or behind the menu.
+      if (!ready) {
+        const still = `${me.x} ${me.y} ${me.yaw} ${v.yaw} ${v.pitch}`;
+        quiet = still === stood ? quiet + delta : 0;
+        stood = still;
+        if (whole && (quiet > 1.5 || menu.open)) draw.prepare(ready = true);
+      }
       if (v.figure) {
         v.figure.ground = cityNav.stand;
         v.figure.windTime = t;
         v.figure.twirl = facing;
+        v.figure.dressed = character.dressed;
       }
       if (v.figure) v.figure.ring = facing || flying || riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
       draw(v, t);
@@ -1234,6 +1244,8 @@ createRenderer(canvas)
     // behind the title, so the first steps do not stutter.
     await front.ready;
     front.hand();
+    // She comes in behind the title too. Whoever has to wait too long for her starts with her stand-in.
+    await Promise.race([draw.herself, new Promise((ok) => setTimeout(ok, 20000))]);
     for (let k = 0; k < 8; k++) {
       show(last + 16);
       await draw.finished();
@@ -1242,7 +1254,7 @@ createRenderer(canvas)
     counted = [last, 0];
     frame(last);
     front.enter();
-    draw.whole = draw.enrich().catch((e) => console.error(e));
+    draw.whole = draw.enrich().catch((e) => console.error(e)).then(() => (whole = true));
     setTimeout(cityNav.prepare, 400);
   })
   .catch((e) => {

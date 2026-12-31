@@ -204,7 +204,7 @@ const ui = (() => {
       if (to === "right" && a.ax + a.w + gap + w > vw - edge && a.ax - gap - w > edge) to = "left";
       else if (to === "left" && a.ax - gap - w < edge) to = "right";
       x = to === "right" ? a.ax + a.w + gap : a.ax - gap - w;
-      y = o.align === "center" ? a.ay + a.h / 2 - h / 2 : a.ay;
+      y = o.align === "center" ? a.ay + a.h / 2 - h / 2 : o.align === "end" ? a.ay + a.h - h : a.ay;
     } else {
       const below = vh - edge - (a.ay + a.h + gap), above = a.ay - gap - edge;
       if (to === "above" ? h > above && below > above : h > below && above > below) to = to === "above" ? "below" : "above";

@@ -45,6 +45,7 @@ const GAITS = [
 
 function createWalker(rig, ground) {
   const clips = rig?.clips || {};
+  let slack = 1;
   const w = {
     x: 0, y: 0, z: 0, ground: 0, floor: 0, yaw: 0,
     speed: 0,        // metres a second over the ground
@@ -52,6 +53,7 @@ function createWalker(rig, ground) {
     crouch: false, formal: false, lamp: false,
     hop: 0, rising: 0, airborne: false,
     bones: rig?.bones, torch: null, flame: [5.2, 4.3, 2.3],
+    calm: { left: 1, right: 1 }, // how far each arm may hang by itself: when she stands or walks and has nothing in it
     playing: "",
   };
   let phase = 0, clock = 0, low = 0, lampK = 0, formal = 0, pace = 0,
@@ -247,6 +249,8 @@ function createWalker(rig, ground) {
       ];
       w.flame = [5.2, 4.3, 2.3].map((v) => v * lampK * flicker);
     } else w.torch = null;
+    slack += ((busy() || w.playing || w.crouch || w.airborne || w.speed > 2.2 ? 0 : 1) - slack) * Math.min(1, dt * 7);
+    w.calm = { left: slack, right: slack * (1 - Math.min(1, Math.max(0, lampK))) };
     rig.skin();
   }
   /**
@@ -340,7 +344,7 @@ function createWalker(rig, ground) {
   const pose = (ghost) =>
     rig && {
       x: w.x, y: w.y, z: w.z + w.hop, yaw: w.yaw,
-      bones: rig.bones, torch: w.torch, flame: w.flame,
+      bones: rig.bones, torch: w.torch, flame: w.flame, calm: w.calm, speed: w.speed,
       base: w.z, floor: w.floor, ground, ghost,
     };
   const busy = () => !!now && !now.free;

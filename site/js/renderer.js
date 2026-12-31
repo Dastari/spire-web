@@ -21,7 +21,7 @@ async function createRenderer(canvas, report = () => {}) {
     CUBE = gl.TEXTURE_CUBE_MAP,
     VOLUME = gl.TEXTURE_3D;
 
-  const FACES = 15; // the texture unit that always holds the mesh
+  const FACES = 12; // the texture unit that always holds the mesh. From 13 on they are for Sable
 
   // ---------------------------------------------------------------- programs
   const pending = [];
@@ -316,6 +316,40 @@ async function createRenderer(canvas, report = () => {}) {
       screen();
     }
     gl.deleteTexture(sheet);
+  }
+  // The same light once more for the processor, which asks for it where Sable
+  // stands. To read it back from the graphics card would hold up the picture.
+  const lit = new OffscreenCanvas(fogSheet.width, fogSheet.height).getContext("2d", { willReadFrequently: true });
+  lit.drawImage(fogSheet, 0, 0);
+  const airy = lit.getImageData(0, 0, fogSheet.width, fogSheet.height).data,
+    bright = Float32Array.from({ length: 256 }, (_, i) => (2 ** ((i / 255) * 10.2) - 1) * 0.015625),
+    AIRY = fogSheet.width, // its rows
+    NIGHT = [0.0065, 0.0098, 0.0145];
+  /** glow() of the shaders, added to `out` with a weight. */
+  function glow(x, y, z, weight, out, at) {
+    const cell = (v, n) => Math.max(0, Math.min(n - 1.001, v * n - 0.5)),
+      fx = cell((x - 7.85 + 80) / 160, 128), fy = cell((y - 11.55 + 80) / 160, 128), fz = cell((z + 3) / 64, 40),
+      i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz);
+    for (let n = 0; n < 8; n++) {
+      const a = n & 1, b = (n >> 1) & 1, c = n >> 2,
+        w = weight * (a ? fx - i : 1 - fx + i) * (b ? fy - j : 1 - fy + j) * (c ? fz - k : 1 - fz + k),
+        p = ((((k + c) >> 3) * 128 + j + b) * AIRY + ((k + c) % 8) * 128 + i + a) * 4;
+      for (let d = 0; d < 3; d++) out[at + d] += w * bright[airy[p + d]];
+    }
+  }
+  const sides = new Float32Array(24);
+  /** The light of the air on her from six sides: +x -x +y -y +z -z. */
+  function around(f) {
+    sides.fill(0);
+    for (let i = 0; i < 6; i++) {
+      const n = [0, 0, 0], z = f.z + 1.1;
+      n[i >> 1] = i & 1 ? -1 : 1;
+      glow(f.x + n[0] * 0.7, f.y + n[1] * 0.7, z + n[2] * 0.7 + 0.2, 0.15, sides, i * 4);
+      glow(f.x - n[0] * 0.5, f.y - n[1] * 0.5, z - n[2] * 0.5 + 0.6, 0.05, sides, i * 4);
+      // More than there is, or black on black she would be a hole in the street.
+      NIGHT.forEach((v, d) => (sides[i * 4 + d] = sides[i * 4 + d] * 1.9 + v * 2.2));
+    }
+    return sides;
   }
   const noises = texture(VOLUME, gl.LINEAR, gl.REPEAT);
   gl.texStorage3D(VOLUME, 1, gl.RGBA8, 96, 96, 96);
@@ -705,6 +739,23 @@ async function createRenderer(canvas, report = () => {}) {
     gl.bindVertexArray(null);
     poses = darkroom(POSE, TILES);
   }
+  // Sable as she is now. The first figure of her stands in until she is ready,
+  // and stays where the graphics card cannot draw her. See pipeline/sable.py.
+  let sable = null, wearing = "";
+  const small = matchMedia("(pointer: coarse)").matches; // telephones have little memory for pictures
+  const herself = !rig || typeof SABLE === "undefined" ? Promise.resolve(false) : SABLE.createHeroine(gl, {
+    base: "", rig, lamplight, detail: small ? "low" : "medium", // for the street. See draw.portrait for close up
+    airlight: `precision highp sampler3D;\nconst vec2 CENTER=vec2(7.85,11.55);\n${airlight}`,
+    load: async (name) => new Blob([decode(await district["sable-" + name.split("/").pop()])]).arrayBuffer(),
+  }).then((her) => !!(sable = her)).catch((e) => (console.warn("Sable could not be drawn:", e), false));
+  /** The breeze that moves the washing lines, in metres a second squared. */
+  function breeze(f) {
+    const t = f.windTime ?? 0, a = 0.09 * f.x + 0.05 * f.y,
+      gust = 0.5 + 0.5 * Math.sin(t * 0.31 - a) * Math.sin(t * 0.173 - a * 0.6 + 1.3) + 0.35 * Math.max(0, Math.sin(t * 0.71 - a * 1.7)),
+      force = (f.wind ?? 1) * (1 + Math.min(0.54, Math.max(0, f.z - 12) * 0.03)) * (0.3 + 0.8 * gust) * (0.45 + 0.8 * Math.sin(t * 1.7 - a + 1.1));
+    return [0.874 * force, 0.486 * force];
+  }
+  const free = new Float32Array(5);
   const lampGrid = new Map(); // filled from the burners below
   // The strongest lamps with a clear view of the walker. Each fades in and out,
   // so stepping past a wall never snaps the light.
@@ -765,8 +816,17 @@ async function createRenderer(canvas, report = () => {}) {
       out[12 + r] = -dot(v, from) - (r === 2 ? 2 * near : 0);
     });
   }
-  function drawWalker(f, frame, scene, dt, time) {
-    costume.update(f, dt);
+  let posing = 0;
+  // Metres past her as the camera looks, to the right, and up; reach; colour.
+  const STUDIO = [[-2.6, -1.9, 2.5, 12, [17, 13, 8.8]], [1.9, 1.7, 2.7, 12, [7, 8.6, 11]]];
+  function drawWalker(f, frame, scene, dt, time, cam) {
+    if (sable) {
+      const on = f.dressed ? JSON.stringify(f.dressed) : wearing;
+      if (on !== wearing) sable.wear(JSON.parse((wearing = on)));
+      // From above, how far away she would be to look as small through her own lens.
+      const far = cam.ortho ? (cam.ortho / cam.ky) * 1.7 : undefined;
+      sable.step(dt, f, { eye: cam.eye, far, walk: Math.min(1, f.speed / 0.6), calm: f.calm, loose: f.twirl, wind: breeze(f), nits: 9 });
+    } else costume.update(f, dt);
     const lit = nearbyLamps(f, dt, time).filter((l) => l[2] > 1e-4),
       tiles = options.shadows > 1 ? TILES : options.shadows ? 2 : 0;
     let slot = 0, tile = 0;
@@ -777,6 +837,15 @@ async function createRenderer(canvas, report = () => {}) {
       herHue.set([...f.flame.slice(0, 3), -1], 0);
       slot = 1;
     }
+    // On the character screen she has two lamps of her own that light nothing
+    // else: a warm one beside the camera, a cool one behind her shoulder.
+    posing += ((f.twirl ? 1 : 0) - posing) * Math.min(1, dt * 6);
+    if (posing > 0.01 && !cam.ortho)
+      for (const [ahead, right, high, reach, hue] of STUDIO) {
+        const at = [0, 1].map((i) => [f.x, f.y][i] + cam.ahead[i] * ahead + cam.right[i] * right);
+        herLamp.set([...at, f.z + high, reach], slot * 4);
+        herHue.set([...hue.map((v) => v * posing * (f.torch ? 0.45 : 1)), -1], slot++ * 4);
+      }
     for (const [l, k] of lit) {
       if (slot > 4) break;
       const sure = trust(l),
@@ -793,6 +862,14 @@ async function createRenderer(canvas, report = () => {}) {
       slot++;
     }
     const stand = [f.x, f.y, f.z, f.yaw];
+    if (sable) {
+      // Lamps too weak for a shadow of hers: does her chest see them at all?
+      for (let i = 0; i < 5; i++) {
+        const d = [0, 1, 2].map((n) => herLamp[i * 4 + n] - [f.x, f.y, f.z + 1.1][n]), l = Math.hypot(...d) || 1;
+        free[i] = !herLamp[i * 4 + 3] || (f.torch && !i) || clearance(f.x, f.y, f.z + 1.1, ...d.map((v) => v / l), l - 0.75, 0.3) >= l - 0.76 ? 1 : 0;
+      }
+      sable.lit({ lamps: herLamp, hues: herHue, open: free, shades, around: probe.color, sides: around(f), dt });
+    }
     const paint = (u) => {
       costume.bind(u, bind);
       gl.uniform4fv(u.bones, f.bones);
@@ -801,12 +878,17 @@ async function createRenderer(canvas, report = () => {}) {
     };
     gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(body);
-    let u = programs.mask();
+    let u = sable ? null : programs.mask();
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     for (let i = 0; i < tile; i++) {
+      const from = poser.subarray(i * 16, i * 16 + 16);
       develop(poses, POSE, i);
-      gl.uniformMatrix4fv(u.shadow, false, poser.subarray(i * 16, i * 16 + 16));
+      if (sable) {
+        sable.mask(from);
+        continue;
+      }
+      gl.uniformMatrix4fv(u.shadow, false, from);
       paint(u);
     }
     gl.disable(gl.DEPTH_TEST);
@@ -837,6 +919,14 @@ async function createRenderer(canvas, report = () => {}) {
     if (f.ghost) {
       gl.disable(gl.BLEND);
       gl.enable(gl.DEPTH_TEST);
+      return;
+    }
+    if (sable) {
+      if (f.floor !== undefined && options.reflections)
+        sable.draw({ block, mirror: f.floor, floor: { paints: scene.textures[1], normals: scene.textures[2], depths: scene.depths, w: width, h: height } });
+      gl.disable(gl.BLEND);
+      gl.enable(gl.DEPTH_TEST);
+      sable.draw({ block });
       return;
     }
     u = programs.figure();
@@ -894,7 +984,9 @@ async function createRenderer(canvas, report = () => {}) {
   let width = 0,
     height = 0,
     quality = 1,
-    stale = true; // the targets no longer fit the window
+    stale = true, // the targets no longer fit the window
+    sitting = null; // on the character screen: what to go back to, and how much had to be given up
+  const FULL = 4200000; // pixels, enough for a street
   function resize() {
     stale = false;
     targets.airA.divide = targets.airB.divide = options.fog < 2 ? 5 : 3;
@@ -903,11 +995,13 @@ async function createRenderer(canvas, report = () => {}) {
       Math.min(
         Math.max(1, devicePixelRatio),
         2,
-        Math.sqrt(4200000 / (innerWidth * innerHeight)),
+        Math.sqrt((sitting ? FULL * 2 : FULL) / (innerWidth * innerHeight)),
       );
     const full = [innerWidth, innerHeight].map((k) => Math.max(2, Math.round(k * ratio)));
     // Changing the size of a canvas blanks it, so only the window does that.
     if (canvas.width !== full[0] || canvas.height !== full[1]) [canvas.width, canvas.height] = full;
+    // Close up she gets every pixel of the window, and more samples than that where there is room.
+    if (sitting) quality = Math.max(1, Math.min(1.4, Math.sqrt(FULL / (full[0] * full[1])))) * sitting.share;
     [width, height] = full.map((k) => Math.max(2, Math.round(k * quality)));
     for (const t of Object.values(targets)) {
       t.textures?.forEach((x) => gl.deleteTexture(x));
@@ -1931,7 +2025,7 @@ async function createRenderer(canvas, report = () => {}) {
     });
     gl.uniform1f(u.power, 1);
     gl.uniform4f(u.motion, 0, 0, 0, 0);
-    if (rig && v.figure) drawWalker(v.figure, frame, scene, dt, time);
+    if (rig && v.figure) drawWalker(v.figure, frame, scene, dt, time, cam);
 
     gl.disable(gl.CULL_FACE);
     if (dials.count) {
@@ -2144,6 +2238,16 @@ async function createRenderer(canvas, report = () => {}) {
   draw.pace = (ms, budget = 16.7) => {
     if (ms > 250 || document.hidden) return;
     slow = slow * 0.95 + ms * 0.05;
+    if (sitting) {
+      // Only when it can hardly be moved any more.
+      late = slow > 45 ? late + 1 : 0;
+      if (late > 40 && sitting.share > 0.6) {
+        sitting.share *= 0.85;
+        late = 0;
+        stale = true;
+      }
+      return;
+    }
     if (frames < 120 || options.resolution) return;
     late = slow > budget * 1.5 ? late + 1 : 0;
     early = slow < budget * 1.05 ? early + 1 : 0;
@@ -2162,21 +2266,40 @@ async function createRenderer(canvas, report = () => {}) {
   draw.keep = () => {
     const kept = [quality, ceiling];
     return () => {
-      if (options.resolution || quality === kept[0]) return;
+      if (sitting || options.resolution || quality === kept[0]) return;
       [quality, ceiling] = kept;
       late = early = rested = 0;
       slow = 16.7;
       stale = true;
     };
   };
+  /** The character screen: she stands close, so everything is drawn in full. */
+  draw.portrait = (on) => {
+    if (on === !!sitting) return;
+    if (on) sitting = { quality, share: 1 };
+    else {
+      quality = options.resolution || sitting.quality;
+      sitting = null;
+    }
+    late = early = 0;
+    slow = 16.7;
+    stale = true;
+    if (!small) sable?.detail(on ? "full" : "street").catch((e) => console.warn("Not in full:", e));
+  };
+  /** Make ready what she needs close up: some seconds of work with short waits in it. */
+  draw.prepare = () => !small && sable?.prepare().catch((e) => console.warn("Not in full:", e));
   draw.set = (changes) => {
     Object.assign(options, changes);
-    const to = options.resolution || quality;
+    if (sitting) sitting.quality = options.resolution || sitting.quality;
+    const to = sitting ? quality : options.resolution || quality;
     if (to !== quality || "fog" in changes || "reflections" in changes) stale = true;
     quality = to;
     refresh();
   };
   draw.rig = rig;
+  /** Settles when Sable is in the picture, or will not be. */
+  draw.herself = herself;
+  draw.sable = () => sable;
   draw.clearance = clearance;
   draw.houses = houses;
   /** The decks and storeys, each with how far it has lifted away. */

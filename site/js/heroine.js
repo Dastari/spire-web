@@ -675,13 +675,13 @@ function heroineGPU(gl, rig) {
   gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   return {
     update(f, dt) {
-      gl.activeTexture(gl.TEXTURE12);
+      gl.activeTexture(gl.TEXTURE11);
       gl.bindTexture(T, fabric);
       gl.texSubImage2D(T, 0, 0, 0, 32, 42, gl.RGBA, gl.FLOAT, drape(f, dt));
       gl.activeTexture(gl.TEXTURE0);
     },
     bind(u, bind) {
-      gl.uniform1i(u.cloth, 12);
+      gl.uniform1i(u.cloth, 11);
       if (u.dye) {
         bind(u.dye, textures[0]);
         bind(u.weave, textures[1]);

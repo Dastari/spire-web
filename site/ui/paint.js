@@ -506,7 +506,7 @@ function createPainter(gl) {
 }
 
 function drawThing(ink, name, px) {
-  const [[x, y, s], ...parts] = THINGS[name] || [];
+  const [[x, y, s], ...parts] = THINGS[name] || [[0, 0, 1]]; // without a picture the slot stays empty
   if (!parts.length) throw Error("No such picture: " + name);
   ink.scale(px / 48, px / 48);
   ink.translate(x, y);

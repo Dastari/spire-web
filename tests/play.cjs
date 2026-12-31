@@ -363,15 +363,15 @@ const parts = {
   },
   /** What she wears: by key, by mouse, by hand, and kept. */
   async character() {
-    // Reads along what the cloth does, so that a check can ask how far the hem is out.
-    const feel = (page) => page.route(/\/js\/heroine\.js/, (route) => route.fulfill({
-      contentType: "text/javascript",
-      body: require("fs").readFileSync(__dirname + "/../site/js/heroine.js", "utf8") + `
-{ const make = createDrape;
-  createDrape = (rig) => { const go = make(rig); return (f, dt) => (window.cloth = go(f, dt)); };
-  window.hem = () => { let far = 0; for (let i = 15 * 32; i < 16 * 32; i++) far += Math.hypot(cloth[i * 4], cloth[i * 4 + 1]) / 32; return far; }; }`,
+    const { browser, page, errors } = await open({ viewport: { width: 1440, height: 860 }, items: true });
+    check("Sable herself is there", await page.evaluate(() => !!drawing.sable()));
+    // How far the hem of her skirt is from her middle.
+    await page.evaluate(() => (window.hem = () => {
+      const { nets, cloth } = drawing.sable().view.garments, m = nets.find((m) => m.name === "skirt") || nets[0], from = m.first + (m.rows - 1) * m.cols;
+      let far = 0;
+      for (let i = from; i < from + m.cols; i++) far += Math.hypot(cloth.p[i * 3], cloth.p[i * 3 + 1]) / m.cols;
+      return far;
     }));
-    const { browser, page, errors } = await open({ viewport: { width: 1440, height: 860 }, items: true, before: feel });
     const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { at, click, focus } = hands(page);
     const press = async (...keys) => {
       for (const k of keys) await page.keyboard.press(k), await wait(70);
@@ -408,6 +408,7 @@ const parts = {
     const lamp = await focus();
     await press("Enter");
     check("the lamp goes into her other hand and lights", lamp === "Hand lamp" && (await worn()).off === "lamp" && (await get(() => lampInHand)), lamp);
+    await page.waitForFunction((n) => ui.focused && ui.name(ui.focused) === n, "Other hand", { timeout: 3000 }).catch(() => {});
     check("the focus is back on the place", (await focus()) === "Other hand");
     await press("Delete");
     check("Delete puts it away", !(await worn()).off && !(await get(() => lampInHand)));
@@ -459,25 +460,60 @@ const parts = {
     check("character: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
-  /** The game's own things: nothing on her, and a lamp to carry. */
-  async empty() {
-    const { browser, page, errors } = await open({ viewport: { width: 1440, height: 860 }, prepare: () => localStorage.getItem("lowtown.worn") ?? localStorage.setItem("lowtown.worn", JSON.stringify({ main: "dagger", hat: "cloche", belt: "rope", p1: "vial" })) });
-    const get = (f, a) => page.evaluate(f, a), { click, has } = hands(page);
-    await get(() => character.show());
-    await page.waitForTimeout(700);
-    const names = ["Main weapon", "Sidearm", "Blade", "Other hand", ...["Head", "Body", "Arms", "Legs"].map((n) => n + ", armour"), ...["Head", "Neck", "Body", "Waist", "Hands", "Legs", "Feet", "Ring"].map((n) => n + ", clothing"), "Pocket 1", "Pocket 2", "Pocket 3", "Pocket 4"];
+  /** The game's own things: what she starts in, off and on again, and a lamp to carry. */
+  async own() {
+    // What someone kept before there were clothes, with things that are gone.
+    const { browser, page, errors } = await open({ viewport: { width: 1440, height: 860 }, prepare: () => localStorage.getItem("lowtown.worn") ?? localStorage.setItem("lowtown.worn", JSON.stringify({ main: "dagger", hat: "cloche", p1: "vial" })) });
+    const get = (f, a) => page.evaluate(f, a), { click, has } = hands(page), worn = () => get(() => Object.values(character.worn).sort().join(" ")),
+      show = async () => (await get(() => character.show()), await page.waitForTimeout(700));
+    await show();
+    const clothes = { Body: "The Apocathary Suit", Waist: "Double Strap Belt", Feet: "Heeled Combat Boots" };
+    const names = ["Main weapon", "Sidearm", "Blade", "Other hand", ...["Head", "Body", "Arms", "Legs"].map((n) => n + ", armour"), ...["Head", "Neck", "Hands", "Legs", "Ring"].map((n) => n + ", clothing"), "Pocket 1", "Pocket 2", "Pocket 3", "Pocket 4"];
     const full = await get((names) => names.filter((n) => ui.find(n, "slot")?.p.value !== "empty"), names);
-    check("every place is there and empty", !full.length, full.join(", "));
-    if (shots) await page.screenshot({ path: shots + "/empty.png" });
+    check("every other place is there and empty", !full.length, full.join(", "));
+    const on = await get((c) => Object.entries(c).filter(([n, v]) => ui.find(n + ", clothing", "slot")?.p.value !== v).map(([n]) => n), clothes);
+    check("she starts in her suit, belt and boots", !on.length && (await worn()) === "heels straps suit", on.join(", "));
+    const drawn = () => get(() => { const { width } = drawing.info(), c = document.querySelector("canvas"); return width / c.width; });
+    await get(() => drawing.set({ resolution: 0.6 }));
+    const close = await drawn();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    check("she is drawn in full here, whatever the street has", close >= 1 && Math.abs((await drawn()) - 0.6) < 0.01, `${close.toFixed(2)} and ${(await drawn()).toFixed(2)}`);
+    await get(() => drawing.set({ resolution: 0 }));
+    await show();
+    if (shots) await page.screenshot({ path: shots + "/own.png" });
     await click("Head, clothing", "slot");
     check("a place nothing fits stays shut", await get(() => !ui.all().some((n) => n.p.role === "slot" && n.p.on)));
+    for (const [place, thing] of Object.entries(clothes)) {
+      await click(place + ", clothing", "slot", { button: "right" });
+      const off = await get((n) => ui.find(n, "slot").p.value === "empty", place + ", clothing"), left = await worn();
+      if (place === "Body" && shots) await page.screenshot({ path: shots + "/own-body.png" });
+      await click(place + ", clothing", "slot");
+      // What opens for the spare under the pointer must not move it from under there.
+      const at = () => get((n) => { const { ax, ay } = ui.find(n, "slot").memo.node; return [ax, ay].map(Math.round).join(); }, thing), was = await at();
+      const { ax, ay, w, h } = await get((n) => { const { ax, ay, w, h } = ui.find(n, "slot").memo.node; return { ax, ay, w, h }; }, thing);
+      await page.mouse.move(ax + w / 2, ay + h / 2);
+      await page.waitForTimeout(250);
+      check(place + ": the spare stays where it is", (await at()) === was, was);
+      await click(thing, "slot");
+      check(thing + " comes off and goes on again", off && left.split(" ").length === 2 && (await worn()) === "heels straps suit", left);
+    }
+    for (const place in clothes) await click(place + ", clothing", "slot", { button: "right" });
+    check("all three come off", (await worn()) === "" && (await get(() => Object.values(character.dressed).every((v) => !v))));
+    if (shots) await page.screenshot({ path: shots + "/own-off.png" });
+    await page.reload();
+    await entered(page);
+    check("what is off stays off", (await worn()) === "");
+    await show();
     await page.keyboard.press("e");
     await page.waitForTimeout(300);
-    if (shots) await page.screenshot({ path: shots + "/empty-carried.png" });
+    if (shots) await page.screenshot({ path: shots + "/own-carried.png" });
+    for (const thing of Object.values(clothes)) await click(thing, "slot");
+    check("and on again from what she carries", (await worn()) === "heels straps suit" && (await get(() => Object.values(character.dressed).every((v) => v))));
     await click("Hand lamp", "slot");
-    check("the lamp is carried and lights in her other hand", (await get(() => character.worn.off === "lamp" && lampInHand)) && (await get(() => Object.keys(character.worn).length)) === 1);
+    check("the lamp is carried and lights in her other hand", await get(() => character.worn.off === "lamp" && lampInHand));
     check("nothing is left to carry", !(await has("Hand lamp", "slot")) || (await get(() => ui.find("Other hand", "slot").p.value)) === "Hand lamp");
-    check("empty: no errors", !errors.length, errors.join(" | "));
+    check("own: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
   async pad() {

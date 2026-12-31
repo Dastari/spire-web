@@ -6,8 +6,11 @@
 //   pockets  how many a belt has
 // Its picture has the same key in THINGS, site/ui/icons.js.
 const STOCK = {
-  worn: {}, // place: thing, when nothing has been kept yet
+  worn: { outfit: "suit", belt: "straps", shoes: "heels" }, // place: thing, to begin with
   things: {
+    suit: ["The Apocathary Suit", "Suit", "outfit", { skill: [2, -1, 1, 3, 4, 2] }],
+    straps: ["Double Strap Belt", "Belt, four pockets", "belt", { skill: [1, 0, 2, 1, 0, -1], pockets: 4 }],
+    heels: ["Heeled Combat Boots", "Boots", "shoes", { skill: [2, -1, 1, 2, 0, 1] }],
     lamp: ["Hand lamp", "Light, one hand", "lamp"],
   },
 };

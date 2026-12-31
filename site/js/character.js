@@ -19,7 +19,7 @@ const PLACES = Object.fromEntries([
 ].map(([id, group, label, fits, empty]) => [id, { id, group, label, fits: fits.split(" "), empty }]));
 
 function createCharacter({ input, me, wall, lamp }) {
-  const STORE = "lowtown.worn",
+  const STORE = "lowtown.worn", SEEN = "lowtown.things", // what she wears, and what there was when that was kept
     KIND = { Weapons: "weapon", Armour: "armour", Clothing: "clothing", Pockets: "use" },
     ARM = ["Damage", "Speed", "Range"], GUARD = ["Cuts", "Blows", "Heat"],
     SKILLS = ["Command", "Warmth", "Front", "Nerve", "Insight", "Standing"];
@@ -89,19 +89,26 @@ function createCharacter({ input, me, wall, lamp }) {
       if (to) kept[to] = id;
     }
     if (saved) {
+      // Clothes that came into the game since then she has on, unless the place is taken.
+      const seen = JSON.parse(localStorage.getItem(SEEN)) || ["lamp"];
+      for (const [p, id] of Object.entries(worn)) if (!kept[p] && !seen.includes(id) && !Object.values(kept).includes(id)) kept[p] = id;
       for (const p in kept) if (shut(p, kept)) delete kept[p];
       if (both(kept)) delete kept.off;
       worn = kept;
     }
+    localStorage.setItem(SEEN, JSON.stringify(Object.keys(ITEMS)));
   } catch {
     // Nothing kept, or not allowed to look.
   }
   if (worn.off === "lamp") lamp(true);
+  const dress = () => ({ outfit: worn.outfit === "suit", belt: worn.belt === "straps", shoes: worn.shoes === "heels" });
+  let dressed = dress();
   function change(place, id) {
     const next = put(worn, place, id);
     if (!next) return false;
     const lit = worn.off === "lamp";
     worn = next;
+    dressed = dress();
     trying = null;
     if ((worn.off === "lamp") !== lit) lamp(!lit);
     try {
@@ -169,14 +176,14 @@ function createCharacter({ input, me, wall, lamp }) {
     shot.far = far < shot.far ? far : shot.far + (far - shot.far) * k;
     const [x, y, tall] = shot.at,
       Z = shot.far,
-      zoom = (2 * tall * Z) / 1.78,
+      zoom = (2 * tall * Z) / 1.89, // with heels and hair
       s = Math.sin(yaw), c = Math.cos(yaw),
       side = ((2 * x - 1) * Z * innerWidth) / innerHeight / zoom,
       // To stand high in the picture she needs a low camera. It never goes
       // below her knees; what is still missing it tilts.
       up = Math.min(0.42, ((1 - 2 * y) * Z) / zoom),
       pitch = -Math.atan((1 - 2 * y) / zoom - up / Z);
-    return Object.assign(eye, { x: me.x - s * Z - c * side, y: me.y - c * Z + s * side, z: me.z + 0.88 - up, yaw, pitch, zoom, floor: me.floor });
+    return Object.assign(eye, { x: me.x - s * Z - c * side, y: me.y - c * Z + s * side, z: me.z + 0.935 - up, yaw, pitch, zoom, floor: me.floor });
   }
 
   // ------------------------------------------------------------- pieces
@@ -209,8 +216,9 @@ function createCharacter({ input, me, wall, lamp }) {
       tip: moving || choosing ? undefined : it ? beside(id, p.id) : named ? undefined : p.label, drag: it ? drag(id, size) : undefined,
     });
   }
-  /** The spares for a place, beside it. */
-  function spares(p, to) {
+  /** The spares for a place, beside it. The card of one comes and goes, so where the
+      panel grows upwards it is on top: the spares have to stay under the pointer. */
+  function spares(p, to, low) {
     const list = spare(p), now = worn[p.id], touch = input.device === "touch",
       show = trying?.[1] || now, take = (id) => change(p.id, id) && (choosing = null);
     const cell = (id) => kit.slot({
@@ -220,11 +228,12 @@ function createCharacter({ input, me, wall, lamp }) {
     });
     const act = touch && show && (show !== now ? kit.button({ label: "Equip", variant: "solid", size: "sm", block: true, onPress: () => take(show) }) : kit.button({ label: "Unequip", size: "sm", block: true, onPress: () => take(null) }));
     if (!list.length && !show) return null;
-    return box("w-[250] p-2 gap-2 rounded-lg bg-ink-0/90 border border-ink-5 shadow-2 enter-fade", { key: "spares", over: { to, align: "start", gap: 8 }, solid: true, onBack: () => ((choosing = null), (trying = null)) },
-      list.length > 0 && box("grid grid-cols-4 gap-1.5", {}, list.map(cell)),
-      show && card(show, p.id, act || undefined));
+    const parts = [list.length > 0 && box("grid grid-cols-4 gap-1.5", { key: "all" }, list.map(cell)), show && box("", { key: "card" }, card(show, p.id, act || undefined))],
+      up = to === "above" || low;
+    return box("w-[250] p-2 gap-2 rounded-lg bg-ink-0/90 border border-ink-5 shadow-2 enter-fade", { key: "spares", over: { to, align: low ? "end" : "start", gap: 8 }, solid: true, onBack: () => ((choosing = null), (trying = null)) },
+      up ? parts.reverse() : parts);
   }
-  const chosen = (p, to) => choosing === p.id && spares(p, to);
+  const chosen = (p, to, low) => choosing === p.id && spares(p, to, low);
   function numbers(which) {
     const now = sums(worn), to = trying ? sums(put(worn, ...trying) || worn) : now;
     const bars = (names, key) => names.map((label, i) => kit.stat({ key: label, label, value: now[key][i], other: to[key][i], children: kit.bar({ value: now[key][i], other: to[key][i], max: 100, size: "sm" }) }));
@@ -245,7 +254,8 @@ function createCharacter({ input, me, wall, lamp }) {
       placesOf(g).map((p) => {
         const it = ITEMS[worn[p.id]], two = p.id === "off" && both(worn) && ITEMS[worn.main],
           names = box(cx("flex-1 min-w-0 leading-tight text-shadow", !right && "items-end"), {}, (it || two) && text((it || two).name, cx("font-medium", !right && "text-right")), text(p.label, "text-sm text-bone-2")),
-          slot = box("", {}, place(p, size, false, right ? "right" : "left", true), chosen(p, right ? "right" : "left"));
+          all = groups.flatMap(placesOf), low = all.indexOf(p) >= all.length / 2,
+          slot = box("", {}, place(p, size, false, right ? "right" : "left", true), chosen(p, right ? "right" : "left", low));
         return box("flex items-center gap-3", { key: p.id }, right ? [slot, names] : [names, slot]);
       }),
     ]));
@@ -323,6 +333,8 @@ function createCharacter({ input, me, wall, lamp }) {
     view, close, look,
     get open() { return open; },
     get worn() { return { ...worn }; },
+    /** Which of the garments that can be seen on her she has on. */
+    get dressed() { return dressed; },
     /** Which way her head should turn: to whoever looks at her. */
     get facing() {
       const a = from - Math.PI - me.yaw;

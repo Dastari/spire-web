@@ -66,15 +66,22 @@ tram, or if a stretch of its line has no rails.
 
 *Character* shows what she wears and carries, over the street she stands in.
 Drag her, or push the right stick, to turn her: she has weight, turns on when let
-go, and her skirt, hair and blades follow.
+go, and her skirt and hair follow. This screen is drawn in every pixel the window
+has, whatever the street has to make do with.
 Choose a place to see what fits it, or drag things about. Weapons give combat
 numbers, armour gives defence and clothing gives social skills; nothing in the
-game reads the numbers yet. The figure in the street does not change with the
-clothes.
+game reads the numbers yet.
 
 Everything there is to wear or carry is listed in `site/js/items.js`. For now
-that is one hand lamp, which lights when it is in the other hand. The checks
-bring made-up things of their own, from `tests/items.js`.
+that is her suit, belt and boots, which come off and go on in any mix and are
+seen on her everywhere, and a hand lamp, which lights when it is in the other
+hand. The checks bring made-up things of their own, from `tests/items.js`.
+
+Sable herself is `site/js/sable.js` and the `sable-` files in `site/data/`. They
+are put together by `python3 pipeline/sable.py [folder]` from the modules of the
+character lab, so change her there. She moves on the skeleton and the clips of
+`figure.gz`; her skirt, apron and hair are worked out live. The earlier figure in
+`heroine.js` stands in where the graphics card cannot draw her.
 
 ## Interface kit
 
@@ -194,3 +201,5 @@ the speakers.
 - Animation: Universal Animation Library by Quaternius, CC0.
 - Footsteps: recordings by Vrymaa, alec_mackay and SpliceSound on Freesound, CC0.
   See `site/data/CREDITS.txt`.
+- Sable's body began as GNM Body by Google, Apache License 2.0. See
+  `site/data/SABLE.txt` for that and for everything else she is made from.
