@@ -26,7 +26,8 @@ const ACTIONS = {
   levelUp: ["Show one level more", "PageUp", 15, "Camera"],
   levelDown: ["Lift one level off", "PageDown", 14, "Camera"],
   menu: ["Menu", "Escape", 9, "Interface"],
-  directory: ["Directory", "KeyG", 8, "Interface"],
+  character: ["Character", "KeyI", 8, "Interface"],
+  directory: ["Directory", "KeyG", null, "Interface"],
   moves: ["Movements", "KeyT", 12, "Interface"],
   mute: ["Mute", "KeyM", null, "Interface"],
   hud: ["Hide or show the interface", "KeyH", null, "Interface"],
@@ -56,8 +57,8 @@ function createInput(saved = {}) {
     device: "keys", // what was used last: keys, pad or touch
     pad: null,
     press: () => {}, // an action begins
-    steer: () => {}, // up, down, left, right, accept, back: for the menu
-    steering: () => false, // true while a menu is open
+    steer: (way) => ui.steer(way), // up, down, left, right, accept, more, previous, next, back
+    steering: () => ui.busy(), // true while a page is open
     changed: () => {}, // device or bindings changed
   };
   let capture = null, layout = null;
@@ -73,10 +74,13 @@ function createInput(saved = {}) {
     }
   }
   defaults();
+  // The directory gave its button to the character screen.
+  if (saved.buttons?.directory === 8 && !("character" in saved.buttons)) delete saved.buttons.directory;
   for (const name of Object.keys(ACTIONS)) {
     // An action newer than the stored choices leaves their keys alone.
     if (saved.keys && !(name in saved.keys) && Object.values(saved.keys).includes(keys[name])) keys[name] = null;
     if (saved.keys && name in saved.keys) keys[name] = saved.keys[name];
+    if (saved.buttons && !(name in saved.buttons) && Object.values(saved.buttons).includes(buttons[name])) buttons[name] = null;
     if (saved.buttons && name in saved.buttons) buttons[name] = saved.buttons[name];
   }
   // The menu must stay within reach whatever was stored.
@@ -130,8 +134,6 @@ function createInput(saved = {}) {
   // count as pressed again.
   input.clear = () => down.clear();
 
-  const typing = (e) => e.target.closest?.("input:not([type=range])");
-  const MENU = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "accept" };
   addEventListener("keydown", (e) => {
     if (capture?.kind === "key") {
       e.preventDefault();
@@ -143,27 +145,16 @@ function createInput(saved = {}) {
       if (e.code === "Escape") capture.done(false);
       return;
     }
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
-    use("keys");
-    if (e.code === "Escape" && input.steering()) {
-      input.steer("back");
+    const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+    // The keyboard of a phone is still a finger.
+    if (plain && !(input.device === "touch" && ui.typing())) use("keys");
+    const used = ui.key(e);
+    if (used) {
+      if (used !== "typing") e.preventDefault();
       return;
     }
-    if (typing(e)) {
-      if (e.code === "ArrowDown") input.steer("down");
-      return;
-    }
-    if (input.steering()) {
-      const way = MENU[e.code];
-      // Enter and the sliders already do the right thing by themselves.
-      if (way && way !== "accept" && !(e.target.type === "range" && /left|right/.test(way))) {
-        e.preventDefault();
-        input.steer(way);
-        return;
-      }
-      if (e.code === "Space" || e.code === "Enter") return;
-    }
-    // With the menu open only the keys that work the interface count.
+    if (!plain) return;
+    // With a page open only the keys that work the interface count.
     const names = Object.keys(keys).filter((n) => keys[n] === e.code && (!input.steering() || ACTIONS[n][3] === "Interface"));
     if (names.length) e.preventDefault();
     if (e.repeat) return;
@@ -228,7 +219,10 @@ function createInput(saved = {}) {
       push("right", held.has(15) || mx > 0.65, now);
       for (const i of fresh) {
         if (i === 0) input.steer("accept");
-        else if (i === 1 || i === buttons.menu) input.steer("back");
+        else if (i === 1) input.steer("back");
+        else if (i === 2) input.steer("more");
+        else if (i === 4 || i === 5) input.steer(i === 4 ? "previous" : "next");
+        else if (i < 12) for (const name in buttons) if (buttons[name] === i && ACTIONS[name][3] === "Interface") input.press(name);
       }
       look.x = lx;
       look.y = ly;
@@ -245,6 +239,10 @@ function createInput(saved = {}) {
       duration: ms, strongMagnitude: strong, weakMagnitude: weak,
     }).catch(() => {});
   input.touch = () => use("touch");
-  input.save = () => ({ keys: { ...keys }, buttons: { ...buttons } });
+  /** Only what differs from the standard, so better defaults reach everybody. */
+  input.save = () => {
+    const own = (table, i) => Object.fromEntries(Object.entries(table).filter(([name, v]) => v !== ACTIONS[name][i]));
+    return { keys: own(keys, 1), buttons: own(buttons, 2) };
+  };
   return input;
 }

@@ -1,7 +1,7 @@
 // Opens the page in Chromium for the checks in this folder.
 // PLAYWRIGHT: path of playwright-core, CHROME: a Chromium binary, URL: the page.
 const { chromium } = require(process.env.PLAYWRIGHT || "playwright-core");
-exports.open = async ({ prepare, before, ...options } = {}) => {
+exports.launch = async ({ prepare, before, ...options } = {}) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME || undefined,
     args: ["--no-sandbox", "--ignore-gpu-blocklist", "--use-angle=" + (process.env.ANGLE || "gl-egl"), "--autoplay-policy=user-gesture-required"],
@@ -12,9 +12,41 @@ exports.open = async ({ prepare, before, ...options } = {}) => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   if (prepare) await page.addInitScript(prepare);
   if (before) await before(page);
-  await page.goto(process.env.URL || "http://localhost:8000/");
-  await page.waitForFunction(() => window.district && document.getElementById("status").hidden, null, { timeout: 60000, polling: 100 });
   return { browser, page, errors };
+};
+exports.open = async (options) => {
+  const { browser, page, errors } = await exports.launch(options);
+  await page.goto(process.env.URL || "http://localhost:8000/");
+  await exports.entered(page);
+  return { browser, page, errors };
+};
+/** The title is gone and the city can be seen. */
+exports.entered = (page) =>
+  page.waitForFunction(() => { try { return front.there; } catch { return false; } }, null, { timeout: 60000, polling: 100 });
+/** Hands for an interface that is drawn: it is asked where things are. */
+exports.hands = (page) => {
+  const at = (name, role) => page.evaluate(([name, flags, role]) => {
+    const n = ui.find(flags === null ? name : RegExp(name, flags), role);
+    if (!n) throw Error("Not on show: " + name);
+    ui.reveal(n);
+    return new Promise((ok) => setTimeout(() => ok({ x: n.memo.node.ax + n.w / 2, y: n.memo.node.ay + n.h / 2, l: n.memo.node.ax, t: n.memo.node.ay, w: n.w, h: n.h }), n.ay < 0 || n.ay + n.h > innerHeight - 60 ? 500 : 40));
+  }, [name.source ?? name, name.flags ?? null, role]);
+  return {
+    at,
+    has: (name, role) => page.evaluate(([name, role]) => !!ui.find(name, role), [name, role]),
+    async click(name, role, options) {
+      const p = await at(name, role);
+      await page.mouse.click(p.x, p.y, options);
+      await page.waitForTimeout(80);
+    },
+    async tap(name, role) {
+      const p = await at(name, role);
+      await page.touchscreen.tap(p.x, p.y);
+      await page.waitForTimeout(80);
+    },
+    focus: () => page.evaluate(() => ui.focused && ui.name(ui.focused)),
+    words: () => page.evaluate(() => ui.words()),
+  };
 };
 let failed = 0;
 exports.check = (what, ok, detail = "") => {

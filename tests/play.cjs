@@ -1,6 +1,6 @@
 // Plays the page the way a visitor would: keys, mouse, menu, controller, touch.
-// node tests/play.cjs [keys|menu|pad|touch|hide ...]   all of them by default
-const { open, check, done } = require("./browser.cjs");
+// node tests/play.cjs [keys|camera|menu|character|pad|touch|hide|load ...]   all of them by default
+const { open, entered, hands, check, done } = require("./browser.cjs");
 const shots = process.env.OUT;
 const parts = {
   /** Houses and decks leave when they cover the player, and only then. */
@@ -47,8 +47,10 @@ const parts = {
     const get = (f) => page.evaluate(f), wait = (ms) => page.waitForTimeout(ms);
     const where = () => get(() => [me.x, me.y]), gone = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
     await wait(900);
-    const seen = await get(() => [...document.querySelectorAll("#hud > *, #drawer, #status")].filter((e) => !e.hidden && getComputedStyle(e).visibility === "visible" && getComputedStyle(e).display !== "none").map((e) => e.id));
-    check("only the menu icon is on the picture", seen.join() === "open", seen.join());
+    const seen = await get(() => ui.all().map(ui.name));
+    check("only the menu icon is on the picture", seen.join() === "Menu", seen.join());
+    const page_ = await get(() => [...document.body.children].filter((e) => !/^(CANVAS|SCRIPT)$/.test(e.tagName) && e.getBoundingClientRect().width > 1).length);
+    check("and nothing but the canvas is in the page", page_ === 0);
     check("starts on the street", await get(() => !overhead));
     if (shots) await page.screenshot({ path: shots + "/play-start.png" });
     const a = await where();
@@ -123,6 +125,14 @@ const parts = {
     await wait(250);
     check("Space jumps", await get(() => me.airborne || me.hop > 0));
     await wait(900);
+    check("keys: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  /** The other views, the free camera, a lift and the failing lamps. */
+  async camera() {
+    const { browser, page, errors } = await open();
+    const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms);
+    await wait(900);
     await page.keyboard.press("v");
     await wait(600);
     check("V looks through the walker's eyes", await get(() => ownEyes() && state.boom < 0.7));
@@ -186,7 +196,7 @@ const parts = {
       settle(p.x, p.y, p.z);
     });
     await wait(500);
-    const [text, z] = await get(() => [document.getElementById("prompt").innerText, me.z]);
+    const [text, z] = await get(() => [ui.words(), me.z]);
     if (shots) await page.screenshot({ path: shots + "/play-prompt.png" });
     await page.keyboard.press("e");
     await wait(2300);
@@ -210,7 +220,7 @@ const parts = {
       return [most / 2, dips / district.faulty.length / 10];
     });
     check("no lamp flashes fast", lamps[0] <= 1.5 && lamps[1] > 0.5, `at most ${lamps[0]} in a second, ${lamps[1].toFixed(1)} a minute`);
-    check("keys: no errors", !errors.length, errors.join(" | "));
+    check("camera: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
   async load() {
@@ -219,7 +229,7 @@ const parts = {
     let broken = 0;
     const { browser, page, errors } = await open({
       before: (page) =>
-        page.route(/\/(js|data)\/(?!boot)/, (route) => {
+        page.route(/\/(js|ui|data)\/(?!boot)/, (route) => {
           const url = route.request().url();
           if (seen.has(url)) return route.continue();
           seen.add(url);
@@ -239,9 +249,10 @@ const parts = {
       for (const k of keys) await page.keyboard.press(k);
       await wait(60);
     };
-    const title = () => get(() => menu.page() && document.querySelector("#drawer h2").textContent);
+    const { click, has, focus } = hands(page);
+    const title = () => get(() => menu.page() && ui.words().includes(menu.page()) && menu.page());
     await wait(500);
-    await page.click("#open");
+    await click("Menu");
     await wait(400);
     check("the icon opens the drawer", (await title()) === "Lowtown");
     if (shots) await page.screenshot({ path: shots + "/menu.png" });
@@ -251,14 +262,22 @@ const parts = {
     await page.keyboard.up("w");
     check("no walking while it is open", still === (await get(() => [me.x, me.y].join())));
     for (const name of ["Directory", "Views", "Movements", "Graphics", "Sound", "Gameplay", "Controls", "Credits"]) {
-      await page.getByRole("button", { name, exact: true }).click();
+      await click(name);
       await wait(120);
-      const wide = await get(() => document.querySelector("#drawer .page").scrollWidth - document.querySelector("#drawer .page").clientWidth);
-      check(name + " opens", (await title()) === name && wide <= 0, wide > 0 ? wide + " px too wide" : "");
+      const wide = await get(() => Math.max(...ui.all().map((n) => n.ax + n.w)));
+      check(name + " opens", (await title()) === name && wide <= 400, wide > 400 ? wide + " px wide" : "");
       if (shots) await page.screenshot({ path: `${shots}/menu-${name.toLowerCase()}.png` });
       await press("Escape");
-      check(name + " goes back", (await title()) === "Lowtown");
+      check(name + " goes back", (await title()) === "Lowtown" && (await focus()) === name);
     }
+    // The guide to every component lies one row away.
+    await click("Components");
+    await page.waitForFunction(() => window.guide && ui.words().includes("Palette") || window.guide, null, { timeout: 5000 });
+    await wait(300);
+    await click("Slots");
+    check("the component guide opens in the game", /Drag/.test(await get(() => ui.words())));
+    await click("Close the guide");
+    check("and closes", !(await has("Slots")) && (await has("Menu")));
     // By keyboard alone: Graphics, then the second row, stepped right.
     await get(() => menu.open("Graphics"));
     await press("ArrowDown", "ArrowRight");
@@ -272,31 +291,33 @@ const parts = {
     }
     await page.evaluate(() => menu.change({ quality: "auto" }));
     const offered = [];
-    for (const name of ["Movements", "Gameplay", "Controls"]) offered.push(await page.evaluate((n) => (menu.open(n), document.querySelector("#drawer .page").innerText), name));
+    for (const name of ["Movements", "Gameplay", "Controls"]) offered.push(await page.evaluate((n) => (menu.open(n), ui.words()), name));
     check("the hand lamp is no menu matter", !/lamp/i.test(offered.join()));
     await get(() => menu.open("Views"));
-    const camera = page.getByRole("button", { name: /^Camera: / });
     const ways = [];
-    for (let i = 0; i < 3; i++) {
-      await camera.press("ArrowRight");
-      await wait(60);
-      ways.push(await camera.getAttribute("aria-label") + " " + (await get(() => (flying ? "free" : overhead ? "overhead" : "street"))));
+    for (const way of ["Above", "Free", "Street"]) {
+      await click(way, "radio");
+      ways.push(await get(() => ui.find("Camera").p.value + " " + (flying ? "free" : overhead ? "overhead" : "street")));
     }
-    check("the menu picks the camera", ways.join() === "Camera: Overhead overhead,Camera: Free free,Camera: Street street", ways.join());
+    check("the menu picks the camera", ways.join() === "Above overhead,Free free,Street street", ways.join());
+    await click("Levels", "combobox");
+    await click("The Gallery", "option");
+    check("a list picks the level", await get(() => overhead && level === 2 && menu.page() === "Views"));
+    await get(() => (showLevel(null), switchCamera()));
     // Sound by slider
     await get(() => menu.open("Sound"));
     await press("ArrowDown", "ArrowLeft", "ArrowLeft");
     check("arrows move a slider", Math.abs((await get(() => sound.levels.music)) - 0.55) < 0.001, String(await get(() => sound.levels.music)));
     // Rebinding: jump on J, and J's former owner swaps.
     await get(() => menu.open("Controls"));
-    await page.getByRole("button", { name: /^Jump, key/ }).click();
+    await click("Jump");
     await press("q");
     check("a key can be changed", await get(() => input.keys.jump === "KeyQ" && input.keys.roll === "Space"));
     await wait(400);
     await press("Escape", "Escape");
     check("Escape leaves", (await title()) === null);
     await page.reload();
-    await page.waitForFunction(() => window.district && document.getElementById("status").hidden, null, { timeout: 60000 });
+    await entered(page);
     check("settings and keys are kept", await get(() => input.keys.jump === "KeyQ" && Math.abs(settings.music - 0.55) < 0.001));
     await wait(400);
     await press("q");
@@ -304,28 +325,32 @@ const parts = {
     check("the new key works", await get(() => me.airborne || me.hop > 0));
     // The directory leads somewhere.
     await press("g");
-    await page.locator("#drawer input[type=search]").fill("bakery");
+    await wait(200);
+    await page.keyboard.type("no such door");
     await wait(100);
-    const found = await get(() => document.querySelectorAll("#drawer .results .link").length);
-    if (!found) await page.locator("#drawer input[type=search]").fill("");
-    const first = page.locator("#drawer .results .link").nth(found ? 0 : 40);
-    const goal = await first.innerText();
-    await first.click();
+    const none = (await get(() => ui.words())).includes("No results");
+    await press("Control+a");
+    await page.keyboard.type("12 quay");
+    await wait(100);
+    const goal = await get(() => ui.all().filter((n) => n.p.role === "button" && !n.p.skip).map(ui.name).join());
+    check("the directory looks things up", none && goal === "12 Quayside", goal);
+    await press("Enter");
     await wait(300);
     check("the directory plans a route", await get(() => !!journey && !menu.page()), goal);
     if (shots) { await wait(600); await page.screenshot({ path: shots + "/route.png" }); }
     await press("Escape");
     await wait(300);
     if (shots) await page.screenshot({ path: shots + "/menu-route.png" });
-    await page.getByRole("button", { name: "Walk me there" }).click();
+    await click("Walk there");
     const a = await get(() => [me.x, me.y]);
     await wait(2500);
     check("and walks it", await page.evaluate((a) => journey?.auto && Math.hypot(me.x - a[0], me.y - a[1]) > 1, a));
     await press("Escape");
-    await page.getByRole("button", { name: "Skip to the door" }).click();
+    await click("Skip to the door");
     check("or skips it", await get(() => !journey));
     // A click on the city shuts the drawer, a drag does not.
-    await page.click("#open");
+    await wait(400);
+    await click("Menu");
     await page.mouse.move(900, 300);
     await page.mouse.down();
     await page.mouse.move(1000, 320, { steps: 4 });
@@ -334,6 +359,77 @@ const parts = {
     await page.mouse.click(900, 300);
     check("a click on the city shuts it", kept === "Lowtown" && (await title()) === null);
     check("menu: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  /** What she wears: by key, by mouse, by hand, and kept. */
+  async character() {
+    const { browser, page, errors } = await open({ viewport: { width: 1440, height: 860 } });
+    const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { at, click, focus } = hands(page);
+    const press = async (...keys) => {
+      for (const k of keys) await page.keyboard.press(k), await wait(70);
+    };
+    const worn = () => get(() => character.worn);
+    const drag = async (from, to, look) => {
+      const a = await at(from, "slot"), b = await at(to, "slot");
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 5 });
+      await page.mouse.move(b.x, b.y, { steps: 4 });
+      await wait(150);
+      if (shots && look) await page.screenshot({ path: `${shots}/${look}.png` });
+      await page.mouse.up();
+      await wait(100);
+    };
+    await wait(500);
+    await press("i");
+    await wait(900);
+    check("I opens the character screen", (await focus()) === "Main weapon" && (await get(() => ui.words().includes("Sable Marrow"))));
+    // She stands in the middle of the picture, whole, and faces it.
+    const seen = await get(() => {
+      const v = character.look(0), s = Math.sin(v.yaw), c = Math.cos(v.yaw), p = [Math.sin(v.pitch), Math.cos(v.pitch)];
+      const on = (z) => { const d = [me.x - v.x, me.y - v.y, me.z + z - v.z], a = d[0] * s + d[1] * c, far = a * p[1] + d[2] * p[0]; return [0.5 + ((d[0] * c - d[1] * s) / far) * v.zoom * innerHeight / innerWidth / 2, 0.5 - ((d[2] * p[1] - a * p[0]) / far) * v.zoom / 2]; };
+      return { feet: on(0), head: on(1.8), front: Math.cos(v.yaw - me.yaw) };
+    });
+    check("she stands whole in the middle", Math.abs(seen.head[0] - 0.5) < 0.02 && seen.head[1] > 0.02 && seen.feet[1] < 0.95 && seen.front < -0.5, JSON.stringify(seen));
+    if (shots) await page.screenshot({ path: shots + "/character.png" });
+    await press("ArrowDown", "Enter");
+    check("a place opens its spares", (await focus()) === "Watch baton", await focus());
+    await press("ArrowRight", "ArrowRight");
+    const lamp = await focus();
+    await press("Enter");
+    check("the lamp goes into her other hand and lights", lamp === "Hand lamp" && (await worn()).off === "lamp" && (await get(() => lampInHand)), lamp);
+    check("the focus is back on the place", (await focus()) === "Other hand");
+    await press("Delete");
+    check("Delete puts it away", !(await worn()).off && !(await get(() => lampInHand)));
+    await click("Main weapon", "slot");
+    await click("Boat hook", "slot");
+    check("a pole takes both hands", (await worn()).main === "hook" && (await get(() => ui.find("Other hand", "slot").p.value === "Boat hook")));
+    await click("Dress", "slot");
+    await press("Escape", "Delete");
+    check("she never undresses", (await worn()).dress === "dress");
+    await press("e");
+    await wait(300);
+    check("E shows what she carries", await get(() => ui.words().toLowerCase().includes("papers and keys")));
+    await drag("Shift cap", "Hat", "character-drag");
+    check("a hat dragged to her head is worn", (await worn()).hat === "cap2");
+    await drag("Reading glasses", "Shoes", "character-drag-bad");
+    check("glasses are no shoes", (await worn()).shoes === "boots" && !(await worn()).face);
+    await drag("Hat", "Gilt dagger");
+    check("dragged to the bag it comes off", !(await worn()).hat);
+    await click("Belt", "slot", { button: "right" });
+    check("without a belt one pocket is left", await get(() => !character.worn.belt && character.worn.p1 === "bandage" && !character.worn.p2));
+    const turned = await get(() => character.look(0).yaw);
+    await page.mouse.move(700, 560);
+    await page.mouse.down();
+    await page.mouse.move(800, 560, { steps: 5 });
+    await page.mouse.up();
+    check("a drag turns her", Math.abs((await get(() => character.look(0).yaw)) - turned) > 0.4);
+    await press("Escape");
+    check("Escape leaves", await get(() => !character.open));
+    await page.reload();
+    await entered(page);
+    check("what she wears is kept", await get(() => character.worn.main === "hook" && !character.worn.belt && !character.worn.hat));
+    check("character: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
   async pad() {
@@ -354,7 +450,7 @@ const parts = {
       navigator.getGamepads = () => [pad];
     };
     const { browser, page, errors } = await open({ prepare: fake });
-    const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms);
+    const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { click } = hands(page);
     await wait(500);
     const a = await get(() => [me.x, me.y, state.yaw]);
     await get(() => ((pad.axes[1] = -1), (pad.axes[2] = 0.7)));
@@ -383,8 +479,8 @@ const parts = {
     await wait(1000);
     await get(() => tap(9));
     check("Menu opens the drawer", await get(() => menu.page() === "Lowtown"));
-    check("its buttons are named", /^A/.test(await get(() => document.querySelector(".tips").innerText)));
-    for (let i = 0; i < 4; i++) await get(() => tap(13));
+    check("its buttons are named", /A Choose/.test((await get(() => ui.words())).replace(/\s+/g, " ")));
+    for (let i = 0; i < 5; i++) await get(() => tap(13));
     await get(() => tap(0));
     check("the cross pad and A choose", await get(() => menu.page() === "Graphics"), await get(() => menu.page()));
     const q = await get(() => settings.quality);
@@ -394,29 +490,43 @@ const parts = {
     await get(() => tap(1));
     await get(() => tap(1));
     check("B goes back and out", await get(() => !menu.page()));
+    await get(() => tap(8));
+    await wait(300);
+    await get(() => tap(5));
+    check("View opens the character screen, RB turns the page", await get(() => character.open && ui.words().toLowerCase().includes("papers and keys")));
+    if (shots) await page.screenshot({ path: shots + "/character-pad.png" });
+    await get(() => tap(1));
     await get(() => menu.open("Controls"));
-    await page.getByRole("button", { name: /^Jump, controller/ }).click();
+    await click("Jump");
     await get(() => tap(2));
     check("a button can be changed", await get(() => input.buttons.jump === 2 && input.buttons.interact === 0));
+    if (shots) await page.screenshot({ path: shots + "/menu-pad.png" });
     check("pad: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
   async touch() {
     const { browser, page, errors } = await open({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-    const get = (f) => page.evaluate(f), wait = (ms) => page.waitForTimeout(ms);
+    const get = (f) => page.evaluate(f), wait = (ms) => page.waitForTimeout(ms), { at, tap, has } = hands(page);
     await wait(700);
     if (shots) await page.screenshot({ path: shots + "/touch.png" });
-    const box = await page.locator("#stick").boundingBox();
-    check("the stick shows on touch screens", !!box);
+    check("the stick shows on touch screens", await has("Walk", "stick"));
+    const stick = await at("Walk", "stick"), box = { x: stick.l, y: stick.t };
     const a = await get(() => [me.x, me.y]);
     const client = await page.context().newCDPSession(page);
     const touch = (type, x, y) => client.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1 }] });
     await touch("touchStart", box.x + 48, box.y + 48);
     await touch("touchMove", box.x + 48, box.y + 8);
     await wait(1200);
+    // A second finger looks around while the first one walks.
+    const two = (type, x) => client.send("Input.dispatchTouchEvent", { type, touchPoints: [{ x: box.x + 48, y: box.y + 8, id: 1 }, { x, y: 300, id: 2 }] });
+    const before = await get(() => state.yaw);
+    await two("touchStart", 200);
+    for (let i = 1; i < 5; i++) await two("touchMove", 200 + i * 20);
+    await wait(200);
+    check("a second finger looks around meanwhile", Math.abs((await get(() => state.yaw)) - before) > 0.1 && (await get(() => advance > 0.5)));
     await touch("touchEnd");
     const b = await get(() => [me.x, me.y]);
-    check("it walks", Math.hypot(a[0] - b[0], a[1] - b[1]) > 0.5);
+    check("it walks", Math.hypot(a[0] - b[0], a[1] - b[1]) > 0.5 && (await get(() => advance === 0)));
     const yaw = await get(() => state.yaw);
     await touch("touchStart", 200, 300);
     for (let i = 1; i < 6; i++) await touch("touchMove", 200 + i * 20, 300);
@@ -424,13 +534,23 @@ const parts = {
     check("a finger turns the view", Math.abs((await get(() => state.yaw)) - yaw) > 0.15);
     // Chrome swallows a tap that follows a swipe within an instant.
     await wait(500);
-    await page.tap("#open");
+    await tap("Menu");
     await wait(400);
     if (shots) await page.screenshot({ path: shots + "/touch-menu.png" });
-    await page.getByRole("button", { name: "Views" }).tap();
-    await page.getByRole("button", { name: "The Quay" }).tap();
+    await tap("Views");
+    await tap("The Quay");
     await wait(300);
     check("a view closes the drawer on a phone", await get(() => !menu.page()));
+    await wait(400);
+    await tap("Menu");
+    await tap("Character");
+    await wait(500);
+    await tap("Hat", "slot");
+    await tap("Mourning veil", "slot");
+    const looked = await get(() => character.worn.hat);
+    await tap("Equip");
+    check("a finger looks first, then equips", looked === "cloche" && (await get(() => character.worn.hat)) === "veil");
+    if (shots) await page.screenshot({ path: shots + "/touch-character.png" });
     check("touch: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },

@@ -3,11 +3,9 @@
 // before the last texture is in. The single-file build carries the same data
 // inline and skips all this.
 (async () => {
-  const status = document.querySelector("#status p"),
-    line = document.querySelector("#status i"),
-    stamp = new URL(document.currentScript.src).search;
-  // The last two read the plan of the city as they start.
-  const scripts = ["mesh", "shaders", "figure", "heroine", "renderer", "walker", "sound", "input", "menu", "nav", "walk"];
+  const stamp = new URL(document.currentScript.src).search;
+  // The first seven draw the title. The last two read the plan of the city as they start.
+  const scripts = ["ui/theme", "ui/icons", "ui/paint", "ui/layout", "ui/ui", "ui/kit", "js/front", "js/mesh", "js/shaders", "js/figure", "js/heroine", "js/renderer", "js/walker", "js/sound", "js/input", "js/menu", "js/character", "js/nav", "js/walk"];
   /** Try again for some fifteen seconds when the connection drops. */
   async function persist(get) {
     for (let pause = 500; ; pause *= 2) {
@@ -19,23 +17,40 @@
       }
     }
   }
-  const address = (name) => "js/" + name + ".js" + stamp,
-    // Fetched side by side beforehand, so that none can fail once they run.
-    ready = Promise.all(scripts.map((name) => persist(() => fetch(address(name)).then((r) => r.blob()))));
-  ready.catch(() => {});
-  const run = (name) =>
-    new Promise((ok, fail) => {
+  // Fetched side by side and run in order from what came, so none can fail once they start.
+  const address = (name) => name + ".js" + stamp,
+    fetched = scripts.map((name, i) =>
+      persist(async () => {
+        const r = await fetch(address(name), { priority: i < 7 ? "high" : "auto" });
+        return r.ok && `${await r.text()}\n//# sourceURL=${new URL(address(name), location.href)}`;
+      }));
+  for (const f of fetched) f.catch(() => {});
+  async function run(from, to) {
+    const codes = await Promise.all(fetched.slice(from, to));
+    if (codes.includes(false)) throw Error("A script could not be loaded.");
+    for (const code of codes) {
       const s = document.createElement("script");
-      s.async = false; // run in order
-      s.src = address(name);
-      s.onload = ok;
-      s.onerror = () => fail(Error("A script could not be loaded."));
+      s.text = code;
       document.body.append(s);
-    });
+    }
+  }
+  /** Without the title there is still the bare canvas for a few words. */
+  function plain(words) {
+    const canvas = document.querySelector("canvas"),
+      ink = canvas.getContext("2d");
+    canvas.width = innerWidth * devicePixelRatio;
+    canvas.height = innerHeight * devicePixelRatio;
+    ink.scale(devicePixelRatio, devicePixelRatio);
+    ink.fillStyle = "#e9e0cb";
+    ink.textAlign = "center";
+    ink.font = "400 16px sans-serif";
+    ink.fillText(words, innerWidth / 2, innerHeight / 2);
+  }
   try {
     if (!window.DecompressionStream)
       throw Error("This browser is too old for Lowtown. Please update it.");
-    const programs = ready.then(() => Promise.all(scripts.slice(0, -2).map(run)));
+    const title = run(0, 7);
+    const programs = title.then(() => run(7, -2));
     programs.catch(() => {}); // reported below
     const plan = await persist(async () => {
       const r = await fetch("data/city.json" + stamp);
@@ -65,8 +80,7 @@
           parts.push(value);
           got += value.length;
           done += value.length;
-          const percent = Math.min(99, Math.round((100 * done) / total));
-          line.style.transform = `scaleX(${percent / 100})`;
+          title.then(() => front.progress(done / total), () => {});
         }
       } catch (e) {
         done -= got;
@@ -85,9 +99,10 @@
     for (const file of [entered, ...surfaces.map((s) => s[1]), ...Object.values(plan.files).map((_, i) => district[Object.keys(plan.files)[i]])])
       file.catch(() => {});
     await programs;
-    await Promise.all(scripts.slice(-2).map(run));
+    await run(-2);
   } catch (e) {
     console.error(e);
-    status.textContent = e.message;
+    const words = e.message;
+    typeof front === "undefined" ? plain(words) : front.ready.then(() => front.fail(words));
   }
 })();

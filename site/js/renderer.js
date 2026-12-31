@@ -1730,7 +1730,7 @@ async function createRenderer(canvas, report = () => {}) {
       a = Math.sin(pitch),
       b = Math.cos(pitch);
     const aspect = width / height,
-      zoom = ortho ? 1 : Math.max(1.28, aspect * 0.68) / options.view;
+      zoom = ortho ? 1 : v.zoom || Math.max(1.28, aspect * 0.68) / options.view;
     const cam = {
       ahead: [s * b, c * b, a],
       right: [c, -s, 0],
@@ -1746,7 +1746,7 @@ async function createRenderer(canvas, report = () => {}) {
     [lookX, lookY] = [s, c];
     const cutting = cutaway(v, dt, cam);
     const key =
-      [x, y, z, yaw, pitch, ortho].map((k) => (+k || 0).toFixed(4)).join() +
+      [x, y, z, yaw, pitch, ortho, v.zoom].map((k) => (+k || 0).toFixed(4)).join() +
       (cutting ? frames : "");
     const moved = key !== lastKey;
     settled = moved ? 0 : settled + 1;

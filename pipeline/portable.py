@@ -20,10 +20,17 @@ district["score"] = text("register.mp3")
 district["steps"] = text("steps.mp3")
 surfaces = [[props, text(name)] for props, name in plan["surfaces"]]
 order = re.search(r"scripts = (\[.*?\])", (site / "js/boot.js").read_text(encoding="utf8"))
-code = "".join(
-    "<script>\n" + (site / f"js/{name}.js").read_text(encoding="utf8") + "</script>\n"
-    for name in json.loads(order[1])
-)
+names = json.loads(order[1])
+code = {
+    name: "<script>\n" + (site / f"{name}.js").read_text(encoding="utf8") + "</script>\n"
+    for name in names + ["ui/guide"]
+}
+# The title first, then the city, so there is something to see meanwhile.
+title, rest = names[:7], names[7:-1] + ["ui/guide", names[-1]]
+fonts = {
+    w: "data:font/woff2;base64," + base64.b64encode((site / f"fonts/lowtown-{w}.woff2").read_bytes()).decode()
+    for w in (400, 500, 700)
+}
 data = (
     "<script>\nwindow.surfaces = "
     + json.dumps(surfaces, separators=(",", ":"))
@@ -31,18 +38,14 @@ data = (
     + json.dumps(district, separators=(",", ":"))
     + ";\n</script>\n"
 )
-style = re.sub(
-    r'url\("(fonts/[^"]+)"\)',
-    lambda m: "url(data:font/woff2;base64," + base64.b64encode((site / m[1]).read_bytes()).decode() + ")",
-    (site / "style.css").read_text(encoding="utf8"),
+inline = (
+    f"<script>\nconst FONTS = {json.dumps(fonts)};\nwindow.fontAddress = (weight) => FONTS[weight];\n</script>\n"
+    + "".join(code[n] for n in title)
+    + data
+    + "".join(code[n] for n in rest)
 )
-for pattern, inline in [
-    (r'<script src="js/boot.js"></script>', data + code),
-    (r'<link rel="preload"[^>]*>\s*', ""),
-    (r'<link rel="stylesheet" href="style.css"\s*/?>', "<style>\n" + style + "</style>"),
-]:
-    html, found = re.subn(pattern, lambda _: inline, html)
-    assert found, "index.html has changed: " + pattern
+html, found = re.subn(r'<script src="js/boot.js"></script>', lambda _: inline, html)
+assert found, "index.html has changed"
 target = root / "build/Lowtown.html"
 target.parent.mkdir(exist_ok=True)
 target.write_text(html, encoding="utf8")

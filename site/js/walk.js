@@ -1,4 +1,4 @@
-const get = (id) => document.getElementById(id);
+const stamp = new URL(document.querySelector("script[src*=boot]")?.src || location.href).search;
 const canvas = document.querySelector("canvas");
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 const CENTER = [7.85, 11.55];
@@ -51,7 +51,6 @@ const store = createStore(),
 state.dist = state.boom = settings.distance;
 // Shift runs. For those who always run, it walks.
 const running = () => !!input.held("run") !== settings.alwaysRun;
-const say = (text) => (get("status").querySelector("p").textContent = text);
 let me = null;
 const LEVELS = [
   [-1.94, "Quay and concourse"],
@@ -413,7 +412,7 @@ function move(dt, yaw) {
     me.z = Math.abs(rise) > 1.2 || Math.abs(rise) < 0.0005 ? me.ground : me.z + rise * Math.min(1, dt * 15);
   }
   // She looks where the player looks, as far as a neck goes.
-  me.look = overhead || riding || flying ? undefined : yaw;
+  me.look = character.open ? character.facing : overhead || riding || flying ? undefined : yaw;
   me.lamp = lampInHand;
   me.update(dt);
   if (journey) track();
@@ -574,19 +573,22 @@ async function takeLift(from, to) {
   if (busy) return;
   busy = true;
   me.play(MOVES.Everyday.Reach);
-  get("fade").classList.add("dark");
+  front.dark = true;
+  ui.update();
   sound.event("lift", { start: true });
   await new Promise((r) => setTimeout(r, 750));
   settle(to.x, to.y, to.z);
   aim(0);
   await new Promise((r) => setTimeout(r, 420));
-  get("fade").classList.remove("dark");
+  front.dark = false;
+  ui.update();
   sound.event("lift", { start: false });
   busy = false;
   const leg = journey?.legs[journey.leg];
   if (leg?.lift) nextLeg();
 }
-let offered = null;
+let offered = null,
+  offering = null; // what the line at the foot of the picture says
 function offer() {
   let text = "",
     action = null,
@@ -640,21 +642,11 @@ function offer() {
     does = "free";
   }
   offered = action;
-  const button = get("prompt"),
-    line = (settings.hints || flying) && (text || note) ? [input.device, input.label(does), text, note].join("|") : "";
-  if (button.dataset.line === line) return;
-  button.dataset.line = line;
-  button.hidden = !line;
-  const part = (tag, words) => {
-    const e = document.createElement(tag);
-    e.textContent = words;
-    return words ? [e] : [];
-  };
-  button.replaceChildren(
-    ...(text && input.device !== "touch" ? [menu.cap(does)] : []), ...part("span", text), ...part("small", note),
-  );
+  const line = (settings.hints || flying) && (text || note) ? { text, note, does } : null;
+  if (line?.text === offering?.text && line?.note === offering?.note) return;
+  offering = line;
+  ui.update();
 }
-get("prompt").onclick = () => offered?.();
 
 // ------------------------------------------------------------- directions
 function ribbon(legs, from = 0) {
@@ -904,14 +896,15 @@ const PRESSED = {
   eyes() {
     if (!overhead) state.dist = ownEyes() ? settings.distance : 0;
   },
+  character: () => character?.toggle(),
   recentre: () => (flying ? findHer() : overhead ? reset() : (swing = me.yaw)),
   levelUp: () => overhead && showLevel(level === null ? null : level + 1),
   levelDown: () => overhead && showLevel((level ?? LEVELS.length) - 1),
-  menu: () => menu.toggle(),
-  directory: () => menu.toggle("Directory"),
-  moves: () => menu.toggle("Movements"),
+  menu: () => (character?.open ? character.close() : menu.toggle()),
+  directory: () => (character?.close(), menu.toggle("Directory")),
+  moves: () => (character?.close(), menu.toggle("Movements")),
   mute: () => menu.change({ muted: !settings.muted }),
-  hud: () => document.body.classList.toggle("bare"),
+  hud: () => ((bare = !bare), ui.update()),
   fullscreen: () => fullscreen(),
 };
 input.press = (name) => {
@@ -919,7 +912,7 @@ input.press = (name) => {
   if (me && !(flying && GROUNDED.has(name))) PRESSED[name]?.();
 };
 input.changed = () => {
-  document.body.dataset.device = input.device;
+  ui.touch = input.device === "touch";
   menu.refresh();
 };
 /** Put changed settings to work and keep them. */
@@ -931,17 +924,11 @@ function apply(changes) {
   input.deadzone = settings.deadzone;
   if ("distance" in changes && !ownEyes()) state.dist = settings.distance;
   if ("route" in changes) chalk();
-  get("rate").hidden = !settings.rate;
   store.save(input.save);
 }
-get("open").onclick = () => menu.open();
-addEventListener("click", (e) => {
-  const button = e.target.closest?.("button");
-  if (!button) return;
-  // A pressed button must not catch the next tap of the space bar.
-  if (!button.closest("#drawer")) button.blur();
-  sound.event("ui");
-});
+ui.onPress = () => sound.event("ui");
+ui.onTouch = () => input.touch();
+addEventListener("fullscreenchange", () => ui.update());
 addEventListener("blur", () => {
   touches.clear();
   advance = strafe = 0;
@@ -1021,32 +1008,54 @@ canvas.onlostpointercapture = (e) => {
   // A click beside the drawer shuts it. A drag only turns the view.
   if (still) menu.close();
 };
-const stick = get("stick");
-stick.onpointerdown = (e) => {
-  input.touch();
-  stickId = e.pointerId;
-  stick.setPointerCapture(stickId);
-  stick.onpointermove(e);
+
+// ------------------------------------------------------------- on the picture
+let bare = false, // nothing but the city
+  rate = "";
+/** A stick for the thumb. Pulled well past its rim she runs. */
+const thumb = {
+  start: (e) => thumb.move(e),
+  move(e) {
+    const x = e.x - e.node.ax - 48,
+      y = e.y - e.node.ay - 48,
+      r = Math.max(32, Math.hypot(x, y));
+    hurry = r > 74;
+    strafe = x / r;
+    advance = -y / r;
+  },
+  end() {
+    hurry = false;
+    advance = strafe = 0;
+  },
 };
-stick.onpointermove = (e) => {
-  if (stickId !== e.pointerId) return;
-  const rect = stick.getBoundingClientRect(),
-    x = e.clientX - rect.x - 48,
-    y = e.clientY - rect.y - 48;
-  const r = Math.max(32, Math.hypot(x, y));
-  // Pulled well past its rim it runs.
-  hurry = r > 74;
-  strafe = x / r;
-  advance = -y / r;
-  stick.firstElementChild.style.transform =
-    "translate(" + strafe * 31 + "px," + -advance * 31 + "px)";
-};
-stick.onlostpointercapture = () => {
-  stickId = null;
-  hurry = false;
-  advance = strafe = 0;
-  stick.firstElementChild.style.transform = "";
-};
+/** A way into the menu and, where there is something to board or ride, one
+ * line about it. */
+function hud() {
+  if (bare || character?.open || guideShown) return null;
+  const { text: does, note, does: name } = offering || {};
+  return box("absolute inset-0", {},
+    box("absolute left-4 top-4", { key: "menu" }, kit.button({ icon: "menu", name: "Menu", variant: "ghost", size: "lg", skip: true, cls: "bg-black/30 text-shadow", onPress: () => menu.open() })),
+    settings.rate && text(rate, "absolute right-5 top-5 text-xs text-bone-2 tabular text-shadow", { key: "rate" }),
+    offering && box("absolute inset-x-0 bottom-[10%] items-center touch:bottom-[24%]", { key: "prompt" },
+      kit.prompt({ cap: does && input.device !== "touch" ? capOf(input, name) : null, label: does, note, skip: true, cls: "bg-black/45 pr-4 rounded-lg", onPress: offered ? () => offered?.() : undefined })),
+    input.device === "touch" && !menu.page() && box("absolute left-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/20", {
+      key: "stick", role: "stick", label: "Walk", skip: true, drag: thumb,
+      draw: (P, x, y, w, h, look) => P.box(x + 28 + strafe * 31, y + 28 - advance * 31, 40, 40, look.paint("bone-3/45"), { r: 20 }),
+    }));
+}
+// The pages that show every component. They are fetched when first asked for.
+let guideShown = false;
+async function showGuide() {
+  if (!window.guide)
+    await new Promise((ok) => {
+      const s = document.createElement("script");
+      Object.assign(s, { src: "ui/guide.js" + stamp, onload: ok, onerror: () => (s.remove(), ok()) });
+      document.body.append(s);
+    });
+  guideShown = !!window.guide;
+  ui.seen = ui.keyed;
+  ui.update();
+}
 
 // ------------------------------------------------------------- sound
 const sound = createSound();
@@ -1138,12 +1147,22 @@ const menu = createMenu({
       reset();
     },
     me: () => me,
+    character: () => character?.show(),
+    components: showGuide,
     play(steps) {
       stopAuto();
       if (!riding) me.play(steps);
     },
   },
 });
+let character = null; // as soon as she is there
+front.views.push(
+  { name: "hud", view: hud },
+  { name: "menu", view: menu.view },
+  { name: "character", view: () => character?.view() },
+  { name: "guide", view: () => guideShown && guide.view(() => (guideShown = false)) },
+  { name: "carried", view: kit.carrying },
+);
 if (matchMedia("(pointer: coarse)").matches) input.touch();
 input.changed();
 
@@ -1162,6 +1181,7 @@ createRenderer(canvas)
     drawing = draw;
     me = createWalker(draw.rig, (x, y, z) => cityNav.stand(x, y, z, 0.6));
     me.heard = heard;
+    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp });
     draw.standing = (x, y, z) => cityNav.stand(x, y, z, 0.7) !== null;
     apply(settings);
     reset();
@@ -1181,32 +1201,38 @@ createRenderer(canvas)
       if (flying) fly(delta);
       else if (overhead) orbit(delta);
       else update(delta);
-      const v = flying ? flight : overhead ? districtView : state,
+      // Aboard and between floors there is no room for a camera in front of her.
+      const facing = character.open && !riding && !busy,
+        v = facing ? character.look(delta) : flying ? flight : overhead ? districtView : state,
         t = now / 1000;
       v.tram = cityNav.tram(t).angle;
       v.lifts = [0, 1, 2, 3].map((i) => cityNav.lift(i, t));
       v.hands = clockHands();
-      v.figure = me.pose(!flying && !overhead && state.boom < 0.75);
+      v.figure = me.pose(!facing && !flying && !overhead && state.boom < 0.75);
       if (v.figure) {
         v.figure.ground = cityNav.stand;
         v.figure.windTime = t;
       }
-      if (v.figure) v.figure.ring = flying || riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
+      if (v.figure) v.figure.ring = facing || flying || riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
       draw(v, t);
+      ui.frame(now);
       draw.pace(now - last, Math.max(16.7, least));
       listen(delta, v, t);
       last = now;
       counted[1]++;
       if (now - counted[0] > 500) {
-        const rate = Math.round((counted[1] * 1000) / (now - counted[0]));
-        if (settings.rate) get("rate").textContent = `${rate} fps  ${Math.round(draw.info().quality * 100)}%`;
+        if (settings.rate) {
+          rate = `${Math.round((counted[1] * 1000) / (now - counted[0]))} fps  ${Math.round(draw.info().quality * 100)}%`;
+          ui.update();
+        }
         counted = [now, 0];
         menu.tick();
       }
-      menu.frame();
     }
     // Drivers finish their programs when they are first used. That happens
     // behind the title, so the first steps do not stutter.
+    await front.ready;
+    front.hand();
     for (let k = 0; k < 8; k++) {
       show(last + 16);
       await draw.finished();
@@ -1214,13 +1240,11 @@ createRenderer(canvas)
     last = performance.now();
     counted = [last, 0];
     frame(last);
-    get("status").hidden = true;
-    get("hud").hidden = false;
-    get("fade").classList.remove("dark");
+    front.enter();
     draw.whole = draw.enrich().catch((e) => console.error(e));
     setTimeout(cityNav.prepare, 400);
   })
   .catch((e) => {
     console.error(e);
-    say(e.message);
+    front.fail(e.message);
   });
