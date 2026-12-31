@@ -5,7 +5,7 @@
 (async () => {
   const stamp = new URL(document.currentScript.src).search;
   // The first eight draw the title. The last two read the plan of the city as they start.
-  const scripts = ["ui/theme", "ui/cursor", "ui/icons", "ui/paint", "ui/layout", "ui/ui", "ui/kit", "js/front", "js/mesh", "js/shaders", "js/figure", "js/heroine", "js/sable", "js/weapons", "js/renderer", "js/walker", "js/arms", "js/sound", "js/input", "js/menu", "js/items", "js/character", "js/capture", "js/nav", "js/walk"];
+  const scripts = ["ui/theme", "ui/cursor", "ui/icons", "ui/paint", "ui/layout", "ui/ui", "ui/kit", "js/front", "js/mesh", "js/shaders", "js/figure", "js/heroine", "js/sable", "js/weapons", "js/renderer", "js/walker", "js/arms", "js/sound", "js/input", "js/menu", "js/items", "js/character", "js/ammo", "js/capture", "js/nav", "js/walk"];
   /** Try again for some fifteen seconds when the connection drops. */
   async function persist(get) {
     for (let pause = 500; ; pause *= 2) {

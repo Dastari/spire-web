@@ -4,12 +4,15 @@
 //   const gun = new Handling(facts, poses, moves);
 //   gun.on((name, where) => ...)             events: shot, case out, bolt back ...
 //   gun.press(); gun.release(); gun.play("reload"); gun.aim = true;
+//   gun.keep = true; gun.fresh = 12;         an empty magazine is put away, not dropped, and the next has 12 rounds
+//   gun.fill({ size: 20, rounds: 3, room: 17 }); gun.leave();   presses cartridges into a magazine, the gun away
 //   gun.stride = 0.25;                       how far she is through two steps (0 to 1), if somebody knows
 //   const now = gun.step(seconds);
 //     now.gun     matrix of the gun, seen from the eye: x forward, y up, z right
 //     now.nodes   matrix of every moving part in the gun's space
 //     now.hands   { right, left }: matrix of the wrist in the gun's own space, fingers
 //                 in degrees (spread, curl, curl, curl), and `on`, how much it matters
+//     now.fill    while she fills a magazine: it, the cartridge and both hands, seen from the eye
 "use strict";
 
 // A smooth curve through keys [[t, value]], with no overshoot of its own.
@@ -37,7 +40,7 @@ const mixFingers = (a, b, t) => Object.fromEntries(FINGERS.map((f) => [f, a[f].m
 
 class Handling {
   constructor(facts, poses, moves, seed = 7) {
-    Object.assign(this, { facts, moves, seed, listeners: [], hold: facts.handling.default, stock: 0, setting: "20", size: 20, rounds: 20, chamber: "round", locked: false, aim: false, pace: 0, sight: "75", heat: 0, drawn: true, t: 0, endless: false });
+    Object.assign(this, { facts, moves, seed, listeners: [], hold: facts.handling.default, stock: 0, setting: "20", size: 20, rounds: 20, chamber: "round", locked: false, aim: false, pace: 0, sight: "75", heat: 0, drawn: true, t: 0, endless: false, keep: false, fresh: null, seated: true, filling: null });
     this.poses = Object.fromEntries(Object.entries(poses).map(([k, p]) => [k, { m: M.rows(p.at), fingers: p.fingers }]));
     const g = this.facts.rig.nodes; this.pins = g; this.pivot = [-0.235, -0.060, 0];
     this.palm = Object.fromEntries(Object.entries({ release: "left_release", mag: "left_magazine", knob: "left_knobs", palm: "left_strike", fold: "left_fold" }).map(([k, v]) => [k, facts.rig.grips[v].palm])); this.palm.open = M.point(this.poses.open.m, [0.062, -0.0165, -0.024]);
@@ -49,6 +52,8 @@ class Handling {
   tell(name, more = {}) { for (const f of this.listeners) f(name, more); }
   random() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
   get busy() { return !!this.clip; }
+  /** Shots left without a change: in the magazine, in the chamber, and on the way between them. */
+  get loaded() { return (this.seated ? this.rounds : 0) + (this.chamber === "round" || (this.cycle?.done.feeds && !this.cycle.done["bolt forward"]) ? 1 : 0); }
   get interval() { return 60 / this.facts.rate.game; }
   get recoil() { const h = this.facts.handling; return (this.stock > 0.5 && this.hold === "two" ? h.stock : h[this.hold]).recoil; }
   group() { return this.hold === "one" ? "one" : this.stock > 0.5 ? "stock" : "two"; }
@@ -74,20 +79,21 @@ class Handling {
   // Starts a clip by name. Says no when it makes no sense.
   play(name, more = {}) {
     if (this.clip && !this.clip.soft) return false; if (this.cycle && name !== "dry") return false;
-    if (name === "reload") name = this.locked || this.chamber !== "round" ? "reload empty" : "reload";
+    if (name === "reload") name = this.locked || this.chamber !== "round" ? (this.keep ? "reload kept" : "reload empty") : "reload";
     if (name === "stock") name = this.stock > 0.5 ? "stock in" : "stock out"; if (name === "stock out" && this.stock > 0.5 || name === "stock in" && this.stock < 0.5) return false;
     if (name === "draw" ? this.drawn : !this.drawn) return false;
     const c = this.moves.clips[name]; if (!c) return false;
     this.clip = { name, c, t: 0, told: 0, soft: name === "dry", mag: "gun", ...more, from: this.setting }; if (name === "selector") this.clip.to = more.to ?? { "0": "1", "1": "20", "20": "0" }[this.setting];
     if (name === "draw") { this.drawn = true; this.stance.set(this.stanceNow()); }
-    if (name === "reload empty" && !this.locked) { this.locked = true; this.chamber = null; }  // the empty chamber opens on the empty magazine
+    if ((name === "reload empty" || name === "reload kept") && !this.locked) { this.locked = true; this.chamber = null; }  // the empty chamber opens on the empty magazine
     this.tell("begins " + name); return true;
   }
   done(c) { if (c.name === "holster") { this.drawn = false; this.stance.set(this.stanceNow()); } this.clip = null; this.tell("ends " + c.name); if (this.down && this.setting === "20") this.tryShot(false); }
 
   happen(name) { // events of a clip that change what is in the gun
     const c = this.clip;
-    if (name === "magazine in" && c.name !== "check") { this.rounds = this.size; }
+    if (name === "magazine out") this.seated = false; if (name === "magazine in") this.seated = true;
+    if (name === "magazine in" && c.name !== "check") { this.rounds = this.fresh ?? this.size; }
     if (name === "magazine dropped") this.tell("drops magazine", { rounds: this.rounds });
     if (name === "bolt back" && c.name === "cock") { if (this.chamber) this.tell(this.chamber === "round" ? "round out" : "case out", { live: this.chamber === "round" }); this.chamber = null; this.locked = this.rounds < 1; }
     if (name === "bolt forward") { if (this.rounds > 0) { this.rounds--; this.chamber = "round"; } this.locked = false; }
@@ -102,6 +108,7 @@ class Handling {
       const a = c.t; c.t += left; for (const [t, name] of c.c.events) if (t > a - 1e-9 && t <= c.t || (t === 0 && a === 0)) if (!(t <= c.told && c.told > 0)) { this.happen(name); c.told = t; }
       if (c.t >= c.c.length) this.done(c);
     }
+    if (this.filling) this.pressOn(left);
     if (this.cycle) this.turnOver(left); else if (this.down && !this.busy && this.setting === "20") this.tryShot(false);
     // stance, weight, recoil
     this.stance.to = this.stanceNow(); const way = this.pace > 1.5 && !this.aim ? s.run : this.aim ? s.raise : s.lower, was = [...this.stance.x]; this.stance.step(left, way.beat, way.calm);
@@ -170,13 +177,52 @@ class Handling {
     const hands = this.handsNow(gun, nodes, trig);
     // the magazine: in the gun, in the hand, or away
     let state = "gun"; if (c?.c.mag) for (const [at, who] of c.c.mag) if (t >= at) state = who;
-    let mag = null, count = this.rounds; if (state === "gun") mag = id; else if (state === "left" || state === "new") { mag = M.mul(hands.left.at, M.back(hands.left.pose)); if (state === "new") count = this.size; }
+    let mag = null, count = this.rounds; if (state === "gun") mag = id; else if (state === "left" || state === "new") { mag = M.mul(hands.left.at, M.back(hands.left.pose)); if (state === "new") count = this.fresh ?? this.size; }
     if (state !== "gun" && mag === null) count = 0; const lift = this.cycle && this.cycle.done.feeds ? clamp(1 - (this.cycle.t - m.cycle.back - m.cycle.held - m.cycle.feed) / 0.012) : 0;
     // a cartridge on its way in, or the case on its way out
     let live = null; const br = this.facts.rig.points.breech.at[0];
     if (this.chamber === "round" || this.chamber === "case") live = { kind: this.chamber, at: M.put([br - back + 0.0006, 0, 0]) };
     else if (this.cycle?.done.feeds && !this.cycle.done["bolt forward"]) { const u = clamp(1 - bolt), f = smooth(u * 1.5), e = this.along(this.facts.magazine.first, this.facts.magazine.seat, (count % 2 ? -1 : 1) * this.facts.magazine.stagger), p = M.at(e); live = { kind: "round", at: M.put([Math.max(p[0], br - back), p[1] * (1 - f), p[2] * (1 - f)], Q.axis([0, 0, 1], Math.sin(f * 3.14) * 0.13)) }; }
-    return { gun, nodes, hands, mag, magState: state, rounds: count, lift, live, bolt, trigger: trig, stock: st, setting: this.setting, flash: this.flash, flashSeed: this.flashSeed, heat: this.heat, clip: c?.name || null, time: t };
+    return { gun, nodes, hands, mag, magState: state, rounds: count, lift, live, bolt, trigger: trig, stock: st, setting: this.setting, flash: this.flash, flashSeed: this.flashSeed, heat: this.heat, clip: c?.name || null, time: t, fill: this.filling && this.fillNow() };
+  }
+
+  // ---- filling a magazine: the left hand holds it before her, the right one presses the cartridges in,
+  // a few from each reach into her pocket. It takes both hands, so the gun has to be away.
+  fill({ size = 20, rounds = 0, room = size - rounds }) {
+    if (this.drawn || this.clip || this.filling || room < 1) return false;
+    this.filling = { size, rounds, room, part: "take", t: 0, n: 0, done: {} }; this.tell("begins filling"); return true;
+  }
+  /** Enough. What is in stays in. */
+  leave() { const f = this.filling; if (f && f.part !== "away") Object.assign(f, { from: this.fillNow().mag, part: "away", t: 0, done: {} }); }
+  pressOn(dt) {
+    const f = this.filling, s = this.moves.filling, once = (at, name, g) => { if (!f.done[name] && f.t >= at * s[f.part]) { f.done[name] = true; g?.(); this.tell(name, { size: f.size, rounds: f.rounds }); } }; f.t += dt;
+    if (f.part === "take") once(0.4, "pouch"); else if (f.part === "reach") once(0.45, "grab"); else if (f.part === "round") once(0.8, "loads", () => { f.rounds++; f.n++; f.room--; }); else once(0.7, "grab");
+    if (this.filling !== f || f.t < s[f.part]) return;
+    if (f.part === "away") { this.filling = null; this.tell("ends filling", { size: f.size, rounds: f.rounds }); return; }
+    if (f.part === "round" && f.room < 1) return this.leave(); f.t -= s[f.part]; f.part = f.part === "round" && f.n % s.hand === 0 ? "reach" : "round"; f.done = {};
+  }
+  fillNow() {
+    const f = this.filling, s = this.moves.filling, P = this.poses, h = this.moves.rest.pouch, k = this.facts.magazine, u = clamp(f.t / s[f.part]), first = f.n % s.hand === 0;
+    const seat = this.along(k.first, k.seat), over = M.mul(M.put([0, s.up, 0]), seat), side = f.rounds % 2 ? -1 : 1;
+    const away = M.all(M.put(h.palm, Q.aim(...h.turn)), M.put(V.mul(this.palm.mag, -1))), chest = M.all(M.put(s.at, Q.aim(...s.turn)), M.put([0.14, 0.007, 0]));
+    let mag = chest, live = null, lift = 0, push = 0, hand = null, fingers = P.pinch.fingers;
+    if (f.part === "take") mag = M.mix(away, chest, smooth((u - 0.42) / 0.5)); if (f.part === "away") mag = M.mix(f.from, away, smooth(u / 0.8));
+    if (f.part === "round") { push = clamp((u - 0.4) / 0.4) ** 1.6; mag = M.mul(M.put([0, -0.004 * (f.done.loads ? clamp((1 - u) / 0.2) : push), 0]), mag); } // it gives a little
+    // the right hand: in her pocket the fingers point down and a little ahead, at the magazine across it
+    const hip = M.all(M.put(s.hip, Q.mul(Q.axis([0, 0, 1], 0.52), Q.mul(Q.axis([1, 0, 0], 0.73), Q.axis([0.57735, 0.57735, 0.57735], -2.0944)))), M.put(V.mul(M.at(over), -1)), P.pinch.m), pinch = M.mul(mag, P.pinch.m), press = M.mul(mag, P.press.m);
+    const go = (a, b, w) => { const m = M.mix(a, b, smooth(w)), arc = Math.sin(Math.PI * clamp(w)); m[13] += 0.02 * arc; m[14] += 0.035 * arc; return m; };
+    if (f.part === "take" || f.part === "reach") {
+      hand = u < 0.45 ? (f.part === "take" ? hip : go(press, hip, u / 0.45)) : go(hip, M.mul(chest, P.pinch.m), (u - 0.45) / 0.55);
+      if (u > 0.45) live = M.all(hand, M.back(P.pinch.m), over);
+    } else if (f.part === "round") {
+      const up = first ? 1 : smooth(u / 0.38), w = first ? 1 : smooth((u - 0.06) / 0.3), down = s.up * (1 - push);
+      hand = M.mix(press, pinch, up * (1 - push)); fingers = mixFingers(P.press.fingers, P.pinch.fingers, up * (1 - push));
+      if (!f.done.loads) { // the next one comes out of the closed hand and between the fingers
+        lift = clamp(1 - down / k.pitch); const at = this.along(k.first, k.seat, side * k.stagger * lift); if (first || u > 0.06) live = M.all(mag, M.put(V.mul([0.004, -0.012, 0.034], 1 - w)), M.put([0, down, 0]), at);
+      }
+    }
+    const left = { at: M.mul(mag, P.mag.m), fingers: f.part === "take" ? mixFingers(P.open.fingers, P.mag.fingers, smooth(u / 0.42)) : P.mag.fingers, on: 1 };
+    return { part: f.part, size: f.size, rounds: f.rounds, lift, mag, held: f.part === "take" ? u > 0.4 : f.part !== "away" || u < 0.75, live, hands: { left, right: { at: hand, fingers, on: hand ? 1 : 0 } } };
   }
 
   // the middle of a magazine, with x along its length

@@ -465,7 +465,7 @@ function createSound() {
     "dry click": ["dry", 0.5], selector: ["selector", 0.42], release: ["release", 0.3], "magazine out": ["magout", 0.5],
     "magazine touches": ["release", 0.2], "magazine in": ["magin", 0.6], "bolt back": ["boltback", 0.55], "bolt forward": ["boltforward", 0.62],
     "bolt stays back": ["boltback", 0.35], "stock struck": ["stock", 0.5], "stock locks": ["stock", 0.55], "stock freed": ["stock", 0.4], "stock latches": ["stock", 0.55],
-    grab: ["grab", 0.3], pouch: ["grab", 0.34], "leaves holster": ["holster", 0.42], "in holster": ["holster", 0.36],
+    loads: ["load", 0.5], grab: ["grab", 0.3], pouch: ["grab", 0.34], "leaves holster": ["holster", 0.42], "in holster": ["holster", 0.36],
   };
   let gun, fetchingGun = false, tail = null, lastClink = 0;
   const lastCut = Object.create(null);

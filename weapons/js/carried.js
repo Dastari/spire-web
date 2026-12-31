@@ -6,7 +6,7 @@ class Carried {
   static async load(gl, from = "data/") {
     const c = new Carried(), json = async (f) => (await fetch(`${from}${f}.json`)).json(); c.gl = gl;
     const [facts, poses, moves, arms] = await Promise.all([json("skorpion"), json("poses"), json("moves"), Arms.load(gl, from, { room: Carried.CUBE, set: (g, u) => { g.activeTexture(g.TEXTURE7); g.bindTexture(g.TEXTURE_CUBE_MAP, c.around); g.uniform1i(u.uAround, 7); } })]);
-    Object.assign(c, { facts, arms, gun: new Handling(facts, poses, moves), air: new Air(gl), smoke: new Smoke(Math.random), falling: new Falling(0), lamps: [], hues: [], told: [], held: M.one(), share: { right: 0, left: 0 } });
+    Object.assign(c, { facts, arms, gun: new Handling(facts, poses, moves), air: new Air(gl), smoke: new Smoke(Math.random), falling: new Falling(0), lamps: [], hues: [], told: [], held: M.one(), share: { right: 0, left: 0 }, sides: { right: {}, left: {} } });
     c.gun.on((name, more) => c.hear(name, more)); return c;
   }
 
@@ -29,7 +29,13 @@ class Carried {
     const c = this.gun.clip, away = c?.c.holster ? curve(c.c.holster, c.t) : this.gun.drawn ? 0 : 1; this.pose = p; this.away = away; this.worn = !!hip;
     let m = M.mul(this.held, p.gun); if (carry && carry[1] > 0) m = M.mix(m, M.all(Carried.HOUSE, carry[0], M.back(p.hands.right.at)), carry[1]);
     if (hip && away > 0) m = M.mix(m, M.mul(Carried.HOUSE, hip), away); this.at = m;
-    const held = this.gun.drawn || p.clip, hand = (side) => { const h = p.hands[side], to = held ? h.on : 0; this.share[side] += clamp(to - this.share[side], -dt / 0.22, dt / 0.16); return { wrist: M.all(Carried.STREET, m, h.at), fingers: h.fingers, on: smooth(this.share[side]) }; }; this.peak = lit; // a flash is shorter than a picture, and each one is seen
+    // Each hand is at the gun or at the magazine she fills. From the one to the other it goes in a moment, and what it leaves for her own pose it leaves where it was.
+    const held = this.gun.drawn || p.clip, back = M.back(this.held), hand = (side) => {
+      const s = this.sides[side], h = p.hands[side], fill = p.fill?.hands[side], who = fill?.on ? "fill" : held ? "gun" : null; this.share[side] += clamp((fill?.on ? 1 : held ? h.on : 0) - this.share[side], -dt / 0.22, dt / 0.16);
+      if (who && who !== s.who) { s.old = s.who && this.share[side] > 0.05 ? s.now : null; s.who = who; s.turn = 1; } s.turn = Math.max(0, (s.turn || 0) - dt / 0.25);
+      let now = s.who === "fill" ? (fill?.on ? { at: fill.at, fingers: fill.fingers } : s.now) : { at: M.all(back, m, h.at), fingers: h.fingers }; if (s.old && s.turn > 0) { const k = smooth(1 - s.turn); now = { at: M.mix(s.old.at, now.at, k), fingers: mixFingers(s.old.fingers, now.fingers, k) }; }
+      s.now = now; return { wrist: M.all(Carried.STREET, this.held, now.at), fingers: now.fingers, on: smooth(this.share[side]) };
+    }; this.peak = lit; // a flash is shorter than a picture, and each one is seen
     this.flash = lit > 0.01 ? { at: V.mad(M.at(m), V.unit(M.way(m, [1, 0, 0])), 0.05), hue: [2.6 * lit, 1.35 * lit, 0.5 * lit], reach: 4.5 } : null;
     return { right: hand("right"), left: hand("left"), ...this.end(), flash: this.flash && { at: Carried.out(this.flash.at), hue: this.flash.hue.map((v) => v / Math.PI), reach: this.flash.reach }, pose: p };
   }
@@ -50,6 +56,7 @@ class Carried {
   list(level) {
     const p = this.pose, m = this.at, g = this.gun, out = [], magazine = (at, size, rounds, lift = 0) => { const s = g.stack(rounds, level ? 1 : 4, lift); out.push(["mag" + size, { mag: at, follower: M.mul(at, s.follower) }, level]); if (level < 2) for (const r of s.rounds) out.push(["round", M.mul(at, r), level]); };
     if (g.drawn || p.clip || this.worn) { const at = {}; for (const [n, x] of Object.entries(p.nodes)) at[n] = M.mul(m, x); out.push(["gun", at, level]); if (p.mag) magazine(M.mul(m, p.mag), g.size, p.rounds, p.lift); if (p.live) out.push([p.live.kind, M.mul(m, p.live.at), level]); }
+    const f = p.fill; if (f?.held) magazine(M.mul(this.held, f.mag), f.size, f.rounds, f.lift); if (f?.live) out.push(["round", M.mul(this.held, f.live), level]);
     for (const o of this.falling.list) { const at = M.put(o.p, o.q); if (o.kind === "mag") magazine(M.mul(at, M.back(g.middle(o.big))), o.big, o.rounds); else out.push([o.kind, M.mul(at, M.put([-o.half - o.from, 0, 0])), o.age < 1.2 ? level : Math.max(1, level)]); } return out;
   }
 
@@ -78,4 +85,5 @@ Carried.in = ([x, y, z]) => [x, z, -y];
 Carried.out = ([x, y, z]) => [x, -z, y];
 Carried.STREET = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
 Carried.HOUSE = M.back(Carried.STREET);
-Carried.CUBE = "uniform samplerCube uAround; vec3 around(vec3 d, float rough) { return textureLod(uAround, vec3(d.x, -d.z, d.y), rough * 6.5).rgb; }\n";
+// What shows in the metal is the street about her, and as on her a little of the night, or black steel would be a hole in the picture.
+Carried.CUBE = "uniform samplerCube uAround; vec3 around(vec3 d, float rough) { return textureLod(uAround, vec3(d.x, -d.z, d.y), rough * 6.5).rgb + vec3(.075, .080, .090) * (.5 + .5 * d.y); }\n";

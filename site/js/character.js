@@ -16,9 +16,12 @@ const PLACES = Object.fromEntries([
   ["gloves", "Clothing", "Hands", "gloves", "glove"], ["legwear", "Clothing", "Legs", "legwear", "trousers"],
   ["shoes", "Clothing", "Feet", "shoes", "boot"], ["ring", "Clothing", "Ring", "ring", "ring"],
   ...[1, 2, 3, 4].map((i) => ["p" + i, "Pockets", "Pocket " + i, "use", "pocket"]),
+  ["loaded", "", "In the gun", "use", ""], // the magazine in it. Nothing shows this place, and only a reload changes it
 ].map(([id, group, label, fits, empty]) => [id, { id, group, label, fits: fits.split(" "), empty }]));
 
-function createCharacter({ input, me, wall, lamp, wears }) {
+const pictureOf = (id) => ITEMS[id]?.picture || id;
+
+function createCharacter({ input, me, wall, lamp, wears, loaded }) {
   const STORE = "lowtown.worn", SEEN = "lowtown.things", // what she wears, and what there was when that was kept
     KIND = { Weapons: "weapon", Armour: "armour", Clothing: "clothing", Pockets: "use" },
     ARM = ["Damage", "Speed", "Range"], GUARD = ["Cuts", "Blows", "Heat"],
@@ -119,6 +122,8 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     ui.update();
     return true;
   }
+
+  const ammo = createAmmo({ worn: () => worn, change });
 
   // ------------------------------------------------------------- the camera
   let open = false,
@@ -231,11 +236,13 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     return kit.itemcard({ name: it.name, type: it.kind, kind: kindOf(it), rows, foot, cls: "w-full" });
   };
   const beside = (id, place) => () => box("w-[248] rounded-lg shadow-2", {}, card(id, place));
-  const drag = (id, size) => kit.carry({ id, thing: id, kind: kindOf(ITEMS[id]), size, lift: () => ((choosing = null), (trying = null)), over: (to) => (trying = to in PLACES ? [to, id] : null), drop(to) {
+  const drag = (id, size) => kit.carry({ id, thing: pictureOf(id), kind: kindOf(ITEMS[id]), size, lift: () => ((choosing = null), (trying = null)), over: (to) => (trying = to in PLACES ? [to, id] : null), drop(to) {
     trying = null;
     if (to in PLACES) change(to, id);
     else if (to === "bag") for (const p in worn) if (worn[p] === id) change(p, null);
   } });
+  /** Rounds in a magazine or a box, and in the gun. */
+  const holds = (id) => (id === "skorpion" ? loaded?.() : ammo.of(id));
   /** What else would go there. */
   const spare = (p) => loose().filter((id) => p.fits.includes(ITEMS[id].fits));
   /** A place on her, with whatever is in it. */
@@ -243,7 +250,7 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     const two = p.id === "off" && both(worn), id = worn[p.id], it = ITEMS[id], moving = kit.carried;
     return kit.slot({
       key: p.id, place: p.id, size, fill, label: /^(Armour|Clothing)$/.test(p.group) ? `${p.label}, ${p.group.toLowerCase()}` : p.label, value: (two ? ITEMS[worn.main] : it)?.name || "empty", tipTo,
-      thing: two ? worn.main : id, kind: KIND[p.group], empty: p.empty, lifted: two || (moving && moving.id === id), on: choosing === p.id,
+      thing: pictureOf(two ? worn.main : id), count: holds(id), kind: KIND[p.group], empty: p.empty, lifted: two || (moving && moving.id === id), on: choosing === p.id,
       state: moving ? (fits(moving.id, p.id) ? "allowed" : moving.over === p.id ? "invalid" : "barred") : undefined, over: moving?.over === p.id,
       onPress: () => (choosing = choosing === p.id || !(id || spare(p).length) ? null : p.id), onContext: () => change(p.id, null),
       onKey: (e) => /^(Delete|Backspace)$/.test(e.code) && (change(p.id, null), true),
@@ -256,7 +263,7 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     const list = spare(p), now = worn[p.id], touch = input.device === "touch",
       show = trying?.[1] || now, take = (id) => change(p.id, id) && (choosing = null);
     const cell = (id) => kit.slot({
-      key: id, fill: true, size: "md", thing: id, kind: KIND[p.group], label: ITEMS[id].name, on: trying?.[1] === id, drag: drag(id, "md"),
+      key: id, fill: true, size: "md", thing: pictureOf(id), count: holds(id), kind: KIND[p.group], label: ITEMS[id].name, on: trying?.[1] === id, drag: drag(id, "md"),
       onHover: (over) => !touch && (trying = over ? [p.id, id] : null), onFocus: (on) => ui.seen && (trying = on ? [p.id, id] : null),
       onPress: () => (touch && trying?.[1] !== id ? (trying = [p.id, id]) : take(id)),
     });
@@ -303,7 +310,7 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     const slot = (id) => {
       const to = home(id);
       return kit.slot({
-        key: id, size: "md", fill: true, thing: id, kind: kindOf(ITEMS[id]), label: ITEMS[id].name, lifted: kit.carried?.id === id, tipTo: "right",
+        key: id, size: "md", fill: true, thing: pictureOf(id), count: holds(id), kind: kindOf(ITEMS[id]), label: ITEMS[id].name, lifted: kit.carried?.id === id, tipTo: "right",
         tip: kit.carried ? undefined : beside(id, to), drag: drag(id, "md"), onPress: () => to && change(to, id), onContext: () => to && change(to, id),
         onHover: (over) => !kit.carried && (trying = over && to ? [to, id] : null), onFocus: (on) => ui.seen && (trying = on && to ? [to, id] : null),
       });
@@ -382,9 +389,11 @@ function createCharacter({ input, me, wall, lamp, wears }) {
     ui.update();
   }
   return {
-    view, close, look,
+    view, close, look, change, ammo,
     get open() { return open; },
     get worn() { return { ...worn }; },
+    /** How near the camera has come, 1 for all of her. */
+    get near() { return near.by; },
     /** Which of the garments that can be seen on her she has on. */
     get dressed() { return dressed; },
     /** Which way her head should turn: to whoever looks at her. */

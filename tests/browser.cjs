@@ -1,7 +1,7 @@
 // Opens the page in Chromium for the checks in this folder.
 // PLAYWRIGHT: path of playwright-core, CHROME: a Chromium binary, URL: the page.
 const { chromium } = require(process.env.PLAYWRIGHT || "playwright-core");
-exports.launch = async ({ prepare, before, items, ...options } = {}) => {
+exports.launch = async ({ prepare, before, items, capture, ...options } = {}) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME || undefined,
     args: ["--no-sandbox", "--ignore-gpu-blocklist", "--use-angle=" + (process.env.ANGLE || "gl-egl"), "--autoplay-policy=user-gesture-required"],
@@ -11,6 +11,8 @@ exports.launch = async ({ prepare, before, items, ...options } = {}) => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   if (prepare) await page.addInitScript(prepare);
+  // Most checks drag. A captured mouse is for those that ask for it.
+  if (!capture) await page.addInitScript(() => { if (!localStorage.getItem("lowtown.settings")) localStorage.setItem("lowtown.settings", JSON.stringify({ settings: { capture: false } })); });
   // The game has next to nothing to wear yet, so some checks bring their own.
   if (items) await page.route(/\/js\/items\.js/, (route) => route.fulfill({ contentType: "text/javascript", path: __dirname + "/items.js" }));
   if (before) await before(page);

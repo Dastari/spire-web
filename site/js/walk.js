@@ -563,7 +563,7 @@ const sight = { yaw: 0, pitch: 0, ready: false, own: null };
  * trigger raises it, and then the left button or the right trigger fires. */
 function takeAim(dt) {
   if (!arms) return;
-  const able = arms.drawn && !flying && !riding && !busy && !me.busy() && !journey?.auto && !character.open && !input.steering(),
+  const able = (arms.drawn || arms.filling) && !flying && !riding && !busy && !me.busy() && !journey?.auto && !character.open && !input.steering(),
     key = input.down.has(input.keys.fire), // this one raises it too
     up = able && (mouseAim || mouseFire || thumbFire || key || !!input.held("aim")),
     own = !overhead && ownEyes();
@@ -603,10 +603,9 @@ function eyesNow() {
   return [me.x + s * ahead, me.y + c * ahead, z - (riding ? 0 : 0.12 * (1 - Math.cos(state.pitch)))];
 }
 let thumbFire = false;
-/** What her hands have to do with: the gun, a lamp, magazines in her pockets. */
+/** What her hands have to do with: the gun and a lamp. */
 function carries(worn) {
-  arms?.carry(worn.main === "skorpion" || worn.side === "skorpion", worn.off === "lamp",
-    () => ["p1", "p2", "p3", "p4"].map((p) => ITEMS[worn[p]]?.rounds).find(Boolean) || 0);
+  arms?.carry(worn.main === "skorpion" || worn.side === "skorpion", worn.off === "lamp");
 }
 
 // ------------------------------------------------------------- tram and lifts
@@ -1191,20 +1190,20 @@ const triggerPad = {
   },
   end: () => (thumbFire = false),
 };
-/** What the gun has to show for itself: the rounds in it, how it is set, and while she aims where. */
+/** What the gun has to show for itself: the rounds in it and in her pockets, how it is set, and while she aims where. */
 const SETTINGS = { 0: "Safe", 1: "Single", 20: "Automatic" };
 // Through her own eyes the dot is there as long as the gun is out.
-const gunState = () => (arms?.ready ? (arms.drawn ? [...arms.rounds, !overhead && !flying && (arms.aiming || ownEyes())].join() : "worn") : "");
+const gunState = () => (arms?.ready ? (arms.drawn || arms.filling ? [...arms.rounds, !overhead && !flying && (arms.aiming || ownEyes())].join() : "worn") : "");
 let gunShown = "";
 function gunHud(touch) {
   if (!arms?.ready || riding || flying) return null;
-  const { drawn } = arms, [rounds, size, setting] = arms.rounds, round = "rounded-full bg-black/30 text-shadow";
+  const { drawn, filling } = arms, [rounds, size, setting, spare] = arms.rounds, round = "rounded-full bg-black/30 text-shadow";
   return [
     gunState().endsWith("true") && box("absolute inset-0 items-center justify-center", { key: "sight" }, box("size-[7] rounded-full bg-bone-4/90 border border-black/60")),
-    drawn && box("absolute right-6 flex items-center gap-5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds" },
+    (drawn || filling) && box("absolute right-6 flex items-center gap-5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds" },
       box("w-[104] h-[58] text-bone-4", { draw: (P, x, y, w, h, look) => P.mark(size ? "skorpion" + size : "skorpion", x, y - (w - h) / 2, w, look.color) }),
       box("items-end gap-0.5 min-w-[70]", {},
-        box("flex items-baseline gap-1.5", {}, text(String(rounds), "text-3xl font-medium leading-none tabular"), text("/ " + size, "text-sm text-bone-2 tabular")),
+        box("flex items-baseline gap-1.5", {}, text(String(rounds), cx("text-3xl font-medium leading-none tabular", !rounds && "text-error-4")), text("/ " + spare, "text-sm text-bone-2 tabular")),
         text(SETTINGS[setting] ?? "", "text-xs text-bone-2"))),
     touch && drawn && box("absolute right-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/30 items-center justify-center", { key: "fire", role: "button", label: "Fire", skip: true, drag: triggerPad },
       box("size-[34] rounded-full bg-bone-3/45")),
@@ -1388,8 +1387,8 @@ createRenderer(canvas)
     drawing = draw;
     me = createWalker(draw.rig, (x, y, z) => cityNav.stand(x, y, z, 0.6));
     me.heard = heard;
-    arms = createArms({ draw, me, stand: (x, y, z) => cityNav.stand(x, y, z, 0.6), heard: (name, more, at) => gunHeard(name, more, at), rumble: (...a) => settings.rumble && input.rumble(...a) });
-    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp, wears: carries });
+    arms = createArms({ draw, me, ammo: () => character.ammo, stand: (x, y, z) => cityNav.stand(x, y, z, 0.6), heard: (name, more, at) => gunHeard(name, more, at), rumble: (...a) => settings.rumble && input.rumble(...a) });
+    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp, wears: carries, loaded: () => arms.gun?.gun.loaded });
     draw.standing = (x, y, z) => cityNav.stand(x, y, z, 0.7) !== null;
     apply(settings);
     reset();

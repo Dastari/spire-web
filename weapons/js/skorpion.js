@@ -139,7 +139,10 @@ void main() {
   if (uHeat > 0. && vKind == 4) c += vec3(1., .16, .03) * uHeat * smoothstep(.05, 0., -vRest.x) * .05;
   if (uShow == 1) c = colour; else if (uShow == 2) c = vec3(rough); else if (uShow == 3) c = vec3(metal); else if (uShow == 4) c = N * .5 + .5; else if (uShow == 5) c = vec3(h); else if (uShow == 6) c = vec3(ao); else if (uShow == 7) c = vec3(.18) * (.25 + .75 * max(0., dot(N, normalize(vec3(-.3, .8, -.5)))));
   c = clamp(c, 0., 180.); // a small float picture holds no more, and one point too bright would spread in the glow
-  oColour = vec4(uFold > .5 ? c / (1. + max(c.r, max(c.g, c.b))) : c, 1.); // folded so that bright edges stay smooth where the samples are mixed
+  // Folded so that bright edges stay smooth where the samples are mixed. In the game the
+  // alpha tells its film look to leave a colour as it is, as it does for skin: brass and wood.
+  float top = max(colour.r, max(colour.g, colour.b)), own = top > .02 ? smoothstep(.3, .6, 1. - min(colour.r, min(colour.g, colour.b)) / top) : 0.;
+  oColour = uFold > .5 ? vec4(c / (1. + max(c.r, max(c.g, c.b))), 1.) : vec4(c, 1. - .9 * own);
 }`;
 
 // Fine surfaces that repeat, made on the graphics card at the start: oxide,

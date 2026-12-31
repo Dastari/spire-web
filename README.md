@@ -34,20 +34,23 @@ what E does. That can be turned off under Gameplay.
 | | Keys and mouse | Controller |
 | --- | --- | --- |
 | Walk, run | WASD, hold Shift | left stick, RT |
-| Look and steer | hold the right button and drag, or the arrows | right stick |
-| Look around, keep walking the same way | hold the left button and drag | |
+| Look and steer | move the mouse once a click has captured it, or hold the right button and drag, or the arrows | right stick |
+| Look around, keep walking the same way | hold the left button | |
 | Distance | scroll, + and − | LB, RB |
 | Jump, roll, crouch | Space, Q, X | A, B, LT |
 | Lift, tram | E | X |
 | Draw the gun, put it away | 1 | Y |
 | Raise and steer it, fire | hold the right button, then the left. Or Enter for both | LT, RT |
-| Change the magazine | R | X |
+| Change the magazine, fill the empty ones from the box, stop filling | R | X |
 | Safe, single or automatic, stock, one hand or two, look at it | 2, 3, 4, 5 | |
 | Look where she looks | L | |
 | Overhead view, first person | C, V | down, R3 |
 | Free camera, and back | N | *Views*, or bind a button |
 | Menu, character | Esc, I | Menu, View |
 | Directory, movements | G, T | *Menu*, up |
+
+A click captures the mouse. Esc, the menu and her own screen give it back, and
+*Capture the mouse* under Gameplay turns this off.
 
 The free camera flies where it looks and through walls: W A S D, E or Space up,
 Q or X down, Shift for four times the speed, the wheel to set it, a drag to look,
@@ -72,7 +75,8 @@ tram, or if a stretch of its line has no rails.
 
 *Character* shows what she wears and carries, over the street she stands in.
 Drag her, or push the right stick, to turn her: she has weight, turns on when let
-go, and her skirt and hair follow. This screen is drawn in every pixel the window
+go, and her skirt and hair follow. The wheel, + and − or a pinch bring the camera
+as near as her face. This screen is drawn in every pixel the window
 has, whatever the street has to make do with.
 Choose a place to see what fits it, or drag things about. Weapons give combat
 numbers, armour gives defence and clothing gives social skills; nothing in the
@@ -96,8 +100,13 @@ A Škorpion vz. 61 in 7.65 × 17 mm, 850 rounds a minute, with magazines for 20 
 of the picture and she faces that way, whichever way she walks. Every shot is
 followed to the first wall, floor or water in its line. The bolt, the magazine
 with the rounds in it, the selector and the folding stock all move, cases fly out
-of the top and roll about, and an empty gun keeps its bolt back. Changing the
-magazine takes one from her pockets, 20 before 10. Rounds are not used up yet.
+of the top and roll about, and an empty gun keeps its bolt back.
+
+There are 100 rounds: 20 in the gun, two magazines in her pockets and a box of 50.
+Changing takes the fullest magazine from her pockets, and the old one goes back
+there with what is left in it. When none is better than the one in the gun, she
+puts the gun away and presses cartridges from the box into the empty ones, one by
+one. `site/js/ammo.js` keeps the count. It starts anew with every visit.
 
 | File | What it does |
 | --- | --- |

@@ -5,7 +5,7 @@
 // Two spaces meet here. The world has z up, and she faces (sin yaw, cos yaw).
 // Her own directions are x to her right, y ahead, z up from her feet: the space
 // of the skeleton in figure.js.
-function createArms({ draw, me, stand, reach, heard, rumble }) {
+function createArms({ draw, me, stand, ammo, heard, rumble }) {
   const rig = draw.rig, { V, Q, M } = typeof WEAPONS === "undefined" ? {} : WEAPONS;
   const mix = (a, b, k) => a + (b - a) * k, near = (dt, rate) => 1 - Math.exp(-dt * rate);
   let gun = null, // WEAPONS.Carried once it is here
@@ -23,7 +23,9 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     kick = 0,
     glow = 0, // what the flashes throw on the street. It fades slowly, so a burst does not strobe
     spark = null, // where a shot has just struck
-    spare = () => 20; // rounds in the magazine she would take next, or 0
+    taken = null, // the magazine on its way into the gun
+    filling = null, // the one she fills from the box
+    after = false; // and the others in her pockets after it
   const off = { left: [0, 0, 0], right: [0, 0, 0] }; // how far her real wrists are from the skeleton's
   const arms = { left: 0, right: 0 }; // how much of each arm the gun has
   const strikes = []; // shots that still have to land
@@ -141,6 +143,7 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
   }
   // The gun was made to be seen past her own eyes. From outside she works lower, before her chest.
   const STREET = { "one ready": { at: [0.33, -0.31, 0.1], turn: [4, 8, 5] }, "two ready": { at: [0.31, -0.33, 0.07], turn: [-4, 10, 7] }, "stock ready": { at: [0.27, -0.3, 0.115], turn: [-12, 8, 6] } };
+  const FILLS = { own: { at: [0.27, -0.125, 0.005], turn: [30, 28, -4] }, street: null }; // where she holds a magazine while she fills it
   let stances = {};
   /** Called by the walker when her pose is made and before it is used. */
   me.hold = (dt) => {
@@ -151,11 +154,15 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     }
     const h = gun.gun, house = place(), clip = h.clip?.c;
     // ---- what the player wants
-    if (want !== h.drawn && !h.busy && !h.cycle) h.play(want ? "draw" : "holster");
+    if (filling && (trigger || (want && aim && !aim.ready))) stop();
+    const out = want && !filling, leaving = !h.filling || h.filling.part === "away";
+    if (out !== h.drawn && !h.busy && !h.cycle && (!out || leaving)) h.play(out ? "draw" : "holster");
+    if (filling && !h.drawn && !h.busy && !h.filling) h.fill(ammo().get(filling)) || (filling = null);
     const busy = h.busy && !h.clip.soft;
     h.aim = !!aim && !aim.ready && h.drawn && !(busy && h.clip.c.left); // both hands work close to her
     raised = h.aim && !busy ? raised + dt : 0;
     Object.assign(h.moves.stances, aim?.own ? stances : STREET);
+    Object.assign(h.moves.filling, aim?.own ? FILLS.own : FILLS.street);
     const pull = trigger && raised > 0.16;
     if (pull !== pulled) (pulled = pull) ? h.press() : h.release();
     h.pace = me.speed < 0.15 ? 0 : me.speed < 2.6 ? 1 : 2;
@@ -185,6 +192,18 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     return arms;
   };
   off.eyes = 0;
+
+  // ---------------------------------------------------------------- cartridges
+  /** She stops pressing them in. What is in stays in. */
+  function stop() {
+    filling = null;
+    gun.gun.leave();
+  }
+  /** The fullest magazine in her pockets, if it has more than the one in the gun. */
+  function better() {
+    const next = ammo().next;
+    return next && next.rounds > gun.gun.rounds ? next : null;
+  }
 
   // ---------------------------------------------------------------- shots
   const WATER = -2.52;
@@ -237,8 +256,16 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
       kick = Math.min(1.6, kick + 0.55);
       rumble(0.25, 0.6, 45);
     }
-    // The old magazine is away and the new one comes out of her pocket.
-    if (name === "pouch" && gun.gun.clip?.name.startsWith("reload")) gun.gun.size = spare() || gun.gun.size;
+    const h = gun.gun;
+    if (name === "pouch" && h.clip?.name.startsWith("reload")) {
+      // The old magazine goes where the new one comes from. Is there none any more, it goes back in.
+      const next = better(), got = next && ammo().swap(next.id, h.rounds);
+      h.fresh = got ? got.rounds : h.rounds;
+      if (got) h.size = got.size;
+    }
+    if (name === "loads" && !ammo().press(taken)) stop();
+    if (name === "begins filling") taken = filling;
+    if (name === "ends filling" && filling === taken) filling = (after && ammo().short?.id) || null;
     heard(name, more, at);
   }
 
@@ -254,31 +281,39 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     /** Her eyes in the world. */
     get eyes() { return M.point(place(), lens); },
     get kick() { return kick; },
-    /** Rounds in the magazine, and how many it takes. */
-    get rounds() { return gun && [gun.gun.rounds, gun.gun.size, gun.gun.setting]; },
+    /** Shots left, how many the magazine takes, how the gun is set, and what else is in her pockets. */
+    get rounds() { return gun && [gun.gun.loaded, gun.gun.size, gun.gun.setting, ammo().spare]; },
+    /** She presses cartridges into a magazine. */
+    get filling() { return !!filling; },
     /** Fetch the gun when it is first needed. */
     load() {
       if (!rig || typeof WEAPONS === "undefined") return Promise.resolve(false);
       return (loading ||= WEAPONS.Carried.load(draw.gl, "").then((g) => {
         gun = g;
+        FILLS.street = { at: g.gun.moves.filling.at, turn: g.gun.moves.filling.turn };
         stances = Object.fromEntries(Object.keys(STREET).map((k) => [k, g.gun.moves.stances[k]]));
-        gun.gun.drawn = false;
+        // One of them is in the chamber.
+        const { size = 20, rounds = size } = ammo().inside || {};
+        Object.assign(gun.gun, { drawn: false, keep: true, size, rounds: rounds - 1 });
         gun.share.left = gun.share.right = 0;
         gun.gun.stance.set(gun.gun.stanceNow());
         gun.on(happened);
         return true;
       }).catch((e) => (console.warn("The gun could not be drawn:", e), false)));
     },
-    /** What she has: the gun, a lamp in her other hand, and what is in her pockets. */
-    carry(has, withLamp, magazine) {
+    /** What she has: the gun, and a lamp in her other hand. */
+    carry(has, withLamp) {
       owned = has;
       lamp = withLamp;
-      spare = magazine;
       if (has) this.load();
-      else want = trigger = false;
+      else {
+        want = trigger = false;
+        if (filling) stop();
+      }
     },
     draw(on = !want) {
       if (!this.ready) return;
+      if (filling) stop();
       want = on;
       if (!on) trigger = false;
     },
@@ -286,10 +321,27 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
     raise(way) { aim = way; },
     trigger(on) { trigger = on; },
     play(name) {
-      if (!this.drawn) return false;
-      if (name === "reload" && !spare()) return false;
+      if (name === "reload") return this.reload();
+      if (!this.drawn || filling) return false;
       if (name === "hold") return !lamp && !!(gun.gun.asked = gun.gun.asked === "two" ? "one" : "two");
       return gun.gun.play(name);
+    },
+    /** The next magazine. When none in her pockets has more than the one in the
+     * gun, she fills those from the box, one after another. Once more: enough. */
+    reload() {
+      if (!this.ready) return false;
+      const was = filling;
+      if (was) stop();
+      if (this.drawn && better()) return gun.gun.drawn ? gun.gun.play("reload") : true;
+      const short = !was && ammo().short;
+      return !!short && this.fill(short.id, true);
+    },
+    /** Fill a magazine from the box, and then the others too. */
+    fill(id, all = false) {
+      if (!this.ready || filling || !ammo().room(id)) return false;
+      filling = id;
+      after = all;
+      return true;
     },
     /** Where a shot would land now. */
     mark() {
@@ -311,6 +363,6 @@ function createArms({ draw, me, stand, reach, heard, rumble }) {
       if (gun.gun.drawn && !aim?.own) gun.settle(M.mul([t[0], t[3], t[6], 0, t[1], t[4], t[7], 0, t[2], t[5], t[8], 0, ...at, 1], M.back(turnOnly(HOME.hand_r))), arms.right * (1 - gun.away));
     },
     /** What the renderer has to draw, or null. */
-    get shown() { return now && { gun, flash: now.flash, glow: glow > 0.01 && { at: V.mad(now.muzzle, now.way, 0.3), hue: [0.83 * glow, 0.43 * glow, 0.16 * glow] }, spark, up: gun.gun.drawn || !!gun.gun.clip }; },
+    get shown() { return now && { gun, flash: now.flash, glow: glow > 0.01 && { at: V.mad(now.muzzle, now.way, 0.3), hue: [0.83 * glow, 0.43 * glow, 0.16 * glow] }, spark, up: gun.gun.drawn || !!gun.gun.clip || !!gun.gun.filling }; },
   };
 }

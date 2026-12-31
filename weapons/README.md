@@ -100,12 +100,15 @@ the left is 0 except in a clip, and both are 0 when the gun is in the holster.
 A wrist's matrix has its middle in the wrist. **y** points out of the back of the hand and **z** to the thumb, on both hands. **x** points to the
 elbow on the right hand and to the fingers on the left.
 
-Clips: `reload`, `reload empty`, `cock`, `check`, `selector`, `stock out`, `stock in`, `draw`, `holster`, `dry`, `inspect`.
+Clips: `reload`, `reload empty`, `reload kept` (instead of it with `gun.keep = true`: the empty magazine goes into the pocket), `cock`, `check`, `selector`, `stock out`, `stock in`, `draw`, `holster`, `dry`, `inspect`.
 Idle, aim, walk, run, fire and recoil need no clip.
+
+`gun.fresh` is how many rounds the next magazine has, or null for a full one. `gun.loaded` counts the shots left.
+With the gun away, `gun.fill({ size, rounds, room })` lets her press `room` cartridges into a magazine, and `gun.leave()` ends that early.
 
 Events: `shot`, `case out`, `bolt back`, `feeds`, `bolt forward`, `bolt stays back`, `dry click`, `safe`, `release`, `magazine out`,
 `pouch`, `magazine touches`, `magazine in`, `magazine dropped`, `drops magazine`, `grab`, `round out`, `selector`, `stock struck`, `stock locks`, `stock freed`,
-`stock latches`, `leaves holster`, `ready`, `holster touches`, `in holster`, and `begins …` and `ends …` for each clip.
+`stock latches`, `leaves holster`, `ready`, `holster touches`, `in holster`, `loads` for every cartridge pressed in, and `begins …` and `ends …` for each clip and for `filling`.
 
 ## Make it again
 
