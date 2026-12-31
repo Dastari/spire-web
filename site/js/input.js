@@ -12,7 +12,6 @@ const ACTIONS = {
   crouch: ["Crouch", "KeyX", 6, "On foot"],
   march: ["March", "KeyZ", 10, "On foot"],
   interact: ["Board, leave, ride a lift", "KeyE", 2, "On foot"],
-  lamp: ["Carry a lamp", "KeyL", 3, "On foot"],
   auto: ["Follow the route by itself", "KeyB", null, "On foot"],
   turnLeft: ["Turn left", "ArrowLeft", null, "Camera"],
   turnRight: ["Turn right", "ArrowRight", null, "Camera"],

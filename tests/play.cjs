@@ -152,6 +152,25 @@ const parts = {
     await page.keyboard.press("e");
     await wait(2300);
     check("E takes the lift", /Lift to/.test(text) && Math.abs((await get(() => me.z)) - z) > 1, text.replace(/\s+/g, " "));
+    // Ten minutes of every failing lamp: count swings of a tenth or more.
+    const lamps = await get(() => {
+      let most = 0, dips = 0;
+      district.faulty.forEach((_, i) => {
+        const swings = [];
+        let low = 1, high = 0, way = 0;
+        for (let t = 0; t < 600; t += 1 / 60) {
+          const k = drawing.temper(i, t);
+          low = Math.min(low, k);
+          high = Math.max(high, k);
+          if (way >= 0 && k < high - 0.1) (way = -1), (low = k), swings.push(t);
+          else if (way <= 0 && k > low + 0.1) (way = 1), (high = k), swings.push(t);
+        }
+        dips += swings.length / 2;
+        swings.forEach((t, n) => (most = Math.max(most, swings.slice(n).filter((s) => s < t + 1).length)));
+      });
+      return [most / 2, dips / district.faulty.length / 10];
+    });
+    check("no lamp flashes fast", lamps[0] <= 1.5 && lamps[1] > 0.5, `at most ${lamps[0]} in a second, ${lamps[1].toFixed(1)} a minute`);
     check("keys: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
@@ -213,6 +232,9 @@ const parts = {
       check(`quality ${q}`, !r.err, `${r.width}x${r.height}, ${r.count} blocks`);
     }
     await page.evaluate(() => menu.change({ quality: "auto" }));
+    const offered = [];
+    for (const name of ["Movements", "Gameplay", "Controls"]) offered.push(await page.evaluate((n) => (menu.open(n), document.querySelector("#drawer .page").innerText), name));
+    check("the hand lamp is no menu matter", !/lamp/i.test(offered.join()));
     await get(() => menu.open("Views"));
     const camera = page.getByRole("button", { name: /^Camera: / });
     const ways = [];
@@ -309,8 +331,16 @@ const parts = {
     await get(() => ((pad.axes[1] = pad.axes[2] = 0), (pad.buttons[7] = { pressed: false, value: 0 })));
     check("sticks walk and look", walk > 0.8 && turned > 0.5, turned.toFixed(2));
     check("the trigger runs", walk < 2 && run > 3, `${walk.toFixed(1)} and ${run.toFixed(1)} m/s`);
-    await get(() => tap(0));
-    check("A jumps", await get(() => me.airborne || me.hop > 0));
+    const jumped = await get(async () => {
+      let up = false, down = false;
+      tap(0).then(() => (down = true));
+      while (!down) {
+        await new Promise(requestAnimationFrame);
+        up ||= me.airborne || me.hop > 0;
+      }
+      return up;
+    });
+    check("A jumps", jumped);
     await wait(1000);
     await get(() => tap(9));
     check("Menu opens the drawer", await get(() => menu.page() === "Lowtown"));
@@ -327,8 +357,8 @@ const parts = {
     check("B goes back and out", await get(() => !menu.page()));
     await get(() => menu.open("Controls"));
     await page.getByRole("button", { name: /^Jump, controller/ }).click();
-    await get(() => tap(3));
-    check("a button can be changed", await get(() => input.buttons.jump === 3 && input.buttons.lamp === 0));
+    await get(() => tap(2));
+    check("a button can be changed", await get(() => input.buttons.jump === 2 && input.buttons.interact === 0));
     check("pad: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },

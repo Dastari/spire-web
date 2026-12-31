@@ -414,7 +414,7 @@ function move(dt, yaw) {
   }
   // She looks where the player looks, as far as a neck goes.
   me.look = overhead || riding || flying ? undefined : yaw;
-  me.lamp = lampWish ?? (overhead && following && settings.lamp);
+  me.lamp = lampInHand;
   me.update(dt);
   if (journey) track();
   offer();
@@ -466,11 +466,12 @@ function aim(dt) {
   // The part of the view that is kept clear, on the floor the walker stands on.
   state.hero = own || riding ? null : [seat[0], seat[1], seat[2], 1.5 + state.boom * 0.1];
 }
-// Seen from above the walker carries a light, unless told otherwise.
-let lampWish = null;
-function carryLamp() {
-  lampWish = !me.lamp;
-  sound.event("lamp", { on: lampWish });
+// A hand lamp is something she carries. The inventory will call this when one
+// goes into her hand or out of it.
+let lampInHand = false;
+function carryLamp(on) {
+  lampInHand = on;
+  sound.event("lamp", { on });
 }
 const upright = () => (settings.invert ? -1 : 1);
 function update(dt) {
@@ -897,7 +898,6 @@ const PRESSED = {
   crouch: () => (me.crouch = !me.crouch),
   march: () => (me.formal = !me.formal),
   interact: () => offered?.(),
-  lamp: () => carryLamp(),
   auto: () => walkRoute(),
   view: () => (flying ? land() : switchCamera()),
   free: () => (flying ? land() : takeOff()),
@@ -1138,7 +1138,6 @@ const menu = createMenu({
       reset();
     },
     me: () => me,
-    lamp: (on) => on !== me.lamp && carryLamp(),
     play(steps) {
       stopAuto();
       if (!riding) me.play(steps);

@@ -6,7 +6,7 @@ const DEFAULTS = {
   light: 1, grain: 1, view: 1, cap: 0, rate: false,
   music: 0.65, effects: 0.8, muted: false,
   mouse: 1, stick: 1, invert: false, deadzone: 0.16, distance: 5.2,
-  alwaysRun: false, ring: true, lamp: true, hints: true, rumble: true, route: true,
+  alwaysRun: false, ring: true, hints: true, rumble: true, route: true,
 };
 // What each quality sets. Automatic lets the resolution follow the frame rate.
 const QUALITIES = {
@@ -222,9 +222,9 @@ function createMenu({ settings, input, apply, game }) {
     ],
     Movements: () => {
       const stance = (label, name) =>
-        choice(label, onOff, () => !!game.me()[name], (v) => (name === "lamp" ? game.lamp(v) : (game.me()[name] = v)));
+        choice(label, onOff, () => !!game.me()[name], (v) => (game.me()[name] = v));
       return [
-        stance("Crouch", "crouch"), stance("March", "formal"), stance("Carry a lamp", "lamp"),
+        stance("Crouch", "crouch"), stance("March", "formal"),
         ...Object.entries(MOVES).flatMap(([group, moves]) => [
           heading(group),
           ...Object.entries(moves).map(([label, steps]) => {
@@ -266,7 +266,6 @@ function createMenu({ settings, input, apply, game }) {
       toggle("Always run", "alwaysRun"),
       slider("Camera distance", "distance", 2.2, 10, 0.1, (v) => v.toFixed(1) + " m"),
       toggle("Ring under the walker", "ring"),
-      toggle("Lamp in the overhead view", "lamp"),
       toggle("Chalk line along a route", "route"),
       toggle("On-screen hints", "hints"),
       heading("Looking around"),
@@ -276,7 +275,7 @@ function createMenu({ settings, input, apply, game }) {
       heading("Controller"),
       slider("Dead zone", "deadzone", 0.05, 0.4, 0.01, percent),
       toggle("Vibration", "rumble"),
-      restore(["alwaysRun", "distance", "ring", "lamp", "route", "hints", "mouse", "stick", "invert", "deadzone", "rumble"]),
+      restore(["alwaysRun", "distance", "ring", "route", "hints", "mouse", "stick", "invert", "deadzone", "rumble"]),
     ],
     Controls: () => {
       const pads = hands === "pad",

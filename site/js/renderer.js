@@ -600,17 +600,29 @@ async function createRenderer(canvas, report = () => {}) {
     return best;
   });
   const tubeHouse = tubes.map((t) => houseAt(t.x, t.y, t.z));
-  // Each failing lamp has its own temper: some buzz, some drop out for a
-  // second, some struggle to strike.
+  // Each failing lamp has its own temper. It breathes a little, and every
+  // quarter of a minute or so it may sag, sag twice, or go out and warm up
+  // again. Nothing here is fast: light that flashes three times a second or
+  // more is tiring to look at and can bring on a seizure.
+  const chance = (n) => Math.abs(Math.sin(n) * 43758.5453) % 1,
+    ramp = (x) => ((x = Math.min(1, Math.max(0, x))), x * x * (3 - 2 * x)),
+    // 0 before and after, 1 while it lasts
+    sag = (u, fall, stay, rise) => ramp(u / fall) * (1 - ramp((u - fall - stay) / rise));
   function temper(i, t) {
-    const a = seedOf(i + 3),
-      slow = Math.sin(t * (0.23 + a * 0.4) + i * 2.1) * Math.sin(t * 0.171 + i),
-      cell = Math.floor(t * (7 + 9 * a)),
-      coin = Math.abs(Math.sin(cell * 91.7 + i * 47.3) * 43758.5) % 1,
-      buzz = 0.93 + 0.07 * Math.sin(t * 91 + i);
-    if (slow > 0.42) return coin < 0.45 ? 0.06 : (0.5 + 0.6 * coin) * buzz;
-    if (slow < -0.74) return coin > 0.86 ? 0.7 : 0.025;
-    return buzz * (coin > 0.965 ? 0.55 : 1);
+    const a = chance(i * 12.9898 + 3),
+      span = 15 + 17 * a,
+      turn = t / span + a * 7,
+      n = Math.floor(turn),
+      roll = (k) => chance(n * 78.233 + i * 37.719 + k * 11.13),
+      u = (turn - n) * span - (0.05 + 0.4 * roll(1)) * span,
+      breath = 0.965 + 0.022 * Math.sin(t * 1.3 + i) + 0.013 * Math.sin(t * 2.9 + i * 1.7),
+      kind = roll(2),
+      deep = 0.3 + 0.35 * roll(3);
+    let loss = 0;
+    if (kind > 0.88) loss = 0.97 * sag(u, 0.35, 1.5 + 2.5 * roll(4), 1.6);
+    else if (kind > 0.7) loss = deep * Math.max(sag(u, 0.2, 0.1, 0.45), 0.7 * sag(u - 1.1, 0.25, 0.15, 0.8));
+    else if (kind > 0.35) loss = deep * sag(u, 0.25, 0.2 + 0.5 * roll(4), 0.8);
+    return breath * (1 - loss);
   }
   const route = { vao: gl.createVertexArray(), buffer: gl.createBuffer(), n: 0 };
   gl.bindVertexArray(route.vao);
@@ -2071,6 +2083,7 @@ async function createRenderer(canvas, report = () => {}) {
       };
       setTimeout(ask, 0);
     });
+  draw.temper = temper;
   draw.info = () => ({ width, height, quality, settled, count, slow });
   return draw;
 }

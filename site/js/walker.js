@@ -11,7 +11,6 @@ const MOVES = {
     "Sit and talk": ["Sitting_Enter", "Sitting_Talking_Loop", "Sitting_Exit"],
     Drive: ["Driving_Loop"],
     Dance: ["Dance_Loop"],
-    "Raise lamp": ["Idle_Torch_Loop"],
   },
   Fight: {
     Jab: ["Punch_Jab"],
@@ -239,7 +238,7 @@ function createWalker(rig, ground) {
     // The lamp hangs from the raised hand.
     if (lampK > 0.05) {
       const h = rig.spot(rig.id.middle_01_r), c = Math.cos(w.yaw), s = Math.sin(w.yaw);
-      const flicker = 0.93 + 0.05 * Math.sin(clock * 23) + 0.03 * Math.sin(clock * 41 + 1);
+      const flicker = 0.95 + 0.035 * Math.sin(clock * 3.1) + 0.015 * Math.sin(clock * 7.3 + 1);
       w.torch = [
         w.x + c * h[0] + s * (h[1] + 0.06),
         w.y - s * h[0] + c * (h[1] + 0.06),
