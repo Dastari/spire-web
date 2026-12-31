@@ -404,19 +404,21 @@ const parts = {
     await click("Main weapon", "slot");
     await click("Boat hook", "slot");
     check("a pole takes both hands", (await worn()).main === "hook" && (await get(() => ui.find("Other hand", "slot").p.value === "Boat hook")));
-    await click("Dress", "slot");
+    await click("Body, clothing", "slot");
     await press("Escape", "Delete");
-    check("she never undresses", (await worn()).dress === "dress");
+    check("she never undresses", (await worn()).outfit === "dress");
     await press("e");
     await wait(300);
     check("E shows what she carries", await get(() => ui.words().toLowerCase().includes("papers and keys")));
-    await drag("Shift cap", "Hat", "character-drag");
+    await drag("Shift cap", "Head, clothing", "character-drag");
     check("a hat dragged to her head is worn", (await worn()).hat === "cap2");
-    await drag("Reading glasses", "Shoes", "character-drag-bad");
-    check("glasses are no shoes", (await worn()).shoes === "boots" && !(await worn()).face);
-    await drag("Hat", "Gilt dagger");
+    await drag("Reading glasses", "Feet, clothing", "character-drag-bad");
+    check("glasses are no shoes", (await worn()).shoes === "boots" && (await worn()).hat === "cap2");
+    await drag("Head, clothing", "Head, armour");
+    check("a hat is no helmet", !(await worn()).head && (await worn()).hat === "cap2");
+    await drag("Head, clothing", "Gilt dagger");
     check("dragged to the bag it comes off", !(await worn()).hat);
-    await click("Belt", "slot", { button: "right" });
+    await click("Waist, clothing", "slot", { button: "right" });
     check("without a belt one pocket is left", await get(() => !character.worn.belt && character.worn.p1 === "bandage" && !character.worn.p2));
     const turned = await get(() => character.look(0).yaw);
     await page.mouse.move(700, 560);
@@ -429,6 +431,11 @@ const parts = {
     await page.reload();
     await entered(page);
     check("what she wears is kept", await get(() => character.worn.main === "hook" && !character.worn.belt && !character.worn.hat));
+    // What an earlier version kept, when a coat, a face and a belt had places of their own.
+    await get(() => localStorage.setItem("lowtown.worn", JSON.stringify({ dress: "frock", main: "baton", belt: "rope", hat: "veil", face: "mask", coat: "greatcoat", shoes: "clogs", p1: "vial", p3: "bandage" })));
+    await page.reload();
+    await entered(page);
+    check("older clothes find their new places", JSON.stringify(await worn()) === JSON.stringify({ outfit: "frock", main: "baton", belt: "rope", hat: "veil", shoes: "clogs", p1: "vial" }), JSON.stringify(await worn()));
     check("character: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
@@ -545,7 +552,7 @@ const parts = {
     await tap("Menu");
     await tap("Character");
     await wait(500);
-    await tap("Hat", "slot");
+    await tap("Head, clothing", "slot");
     await tap("Mourning veil", "slot");
     const looked = await get(() => character.worn.hat);
     await tap("Equip");

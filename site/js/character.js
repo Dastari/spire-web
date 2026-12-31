@@ -10,8 +10,6 @@ const ITEMS = (() => {
     spanner: ["Pipefitter's spanner", "Club, one hand", "club", { arm: [68, 36, 30] }],
     hook: ["Boat hook", "Pole, both hands", "pole", { arm: [60, 32, 92], two: true }],
     lamp: ["Hand lamp", "Light, one hand", "lamp"],
-    belt: ["Tool belt", "Belt, four pockets", "belt", { pockets: 4 }],
-    rope: ["Rope belt", "Belt, two pockets", "belt", { pockets: 2 }],
     cap: ["Steel cap", "Head", "head", { guard: [12, 14, 4], drag: 2 }],
     coif: ["Quilted coif", "Head", "head", { guard: [5, 9, 3] }],
     vest: ["Plated vest", "Body", "body", { guard: [30, 22, 8], drag: 9 }],
@@ -23,23 +21,28 @@ const ITEMS = (() => {
     gaiters: ["Canvas gaiters", "Legs", "legs", { guard: [6, 4, 3] }],
     cloche: ["Cloche hat", "Hat", "hat", { skill: [0, 1, 0, 0, 0, 1] }],
     cap2: ["Shift cap", "Hat", "hat", { skill: [0, 0, 2, 0, 0, -1] }],
-    veil: ["Mourning veil", "Hat", "hat", { skill: [0, -2, 3, 1, 0, 0] }],
-    mask: ["Green-mask", "Face", "face", { skill: [0, -3, 2, 2, 0, -1] }],
-    specs: ["Reading glasses", "Face", "face", { skill: [-1, 0, 0, 0, 2, 0] }],
-    token: ["Fare-token", "Neck", "neck", { skill: [0, 0, 2, 0, 0, -1] }],
-    scarf: ["Red scarf", "Neck", "neck", { skill: [0, 2, 0, 1, 0, 0] }],
-    locket: ["Keep-locket", "Neck", "neck", { skill: [0, 1, 0, 0, 1, 1] }],
-    workcoat: ["Stair-blue work coat", "Coat", "coat", { skill: [0, 1, 2, 0, 0, -1] }],
-    greatcoat: ["Watch greatcoat", "Coat", "coat", { skill: [4, -3, 1, 1, 0, 0] }],
-    shawl: ["Fringed shawl", "Coat", "coat", { skill: [-1, 2, 1, 0, 0, 0] }],
-    dress: ["Gold-braided dress", "Dress", "dress", { skill: [2, 0, -2, 0, 0, 3] }],
-    frock: ["Work frock", "Dress", "dress", { skill: [0, 1, 3, 0, 0, -2] }],
-    evening: ["Oxblood evening dress", "Dress", "dress", { skill: [0, 2, -1, 1, 0, 2] }],
+    veil: ["Mourning veil", "Veil", "hat", { skill: [0, -2, 3, 1, 0, 0] }],
+    mask: ["Green-mask", "Mask", "hat", { skill: [0, -3, 2, 2, 0, -1] }],
+    specs: ["Reading glasses", "Glasses", "hat", { skill: [-1, 0, 0, 0, 2, 0] }],
+    token: ["Fare-token", "Token", "neck", { skill: [0, 0, 2, 0, 0, -1] }],
+    scarf: ["Red scarf", "Scarf", "neck", { skill: [0, 2, 0, 1, 0, 0] }],
+    locket: ["Keep-locket", "Locket", "neck", { skill: [0, 1, 0, 0, 1, 1] }],
+    shawl: ["Fringed shawl", "Shawl", "neck", { skill: [-1, 2, 1, 0, 0, 0] }],
+    dress: ["Gold-braided dress", "Dress", "outfit", { skill: [2, 0, -2, 0, 0, 3] }],
+    frock: ["Work frock", "Dress", "outfit", { skill: [0, 1, 3, 0, 0, -2] }],
+    evening: ["Oxblood evening dress", "Dress", "outfit", { skill: [0, 2, -1, 1, 0, 2] }],
+    workcoat: ["Stair-blue work coat", "Coat", "outfit", { skill: [0, 1, 2, 0, 0, -1] }],
+    greatcoat: ["Watch greatcoat", "Coat", "outfit", { skill: [4, -3, 1, 1, 0, 0] }],
+    belt: ["Tool belt", "Belt, four pockets", "belt", { skill: [0, 0, 1, 0, 0, -1], pockets: 4 }],
+    rope: ["Rope belt", "Belt, two pockets", "belt", { skill: [0, 0, 2, 0, 0, -2], pockets: 2 }],
     kid: ["White-cuffed gloves", "Gloves", "gloves", { skill: [1, 0, 0, 0, 0, 2] }],
     gauntlet: ["Leather gauntlets", "Gloves", "gloves", { skill: [1, -1, 0, 1, 0, -1] }],
     mitts: ["Fingerless mitts", "Gloves", "gloves", { skill: [0, 1, 1, 0, 0, -1] }],
-    boots: ["Buttoned boots", "Shoes", "shoes", { skill: [1, 0, 0, 0, 0, 1] }],
-    clogs: ["Iron-shod clogs", "Shoes", "shoes", { skill: [0, 0, 2, 0, 0, -1] }],
+    stockings: ["Wool stockings", "Stockings", "legwear", { skill: [0, 0, 0, 0, 0, 1] }],
+    trousers: ["Work trousers", "Trousers", "legwear", { skill: [0, 0, 2, 0, 0, -1] }],
+    skirt: ["Pleated skirt", "Skirt", "legwear", { skill: [1, 1, 0, 0, 0, 0] }],
+    boots: ["Buttoned boots", "Boots", "shoes", { skill: [1, 0, 0, 0, 0, 1] }],
+    clogs: ["Iron-shod clogs", "Clogs", "shoes", { skill: [0, 0, 2, 0, 0, -1] }],
     shoes: ["Dancing shoes", "Shoes", "shoes", { skill: [0, 1, 0, -1, 0, 1] }],
     band: ["Signet ring", "Ring", "ring", { skill: [1, 0, 0, 0, 0, 1] }],
     keepring: ["Mourning ring", "Ring", "ring", { skill: [0, 1, 0, 0, 1, 0] }],
@@ -56,13 +59,13 @@ const ITEMS = (() => {
 /** Where things go: group, name, what fits, the outline of an empty one. */
 const PLACES = Object.fromEntries([
   ["main", "Weapons", "Main weapon", "blade club pole", "dagger"], ["off", "Weapons", "Other hand", "lamp blade club", "lamp"],
-  ["sheath", "Weapons", "Hidden blade", "blade", "dirk"], ["belt", "Weapons", "Belt", "belt", "belt"],
+  ["sheath", "Weapons", "Hidden blade", "blade", "dirk"],
   ["head", "Armour", "Head", "head", "cap"], ["body", "Armour", "Body", "body", "vest"],
   ["arms", "Armour", "Arms", "arms", "bracers"], ["legs", "Armour", "Legs", "legs", "greaves"],
-  ["hat", "Clothing", "Hat", "hat", "cloche"], ["face", "Clothing", "Face", "face", "mask"],
-  ["neck", "Clothing", "Neck", "neck", "locket"], ["coat", "Clothing", "Coat", "coat", "workcoat"],
-  ["dress", "Clothing", "Dress", "dress", "dress"], ["gloves", "Clothing", "Gloves", "gloves", "kid"],
-  ["shoes", "Clothing", "Shoes", "shoes", "boots"], ["ring", "Clothing", "Ring", "ring", "band"],
+  ["hat", "Clothing", "Head", "hat", "cloche"], ["neck", "Clothing", "Neck", "neck", "locket"],
+  ["outfit", "Clothing", "Body", "outfit", "dress"], ["belt", "Clothing", "Waist", "belt", "belt"],
+  ["gloves", "Clothing", "Hands", "gloves", "kid"], ["legwear", "Clothing", "Legs", "legwear", "trousers"],
+  ["shoes", "Clothing", "Feet", "shoes", "boots"], ["ring", "Clothing", "Ring", "ring", "band"],
   ...[1, 2, 3, 4].map((i) => ["p" + i, "Pockets", "Pocket " + i, "use", "vial"]),
 ].map(([id, group, label, fits, empty]) => [id, { id, group, label, fits: fits.split(" "), empty }]));
 
@@ -76,7 +79,7 @@ function createCharacter({ input, me, wall, lamp }) {
     kindOf = (it) => KIND[placeFor(it)?.group] || "paper";
 
   // ------------------------------------------------------------- what she wears
-  let worn = { main: "dagger", sheath: "dirk", belt: "belt", body: "jack", arms: "bracers", legs: "gaiters", hat: "cloche", neck: "locket", dress: "dress", gloves: "kid", shoes: "boots", ring: "band", p1: "bandage", p2: "vial" };
+  let worn = { main: "dagger", sheath: "dirk", body: "jack", arms: "bracers", legs: "gaiters", hat: "cloche", neck: "locket", outfit: "dress", belt: "belt", gloves: "kid", legwear: "stockings", shoes: "boots", ring: "band", p1: "bandage", p2: "vial" };
   const pockets = (of) => ITEMS[of.belt]?.pockets || 1,
     shut = (place, of = worn) => PLACES[place].group === "Pockets" && +place[1] > pockets(of),
     /** A pole takes both hands. */
@@ -106,7 +109,7 @@ function createCharacter({ input, me, wall, lamp }) {
       if (place === "main" && both(next)) delete next.off;
       if (place === "off" && both(next)) delete next.main;
     } else {
-      if (place === "dress") return null; // she changes, she does not undress
+      if (place === "outfit") return null; // she changes, she does not undress
       delete next[place];
     }
     for (const p in PLACES) if (shut(p, next)) delete next[p];
@@ -133,10 +136,16 @@ function createCharacter({ input, me, wall, lamp }) {
   }
   try {
     const saved = JSON.parse(localStorage.getItem(STORE));
-    if (saved && ITEMS[saved.dress]) {
-      worn = { dress: saved.dress };
-      for (const p of ["belt", ...Object.keys(PLACES)]) if (ITEMS[saved[p]] && fits(saved[p], p) && !Object.values(worn).includes(saved[p])) worn[p] = saved[p];
-      if (both(worn)) delete worn.off;
+    const kept = {};
+    // A place may be gone since then. What was there goes where it fits now.
+    for (const [was, id] of Object.entries(saved || {})) {
+      const to = ITEMS[id] && !Object.values(kept).includes(id) && [was, ...Object.keys(PLACES)].find((p) => PLACES[p]?.fits.includes(ITEMS[id].fits) && !kept[p]);
+      if (to) kept[to] = id;
+    }
+    if (kept.outfit) {
+      for (const p in kept) if (shut(p, kept)) delete kept[p];
+      if (both(kept)) delete kept.off;
+      worn = kept;
     }
   } catch {
     // Nothing kept, or not allowed to look.
@@ -222,7 +231,7 @@ function createCharacter({ input, me, wall, lamp }) {
   function place(p, size, fill, tipTo) {
     const two = p.id === "off" && both(worn), id = worn[p.id], it = ITEMS[id], moving = kit.carried;
     return kit.slot({
-      key: p.id, place: p.id, size, fill, label: p.label, value: (two ? ITEMS[worn.main] : it)?.name || "empty", tipTo,
+      key: p.id, place: p.id, size, fill, label: /^(Armour|Clothing)$/.test(p.group) ? `${p.label}, ${p.group.toLowerCase()}` : p.label, value: (two ? ITEMS[worn.main] : it)?.name || "empty", tipTo,
       thing: two ? worn.main : id, kind: it || two ? KIND[p.group] : undefined, empty: p.empty, lifted: two || (moving && moving.id === id), on: choosing === p.id,
       state: moving ? (fits(moving.id, p.id) ? "allowed" : moving.over === p.id ? "invalid" : "barred") : undefined, over: moving?.over === p.id,
       onPress: () => (choosing = choosing === p.id ? null : p.id), onContext: () => change(p.id, null),
@@ -239,7 +248,7 @@ function createCharacter({ input, me, wall, lamp }) {
       onHover: (over) => !touch && (trying = over ? [p.id, id] : null), onFocus: (on) => ui.seen && (trying = on ? [p.id, id] : null),
       onPress: () => (touch && trying?.[1] !== id ? (trying = [p.id, id]) : take(id)),
     });
-    const act = touch && show && (show !== now ? kit.button({ label: "Equip", variant: "solid", size: "sm", block: true, onPress: () => take(show) }) : p.id !== "dress" && kit.button({ label: "Unequip", size: "sm", block: true, onPress: () => take(null) }));
+    const act = touch && show && (show !== now ? kit.button({ label: "Equip", variant: "solid", size: "sm", block: true, onPress: () => take(show) }) : p.id !== "outfit" && kit.button({ label: "Unequip", size: "sm", block: true, onPress: () => take(null) }));
     if (!list.length && !show) return null;
     return box("w-[250] p-2 gap-2 rounded-lg bg-ink-0/90 border border-ink-5 shadow-2 enter-fade", { key: "spares", over: { to, align: "start", gap: 8 }, solid: true, onBack: () => ((choosing = null), (trying = null)) },
       list.length > 0 && box("grid grid-cols-4 gap-1.5", {}, list.map(cell)),
