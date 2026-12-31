@@ -1,0 +1,261 @@
+// Plays the page the way a visitor would: keys, mouse, menu, controller, touch.
+// node tests/play.cjs [keys|menu|pad|touch ...]   all of them by default
+const { open, check, done } = require("./browser.cjs");
+const shots = process.env.OUT;
+const parts = {
+  async keys() {
+    const { browser, page, errors } = await open();
+    const get = (f) => page.evaluate(f), wait = (ms) => page.waitForTimeout(ms);
+    const where = () => get(() => [me.x, me.y]), gone = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    await wait(900);
+    const seen = await get(() => [...document.querySelectorAll("#hud > *, #drawer, #status")].filter((e) => !e.hidden && getComputedStyle(e).visibility === "visible" && getComputedStyle(e).display !== "none").map((e) => e.id));
+    check("only the menu icon is on the picture", seen.join() === "open", seen.join());
+    check("starts on the street", await get(() => !overhead));
+    if (shots) await page.screenshot({ path: shots + "/play-start.png" });
+    const a = await where();
+    await page.keyboard.down("w");
+    await wait(1500);
+    const walk = await get(() => me.speed);
+    await page.keyboard.down("Shift");
+    await wait(900);
+    const run = await get(() => me.speed);
+    await page.keyboard.up("Shift");
+    await page.keyboard.up("w");
+    check("W walks", gone(a, await where()) > 1.5, gone(a, await where()).toFixed(1) + " m");
+    check("walk by default, Shift runs", walk < 2 && run > 4, `${walk.toFixed(1)} and ${run.toFixed(1)} m/s`);
+    const yaw = await get(() => state.yaw);
+    await page.mouse.move(640, 360);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(840, 360, { steps: 6 });
+    await wait(300);
+    const turned = (await get(() => state.yaw)) - yaw;
+    await page.mouse.move(840, 0, { steps: 6 });
+    await wait(700);
+    const one = await get(() => state.pitch * 57.2958);
+    await page.mouse.up({ button: "right" });
+    await page.mouse.move(840, 10);
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(840, 719, { steps: 9 });
+    await page.mouse.up({ button: "right" });
+    await wait(900);
+    const other = await get(() => state.pitch * 57.2958);
+    check("holding the right button orbits", turned > 0.4, turned.toFixed(2));
+    check("tilt stays within 30 to 60", [one, other].every((p) => -p > 29.9 && -p < 60.1), `${-one.toFixed(1)} and ${-other.toFixed(1)}`);
+    for (let i = 0; i < 25; i++) await page.mouse.wheel(0, -400);
+    await wait(700);
+    const near = await get(() => state.boom);
+    for (let i = 0; i < 40; i++) await page.mouse.wheel(0, 400);
+    await wait(900);
+    const far = await get(() => state.boom);
+    check("distance is limited", near > 1.6 && near < 2.3 && far > 2.3 && far < 10.1, `${near.toFixed(1)} to ${far.toFixed(1)} m`);
+    await page.keyboard.press("Space");
+    await wait(250);
+    check("Space jumps", await get(() => me.airborne || me.hop > 0));
+    await wait(900);
+    await page.keyboard.press("v");
+    await wait(600);
+    check("V looks through the walker's eyes", await get(() => ownEyes() && state.boom < 0.7));
+    await page.keyboard.press("v");
+    await page.keyboard.press("c");
+    await wait(300);
+    check("C goes overhead", await get(() => overhead));
+    await page.keyboard.press("c");
+    // A lift, by its prompt.
+    await get(() => {
+      const p = cityNav.shafts.find((s) => s.length > 1)[0];
+      settle(p.x, p.y, p.z);
+    });
+    await wait(500);
+    const [text, z] = await get(() => [document.getElementById("prompt").innerText, me.z]);
+    if (shots) await page.screenshot({ path: shots + "/play-prompt.png" });
+    await page.keyboard.press("e");
+    await wait(2300);
+    check("E takes the lift", /Lift to/.test(text) && Math.abs((await get(() => me.z)) - z) > 1, text.replace(/\s+/g, " "));
+    check("keys: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  async menu() {
+    const { browser, page, errors } = await open();
+    const get = (f) => page.evaluate(f), wait = (ms) => page.waitForTimeout(ms);
+    const press = async (...keys) => {
+      for (const k of keys) await page.keyboard.press(k);
+      await wait(60);
+    };
+    const title = () => get(() => menu.page() && document.querySelector("#drawer h2").textContent);
+    await wait(500);
+    await page.click("#open");
+    await wait(400);
+    check("the icon opens the drawer", (await title()) === "Lowtown");
+    if (shots) await page.screenshot({ path: shots + "/menu.png" });
+    const still = await get(() => [me.x, me.y].join());
+    await page.keyboard.down("w");
+    await wait(500);
+    await page.keyboard.up("w");
+    check("no walking while it is open", still === (await get(() => [me.x, me.y].join())));
+    for (const name of ["Directory", "Views", "Movements", "Graphics", "Sound", "Gameplay", "Controls", "Credits"]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await wait(120);
+      const wide = await get(() => document.querySelector("#drawer .page").scrollWidth - document.querySelector("#drawer .page").clientWidth);
+      check(name + " opens", (await title()) === name && wide <= 0, wide > 0 ? wide + " px too wide" : "");
+      if (shots) await page.screenshot({ path: `${shots}/menu-${name.toLowerCase()}.png` });
+      await press("Escape");
+      check(name + " goes back", (await title()) === "Lowtown");
+    }
+    // By keyboard alone: Graphics, then the second row, stepped right.
+    await get(() => menu.open("Graphics"));
+    await press("ArrowDown", "ArrowRight");
+    check("arrows change a setting", (await get(() => settings.resolution)) === 0.5 && (await get(() => settings.quality)) === "custom");
+    await press("ArrowUp", "ArrowRight");
+    for (const q of ["low", "ultra"]) {
+      await page.evaluate((v) => menu.change({ quality: v }), q);
+      await wait(500);
+      const r = await get(() => ({ err: canvas.getContext("webgl2").getError(), ...drawing.info() }));
+      check(`quality ${q}`, !r.err, `${r.width}x${r.height}, ${r.count} blocks`);
+    }
+    await page.evaluate(() => menu.change({ quality: "auto" }));
+    // Sound by slider
+    await get(() => menu.open("Sound"));
+    await press("ArrowDown", "ArrowLeft", "ArrowLeft");
+    check("arrows move a slider", Math.abs((await get(() => sound.levels.music)) - 0.55) < 0.001, String(await get(() => sound.levels.music)));
+    // Rebinding: jump on J, and J's former owner swaps.
+    await get(() => menu.open("Controls"));
+    await page.getByRole("button", { name: /^Jump, key/ }).click();
+    await press("q");
+    check("a key can be changed", await get(() => input.keys.jump === "KeyQ" && input.keys.roll === "Space"));
+    await wait(400);
+    await press("Escape", "Escape");
+    check("Escape leaves", (await title()) === null);
+    await page.reload();
+    await page.waitForFunction(() => window.district && document.getElementById("status").hidden, null, { timeout: 60000 });
+    check("settings and keys are kept", await get(() => input.keys.jump === "KeyQ" && Math.abs(settings.music - 0.55) < 0.001));
+    await wait(400);
+    await press("q");
+    await wait(200);
+    check("the new key works", await get(() => me.airborne || me.hop > 0));
+    // The directory leads somewhere.
+    await press("g");
+    await page.locator("#drawer input[type=search]").fill("bakery");
+    await wait(100);
+    const found = await get(() => document.querySelectorAll("#drawer .results .link").length);
+    if (!found) await page.locator("#drawer input[type=search]").fill("");
+    const first = page.locator("#drawer .results .link").nth(found ? 0 : 40);
+    const goal = await first.innerText();
+    await first.click();
+    await wait(300);
+    check("the directory plans a route", await get(() => !!journey && !menu.page()), goal);
+    if (shots) { await wait(600); await page.screenshot({ path: shots + "/route.png" }); }
+    await press("Escape");
+    await wait(300);
+    if (shots) await page.screenshot({ path: shots + "/menu-route.png" });
+    await page.getByRole("button", { name: "Walk me there" }).click();
+    const a = await get(() => [me.x, me.y]);
+    await wait(2500);
+    check("and walks it", await page.evaluate((a) => journey?.auto && Math.hypot(me.x - a[0], me.y - a[1]) > 1, a));
+    await press("Escape");
+    await page.getByRole("button", { name: "Skip to the door" }).click();
+    check("or skips it", await get(() => !journey));
+    // A click on the city shuts the drawer, a drag does not.
+    await page.click("#open");
+    await page.mouse.move(900, 300);
+    await page.mouse.down();
+    await page.mouse.move(1000, 320, { steps: 4 });
+    await page.mouse.up();
+    const kept = await title();
+    await page.mouse.click(900, 300);
+    check("a click on the city shuts it", kept === "Lowtown" && (await title()) === null);
+    check("menu: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  async pad() {
+    const fake = () => {
+      const pad = { id: "Xbox Wireless Controller", index: 0, connected: true, mapping: "standard", timestamp: 1, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+      window.pad = pad;
+      window.tap = async (i) => {
+        pad.buttons[i] = { pressed: true, value: 1 };
+        await new Promise((r) => setTimeout(r, 120));
+        pad.buttons[i] = { pressed: false, value: 0 };
+        await new Promise((r) => setTimeout(r, 120));
+      };
+      navigator.getGamepads = () => [pad];
+    };
+    const { browser, page, errors } = await open({ prepare: fake });
+    const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms);
+    await wait(500);
+    const a = await get(() => [me.x, me.y, state.yaw]);
+    await get(() => ((pad.axes[1] = -1), (pad.axes[2] = 0.7)));
+    await wait(1200);
+    const turned = await page.evaluate((y) => Math.abs(state.yaw - y), a[2]);
+    // Straight on along the Promenade, away from walls.
+    await get(() => ((pad.axes[2] = 0), jump(5)));
+    await wait(900);
+    const walk = await get(() => me.speed);
+    await get(() => (pad.buttons[7] = { pressed: true, value: 1 }));
+    await wait(900);
+    const run = await get(() => me.speed);
+    await get(() => ((pad.axes[1] = pad.axes[2] = 0), (pad.buttons[7] = { pressed: false, value: 0 })));
+    check("sticks walk and look", walk > 0.8 && turned > 0.5, turned.toFixed(2));
+    check("the trigger runs", walk < 2 && run > 3, `${walk.toFixed(1)} and ${run.toFixed(1)} m/s`);
+    await get(() => tap(0));
+    check("A jumps", await get(() => me.airborne || me.hop > 0));
+    await wait(1000);
+    await get(() => tap(9));
+    check("Menu opens the drawer", await get(() => menu.page() === "Lowtown"));
+    check("its buttons are named", /^A/.test(await get(() => document.querySelector(".tips").innerText)));
+    for (let i = 0; i < 4; i++) await get(() => tap(13));
+    await get(() => tap(0));
+    check("the cross pad and A choose", await get(() => menu.page() === "Graphics"), await get(() => menu.page()));
+    const q = await get(() => settings.quality);
+    await get(() => tap(15));
+    check("right changes a setting", q !== (await get(() => settings.quality)));
+    await get(() => tap(14));
+    await get(() => tap(1));
+    await get(() => tap(1));
+    check("B goes back and out", await get(() => !menu.page()));
+    await get(() => menu.open("Controls"));
+    await page.getByRole("button", { name: /^Jump, controller/ }).click();
+    await get(() => tap(3));
+    check("a button can be changed", await get(() => input.buttons.jump === 3 && input.buttons.lamp === 0));
+    check("pad: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  async touch() {
+    const { browser, page, errors } = await open({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    const get = (f) => page.evaluate(f), wait = (ms) => page.waitForTimeout(ms);
+    await wait(700);
+    if (shots) await page.screenshot({ path: shots + "/touch.png" });
+    const box = await page.locator("#stick").boundingBox();
+    check("the stick shows on touch screens", !!box);
+    const a = await get(() => [me.x, me.y]);
+    const client = await page.context().newCDPSession(page);
+    const touch = (type, x, y) => client.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1 }] });
+    await touch("touchStart", box.x + 48, box.y + 48);
+    await touch("touchMove", box.x + 48, box.y + 8);
+    await wait(1200);
+    await touch("touchEnd");
+    const b = await get(() => [me.x, me.y]);
+    check("it walks", Math.hypot(a[0] - b[0], a[1] - b[1]) > 0.5);
+    const yaw = await get(() => state.yaw);
+    await touch("touchStart", 200, 300);
+    for (let i = 1; i < 6; i++) await touch("touchMove", 200 + i * 20, 300);
+    await touch("touchEnd");
+    check("a finger turns the view", Math.abs((await get(() => state.yaw)) - yaw) > 0.15);
+    // Chrome swallows a tap that follows a swipe within an instant.
+    await wait(500);
+    await page.tap("#open");
+    await wait(400);
+    if (shots) await page.screenshot({ path: shots + "/touch-menu.png" });
+    await page.getByRole("button", { name: "Views" }).tap();
+    await page.getByRole("button", { name: "The Quay" }).tap();
+    await wait(300);
+    check("a view closes the drawer on a phone", await get(() => !menu.page()));
+    check("touch: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+};
+(async () => {
+  for (const name of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)) await parts[name]();
+  done();
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

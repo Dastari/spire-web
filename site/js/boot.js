@@ -3,10 +3,11 @@
 // before the last texture is in. The single-file build carries the same data
 // inline and skips all this.
 (async () => {
-  const status = document.getElementById("status"),
+  const status = document.querySelector("#status p"),
+    line = document.querySelector("#status i"),
     stamp = new URL(document.currentScript.src).search;
   // The last two read the plan of the city as they start.
-  const scripts = ["mesh", "shaders", "figure", "renderer", "walker", "sound", "nav", "walk"];
+  const scripts = ["mesh", "shaders", "figure", "heroine", "renderer", "walker", "sound", "input", "menu", "nav", "walk"];
   const run = (name) =>
     new Promise((ok, fail) => {
       const s = document.createElement("script");
@@ -39,7 +40,7 @@
         parts.push(value);
         done += value.length;
         const percent = Math.min(99, Math.round((100 * done) / total));
-        status.textContent = `Entering Lowtown ${percent}%`;
+        line.style.transform = `scaleX(${percent / 100})`;
       }
     }
     const urgent = Object.fromEntries(first.map((name) => [name, fetchFile(name, true)])),

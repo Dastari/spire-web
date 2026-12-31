@@ -19,6 +19,7 @@ async function loadFigure(blob) {
     normal: take(Int8Array, n * 4),
     bone: take(Uint8Array, n * 4),
     weight: take(Uint8Array, n * 4),
+    detail: take(Uint16Array, n * 4),
   };
   const words = plan.clips.reduce(
     (sum, c) => sum + c.frames * (c.turn.length * 4 + c.move.length * 3),
@@ -26,6 +27,8 @@ async function loadFigure(blob) {
   );
   const stream = take(Int16Array, words);
   mesh.index = take(Uint16Array, plan.indices);
+  mesh.atlas = await Promise.all(plan.atlas.map((length) => createImageBitmap(
+    new Blob([take(Uint8Array, length)], { type: "image/webp" }), { colorSpaceConversion: "none" })));
 
   const J = plan.joints.length,
     parent = plan.parents,

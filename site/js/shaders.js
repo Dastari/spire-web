@@ -1362,6 +1362,41 @@ void main(){
     ivec2 at=ivec2(gl_FragCoord.xy)-ivec2(0,from);
     pixel=vec4(texelFetch(east,at,0).r,texelFetch(north,at,0).r,0.,1.);
 }`;
+// How the walker stirs the mist: a map of the 20 metres round her that wraps at
+// its edges. xy: speed of the air, z: how far it is thinned, w: how it is heaped.
+const wakeFragment = `
+in vec2 uv;
+uniform highp sampler3D noises;
+uniform sampler2D was;
+uniform vec4 who;    // where she stands. w: seconds passed
+uniform vec4 pace;   // her speed. z: time
+out vec4 pixel;
+const float WIDE=20.,CELL=1./160.;
+void main(){
+    // Every texel stands for the spot nearest to her that wraps onto it.
+    vec2 rel=uv*WIDE-who.xy;
+    rel-=WIDE*round(rel/WIDE);
+    float dt=who.w;
+    vec4 c=texture(was,uv-texture(was,uv).xy*dt/WIDE);
+    vec4 near=texture(was,uv+vec2(CELL,0.))+texture(was,uv-vec2(CELL,0.))+texture(was,uv+vec2(0.,CELL))+texture(was,uv-vec2(0.,CELL));
+    c=mix(c,near*.25,min(.5,dt*2.4));
+    // Stirred air goes on curling while it comes to rest, and the gap closes.
+    float turn=(texture(noises,vec3((who.xy+rel)*.16,pace.z*.05)).r-.5)*11.;
+    c.xy=(c.xy+vec2(-c.y,c.x)*turn*dt)*exp(-dt*.9);
+    c.z*=exp(-dt*.4);
+    c.w*=exp(-dt*.75);
+    float r=length(rel),go=length(pace.xy),brisk=min(1.,go/2.4);
+    vec2 way=go>.02?pace.xy/go:vec2(0.),away=rel/max(r,.02);
+    float body=exp(-r*r/.36),reach=exp(-r*r/1.3),grip=1.-exp(-dt*8.);
+    float across=dot(away,vec2(-way.y,way.x)),ahead=dot(away,way);
+    // Skirts drag some along, push some aside and leave a curl on either side.
+    c.xy+=grip*go*(way*body*.7+away*reach*(.35+.3*max(0.,ahead))+vec2(-away.y,away.x)*across*reach*.5);
+    c.xy*=min(1.,3.5/max(length(c.xy),.01));
+    c.z=max(c.z,body*mix(.6,.97,brisk));
+    float rim=(r-1.05)/.34;
+    c.w=max(c.w,exp(-rim*rim)*brisk*(.55+.45*ahead));
+    pixel=c*(1.-smoothstep(8.,9.6,max(abs(rel.x),abs(rel.y))));
+}`;
 // The air is marched at a third of the resolution with a different offset for
 // every pixel and frame. History and the depth-aware upsampling in the next
 // pass fill in the rest. Samples go where the vapour is: a few through the thin
@@ -1376,6 +1411,8 @@ uniform float blend;
 uniform vec3 beams[3];   // directions of the wall lights
 uniform vec3 stands[3];
 uniform float cover;     // density of the ceiling cloud
+uniform sampler2D wake;  // see wakeFragment
+uniform vec4 stirrer;    // the walker. w: 1 when she is there
 out vec4 pixel;
 ${view}
 ${dither}
@@ -1401,6 +1438,11 @@ float ground(vec2 q){
 /** Banks of mist. x: density, y: how much lies above, for shading. */
 vec2 mist(vec3 p,float t){
     float h=p.z-ground(p.xy),r=length(p.xy-CENTER);
+    vec4 stir=vec4(0.);
+    vec3 off=p-stirrer.xyz;
+    if(max(abs(off.x),abs(off.y))<9.6&&off.z>-1.&&off.z<2.7)
+        stir=texture(wake,p.xy/20.)*stirrer.w*(1.-smoothstep(1.,2.7,off.z))*smoothstep(-1.,-.3,off.z);
+    p.xy-=stir.xy*.6;
     // It creeps along the ground and is slowly turned over.
     vec3 q=vec3(p.xy*.034+vec2(t*.0052,-t*.0034),p.z*.085-t*.006);
     q.xy+=(texture(noises,q*.43+.2).rg-.5)*.34;
@@ -1415,6 +1457,10 @@ vec2 mist(vec3 p,float t){
     if(p.z>13.&&r>31.8&&r<42.4){
         float k=p.z>28.6?p.z-28.66:p.z>18.4?p.z-18.46:p.z-13.36;
         d+=.12*exp(-max(0.,k)*2.9)*step(-.05,k)*smoothstep(.3,.7,shape);
+    }
+    if(stir.z+stir.w>.01){
+        float torn=texture(noises,vec3(p.xy*.31-stir.xy*.12,p.z*.4+t*.03)).b;
+        d*=(1.-smoothstep(0.,1.,stir.z*(.7+.75*torn)))*(1.+1.5*stir.w*torn);
     }
     return vec2(d,smoothstep(0.,top+.3,h));
 }
@@ -1693,141 +1739,9 @@ void main(){
 
 // ------------------------------------------------------------ the walker
 
-const figureVertex = `
-layout(location=0) in vec4 position; // 1/8192 m. w: 0 shell, 1 joints
-layout(location=1) in vec4 direction;
-layout(location=2) in uvec4 bone;
-layout(location=3) in vec4 weight;
-uniform vec4 bones[195];
-uniform vec4 stand;  // where it stands. w: heading
-uniform mat4 shadow; // light view, used when it draws the mask
-uniform float mirror;// height of the floor it is mirrored in, or -99
-out vec3 p,normal,rest,restNormal;
-flat out float part;
-${view}
-void main(){
-    vec4 q=vec4(position.xyz/8192.,1.);
-    vec4 r0=vec4(0.),r1=vec4(0.),r2=vec4(0.);
-    for(int i=0;i<4;i++){
-        int b=int(bone[i])*3;float w=weight[i];
-        r0+=bones[b]*w;r1+=bones[b+1]*w;r2+=bones[b+2]*w;
-    }
-    vec3 a=vec3(dot(r0,q),dot(r1,q),dot(r2,q));
-    vec3 n=vec3(dot(r0.xyz,direction.xyz),dot(r1.xyz,direction.xyz),dot(r2.xyz,direction.xyz));
-    float c=cos(stand.w),s=sin(stand.w);
-    p=vec3(c*a.x+s*a.y,-s*a.x+c*a.y,a.z)+stand.xyz;
-    normal=vec3(c*n.x+s*n.y,-s*n.x+c*n.y,n.z);
-    rest=q.xyz;restNormal=direction.xyz;part=position.w;
-#ifdef MASK
-    gl_Position=shadow*vec4(p,1.);
-#else
-    vec3 at=p;
-    if(mirror>-90.)at.z=2.*mirror-at.z;
-    gl_Position=clip*vec4(at,1.);
-#endif
-}`;
 const maskFragment = `
 out vec4 pixel;
 void main(){pixel=vec4(1.);}`;
-const figureFragment = `
-precision highp sampler3D;
-precision highp sampler2DArray;
-in vec3 p,normal,rest,restNormal;
-flat in float part;
-uniform sampler2DArray maps;
-uniform samplerCube around;
-uniform sampler2D paints,normals,depths;
-uniform vec4 lampAt[5];   // w: reach
-uniform vec4 lampHue[5];
-uniform vec4 stand;
-uniform float mirror;
-layout(location=0) out vec4 pixel;
-${view}
-${airlight}
-vec4 wrap(float layer,vec3 q,vec3 w){
-    return texture(maps,vec3(q.zy,layer))*w.x+texture(maps,vec3(q.xz,layer))*w.y+texture(maps,vec3(q.xy,layer))*w.z;
-}
-// Every citizen is numbered. Stencilled between the shoulders.
-float number(vec2 at){
-    if(restNormal.z>-.35||abs(at.x)>.105||abs(at.y)>.03)return 0.;
-    const int marks[10]=int[](63,6,91,79,102,109,125,7,127,111);
-    const int plate[6]=int[](7,-1,0,4,1,3);
-    float cell=(at.x+.105)/.035;
-    int which=plate[clamp(int(cell),0,5)];
-    vec2 q=vec2(fract(cell)-.5,at.y/.05);
-    q.x*=.7;
-    if(which<0)return step(abs(q.x),.16)*step(abs(q.y),.07);
-    int bits=marks[which];
-    float on=0.;
-    for(int k=0;k<7;k++){
-        if((bits>>k&1)==0)continue;
-        vec2 c=k==0?vec2(0.,.44):k==1?vec2(.2,.23):k==2?vec2(.2,-.23):k==3?vec2(0.,-.44):k==4?vec2(-.2,-.23):k==5?vec2(-.2,.23):vec2(0.);
-        vec2 e=abs(q-c)-(k==0||k==3||k==6?vec2(.13,.055):vec2(.05,.16));
-        on=max(on,step(max(e.x,e.y),0.));
-    }
-    return on;
-}
-void main(){
-    float seen=1.;
-    if(mirror>-90.){
-        // Only level, polished floor at the same height shows a reflection.
-        ivec2 at=ivec2(gl_FragCoord.xy);
-        vec4 paint=texelFetch(paints,at,0);
-        vec3 fn=texelFetch(normals,at,0).xyz*2.-1.;
-        vec3 floor_=locate(gl_FragCoord.xy*size.zw*2.-1.,texelFetch(depths,at,0).r);
-        if(p.z<mirror+.004||abs(floor_.z-mirror)>.06||fn.z<.6)discard;
-        float grazing=1.-abs(dot(toward(floor_),vec3(0.,0.,1.)));
-        seen=(.06+.94*pow(grazing,4.))*(1.-smoothstep(.12,.62,paint.a))*exp(-(p.z-mirror)*(.35+3.*paint.a));
-        if(seen<.004)discard;
-    }
-    vec3 N=normalize(normal),V=toward(p);
-    vec3 w=pow(abs(restNormal)+.05,vec3(4.));w/=w.x+w.y+w.z;
-    float shell=1.-part;
-    vec4 cast_=wrap(0.,rest*.9+.3,w),dirt=wrap(19.,rest*.42,w);
-    // Relief of the enamel, from the texture's own height.
-    float px=footprint(p);
-    float bump=(1.-smoothstep(.002,.009,px))*.5;
-    // Derivatives have to be taken outside any branch, or its edge glitters.
-    float h=cast_.a*.012;
-    vec3 dx=dFdx(p),dy=dFdy(p),r1=cross(dy,N),r2=cross(N,dx);
-    float det=dot(dx,r1);
-    vec3 bent=abs(det)*N-bump*sign(det)*(dFdx(h)*r1+dFdy(h)*r2);
-    if(bump>0.&&dot(bent,bent)>1e-20)N=normalize(bent);
-    float worn=smoothstep(.52,.8,dirt.b+.25*cast_.a);
-    float soot=smoothstep(.3,.95,dirt.g)*.6+smoothstep(.55,.0,rest.y)*.45;
-    vec3 base=mix(vec3(.016,.016,.018),vec3(.036,.038,.036),shell);
-    base*=.6+.8*cast_.r;
-    base=mix(base,vec3(.12,.062,.034),shell*worn*.6);
-    base=mix(base,vec3(.34,.31,.2)*(.5+.6*dirt.b),shell*number(vec2(-rest.x,rest.y-1.3))*(1.-.75*worn));
-    base*=1.-.7*clamp(soot,0.,1.)*shell;
-    float rough=mix(.36,.4+.3*dirt.b,shell),metal=mix(.85,.12+.6*worn,shell);
-    vec3 F0=mix(vec3(.032),mix(vec3(.42,.36,.27),base*2.,shell),metal);
-    vec3 diffuse=base*(1.-metal*.8);
-    // Occlusion between the legs and under the arms, from the pose at rest.
-    float open=mix(.55,1.,smoothstep(.02,.16,abs(rest.x)+max(0.,rest.y-1.05)))*(.62+.38*smoothstep(-.7,.5,N.z));
-    vec3 ambient=glow(p+N*.7+vec3(0.,0.,.2))*.15+glow(p-N*.5+vec3(0.,0.,.6))*.05+NIGHT;
-    vec3 color=diffuse*ambient*open*1.15;
-    float a=max(.05,rough*rough),ndv=clamp(dot(N,V),.03,1.);
-    for(int i=0;i<5;i++){
-        vec3 d=lampAt[i].xyz-p;
-        float d2=dot(d,d),r2=lampAt[i].w*lampAt[i].w;
-        if(d2>r2)continue;
-        vec3 L=d*inversesqrt(d2);
-        float ndl=dot(N,L);
-        float fade=1.-d2/r2,soft=max(0.,(ndl+.12)/1.12);
-        vec3 E=lampHue[i].rgb*(fade*fade/(d2+.35));
-        color+=E*soft*diffuse*open;
-        if(ndl<=0.)continue;
-        vec3 H=normalize(L+V);
-        float nh=max(0.,dot(N,H)),k=nh*nh*(a*a-1.)+1.;
-        color+=E*ndl*F0*min(14.,a*a/(4.*k*k*max(.1,dot(L,H)*dot(L,H))*(rough+.5)));
-    }
-    vec3 F=F0+(max(vec3(1.-rough),F0)-F0)*pow(1.-ndv,5.);
-    vec3 room=textureLod(around,reflect(-V,N),rough*6.5).rgb;
-    color+=room*F*open*.8;
-    if(mirror>-90.)pixel=vec4(color*seen,seen*.8);
-    else pixel=vec4(color,1.);
-}`;
 // The shadow is a picture of the walker taken from the brightest lamp, laid
 // over whatever the camera sees behind it.
 const shadeVertex = `

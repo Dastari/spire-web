@@ -230,6 +230,7 @@ function createSound() {
   }
 
   function acoustics() {
+    bands.heels = Array.from({ length: 5 }, heelSample);
     bands.city = texture(40, 124);
     bands.wind = texture(138, 725);
     bands.water = texture(230, 1540);
@@ -403,6 +404,52 @@ function createSound() {
     hit("noise", 1900, 0.18 * v, 0.16, p, 0.17);
   }
 
+  // The small hard heel excites short, inharmonic modes in the shoe and
+  // the stone. Reuse each strike for its returns from the two facades.
+  function heelStrike(brick, weight, pitch, pan) {
+    const t = ctx.currentTime, rate = pitch * (brick ? 1.08 : 1) * (1 + foot * 0.025);
+    const walls = state?.space?.walls;
+    const reflect = (0.19 + 0.11 * alley + 0.07 * cover) * (1 - 0.86 * high);
+    const sample = bands.heels[(random() * 5) | 0];
+    for (let i = 0; i < 3; i++) {
+      const side = i === 1 ? -1 : 1;
+      const d = Math.min(18, walls?.[i === 1 ? 6 : 2] ?? 10);
+      const delay = i ? (i === 1 ? 0.044 : 0.134) + d * 2 / 343 : 0;
+      const out = ctx.createStereoPanner(), node = ctx.createBufferSource();
+      out.pan.value = i ? side * 0.61 : pan;
+      out.connect(i ? effects : scene);
+      const volume = gain(out, weight * (i ? reflect * (i === 1 ? 1 : 0.48) : 1));
+      node.buffer = sample;
+      node.playbackRate.value = rate;
+      if (i) {
+        const wall = ctx.createBiquadFilter();
+        wall.type = "lowpass";
+        wall.frequency.value = i === 1 ? 3450 : 2240;
+        node.connect(wall).connect(volume);
+      } else node.connect(volume);
+      node.start(t + delay);
+    }
+  }
+
+  function heelSample() {
+    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.125), ctx.sampleRate);
+    const data = buffer.getChannelData(0), tune = 0.955 + 0.09 * random();
+    let low = 0;
+    for (let i = 0; i < data.length; i++) {
+      const t = i / ctx.sampleRate, a = 2 * Math.PI * t * tune;
+      const n = random() * 2 - 1;
+      low += (n - low) * 0.47;
+      data[i] = Math.min(1, t * 2500) * (
+        0.31 * low * Math.exp(-295 * t) +
+        0.14 * Math.sin(2180 * a) * Math.exp(-245 * t) +
+        0.13 * Math.sin(1267 * a) * Math.exp(-171 * t) +
+        0.105 * Math.sin(716 * a) * Math.exp(-116 * t) +
+        0.084 * Math.sin(286 * a) * Math.exp(-71 * t)
+      );
+    }
+    return buffer;
+  }
+
   let foot = 1;
   function event(name, detail = {}) {
     if (!master || document.hidden || levels.muted || ctx.state === "closed") return;
@@ -419,10 +466,18 @@ function createSound() {
         foot = -foot;
         const pan = foot * 0.095, toe = 0.074 - run * 0.037 + random() * 0.013;
         const weight = v * (0.92 + random() * 0.12 + foot * 0.04);
-        hit("sine", (wood ? 162 : 112) * pitch, 0.13 * weight, 0.18, pan, 0, 51);
-        hit("noise", (brick ? 1350 : wood ? 510 : 825) * pitch, 0.36 * weight, 0.16, pan);
-        hit("noise", (brick ? 3800 : 2100) * pitch, 0.13 * v, 0.18, pan, toe);
-        hit("noise", 470 * pitch, 0.2 * weight, 0.19, pan, toe, 0, 0.014);
+        const paving = !wood && !metal;
+        if (paving) {
+          heelStrike(brick, weight, pitch, pan);
+          hit("sine", 146 * pitch, 0.052 * weight, 0.11, pan, 0, 83);
+          hit("noise", 1380 * pitch, 0.146 * weight, 0.115, pan, toe, 0, 0.002);
+          hit("noise", 580 * pitch, 0.12 * weight, 0.14, pan, toe);
+        } else {
+          hit("sine", (wood ? 162 : 112) * pitch, 0.13 * weight, 0.18, pan, 0, 51);
+          hit("noise", (brick ? 1350 : wood ? 510 : 825) * pitch, 0.36 * weight, 0.16, pan);
+          hit("noise", (brick ? 3800 : 2100) * pitch, 0.13 * v, 0.18, pan, toe);
+          hit("noise", 470 * pitch, 0.2 * weight, 0.19, pan, toe, 0, 0.014);
+        }
         if (metal) {
           // A plate rings briefly under the boot, damped by the sole.
           hit("sine", 319 * pitch, 0.044 * v, 0.31, pan);
@@ -436,10 +491,10 @@ function createSound() {
             hit("noise", 1700 + random() * 2600, 0.066 * v, 0.058, pan, toe + random() * 0.071);
         }
         if (detail.wet || surface === "wet") {
-          hit("noise", 3270, 0.19 * v, 0.32, pan, 0.02, 0, 0.032);
+          hit("noise", 3270, (paving ? 0.065 : 0.19) * v, 0.32, pan, 0.02, 0, 0.032);
           for (let i = 0; i < 3; i++) {
             const hz = 480 + random() * 540;
-            hit("sine", hz, 0.012 * v, 0.074, pan, toe + random() * 0.103, hz * 1.8);
+            hit("sine", hz, (paving ? 0.005 : 0.012) * v, 0.074, pan, toe + random() * 0.103, hz * 1.8);
           }
         }
         break;

@@ -25,14 +25,24 @@ A push to `main` that touches `site/` publishes the page through GitHub Pages.
 
 ## Controls
 
-- **District view:** drag to rotate, scroll to zoom, Shift-drag or WASD to pan.
-  Q and E turn. P frames the power column. R resets.
-- **Street view (C):** WASD to walk, drag to look, Shift to run. Number keys 1-9
-  jump between viewpoints. E boards the tram, leaves it or takes a lift.
-- **Directory (G):** pick any door, stop or square. A line on the floor and
-  written directions lead there. *Walk me there* does the walking, including
-  the tram.
-- H hides the interface, F toggles fullscreen.
+The picture carries nothing but a menu icon. Near a lift or a tram a line says
+what E does. That can be turned off under Gameplay.
+
+| | Keys and mouse | Controller |
+| --- | --- | --- |
+| Walk, run | WASD, hold Shift | left stick, RT |
+| Look | hold a mouse button and drag, or the arrows | right stick |
+| Distance | scroll, + and − | LB, RB |
+| Jump, roll, crouch | Space, Q, X | A, B, LT |
+| Lift, tram | E | X |
+| Overhead view, first person | C, V | down, R3 |
+| Menu, directory, movements | Esc, G, T | Menu, View, up |
+
+Every key and button can be changed under *Controls*. The camera tilts between
+30 and 60 degrees and stays 2 to 10 metres away, less where a house
+is in the way. *Directory* finds any door,
+stop or square and draws a line to it. *Walk me there* does the walking,
+including the tram. Settings are kept in the browser's local storage.
 
 ## Getting about
 
@@ -52,16 +62,20 @@ pip install numpy scipy pillow
 cd pipeline
 ./build_baker.sh /tmp/bake.so          # add the Embree prefix if it is not in /usr
 python3 materials.py                   # textures. Name layers to rebuild only those
-BAKER=/tmp/bake.so python3 district.py 24
+BAKER=/tmp/bake.so python3 district.py 12
+python3 score.py                       # the music, register.mp3
 ```
 
-The number is hemisphere rays per light texel. Use 6 for a draft.
+The number is hemisphere rays per light texel. Use 1 for a draft. Set
+`SPIRE_OUT` to write somewhere other than `site/data/`.
 
-1. `district.py` assembles the city from `street`, `ward`, `arcade`, `towers`,
-   `gardens`, `works` and `neon`.
+1. `district.py` assembles the city from `street`, `ward`, `arcade`, `warrens`,
+   `towers`, `gardens`, `works` and `neon`.
 2. `survey.py` checks that every address can be reached.
 3. `mesh.py` separates coincident faces, drops buried ones, bakes the light and
    writes `site/data/`.
+4. `plan.py` lists sizes and content stamps, so the page can load in stages and
+   the browser can cache. Run it after changing a file in `site/data/` by hand.
 
 ## How it is drawn
 
@@ -77,3 +91,29 @@ The number is hemisphere rays per light texel. Use 6 for a draft.
   things are redrawn: tram, lifts, cables, washing, banners, clocks, failing
   lamps, water, haze and cloud.
 - Resolution drops by itself when frames run late.
+- Every face is stored once, 56 bytes in a texture. The vertex shader works the
+  corners out, so there are no vertex buffers to speak of.
+- Houses hold the camera back. Signs, stairs and railings between it and the
+  walker dissolve in a stipple. Seen from above, whole houses step aside and
+  leave a hatched section.
+
+`sound.js` places every source in space: lamps, trams, water, cloth, wind, neon.
+Rays through a coarse grid of the city decide what is muffled, how much a street
+echoes and how strong the wind blows on a gantry.
+
+## Test it
+
+```sh
+npm install --no-save playwright-core
+CHROME=/path/to/chrome URL=http://localhost:8000/ node tests/play.cjs
+CHROME=/path/to/chrome URL=http://localhost:8000/ node tests/sound.cjs
+```
+
+`play.cjs` uses keys, mouse, menu, a pretend controller and touch. `sound.cjs`
+measures what comes out of the speakers.
+
+## Credits
+
+- Animation: Universal Animation Library by Quaternius, CC0.
+- Type: Jost by Owen Earl (indestructible type), SIL Open Font License. See
+  `site/fonts/OFL.txt`.

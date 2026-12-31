@@ -47,15 +47,17 @@ const tap = () => {
     places[name] = await level();
     check(name + " is audible", places[name].db > -62 && places[name].db < -12, `${places[name].db.toFixed(1)} dB, ${(places[name].low * 100).toFixed(0)}% below 400 Hz`);
   }
-  await get(() => jump(9));
-  await wait(1800);
+  // Footsteps, on a long straight stretch without music.
+  await get(() => jump(5));
+  await wait(2200);
+  const still = await level(2000);
   await page.keyboard.down("w");
   await page.keyboard.down("Shift");
-  await wait(300);
+  await wait(500);
   const steps = await level(2000);
   await page.keyboard.up("w");
   await page.keyboard.up("Shift");
-  check("running is louder than standing", steps.db > places.alley.db + 1, steps.db.toFixed(1) + " dB");
+  check("running is louder than standing", steps.db > still.db + 1, `${still.db.toFixed(1)} and ${steps.db.toFixed(1)} dB`);
   await get(() => sound.set({ effects: 0, music: 0.65 }));
   await wait(2500);
   const music = await level(4000);

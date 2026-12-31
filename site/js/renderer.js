@@ -95,6 +95,7 @@ async function createRenderer(canvas, report = () => {}) {
     figure: program(figureVertex, figureFragment),
     mask: program(figureVertex, maskFragment, maskOnly),
     shade: program(shadeVertex, shadeFragment),
+    wake: program(screenVertex, wakeFragment),
     air: program(screenVertex, airFragment),
     mix: program(screenVertex, mixFragment),
     shrink: program(screenVertex, shrinkFragment),
@@ -311,6 +312,42 @@ async function createRenderer(canvas, report = () => {}) {
   for (const img of [lightSheet, fogSheet]) img.close();
   const ripples = texture(TEX, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
   gl.texStorage2D(TEX, 9, gl.RGBA16F, 256, 256);
+  // Two maps in turn hold how the walker has stirred the mist.
+  const WAKE = 160,
+    wake = { maps: [], now: 0, x: 0, y: 0, z: 0, on: 0, vx: 0, vy: 0 };
+  for (let i = 0; i < 2; i++) {
+    wake.maps.push(texture(TEX, gl.LINEAR, gl.REPEAT));
+    gl.texStorage2D(TEX, 1, gl.RGBA16F, WAKE, WAKE);
+    onto(wake.maps[i], WAKE, WAKE);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  function stir(f, dt, time) {
+    if (!f || !dt) return;
+    const dx = f.x - wake.x,
+      dy = f.y - wake.y,
+      // Somewhere else altogether: a lift, a tram or a jump on the map.
+      far = !wake.on || Math.hypot(dx, dy) > 1.5 || Math.abs(f.z - wake.z) > 1.2,
+      k = Math.min(1, dt * 12);
+    wake.vx += ((far ? 0 : dx / dt) - wake.vx) * k;
+    wake.vy += ((far ? 0 : dy / dt) - wake.vy) * k;
+    Object.assign(wake, { x: f.x, y: f.y, z: f.z, on: 1 });
+    const was = wake.maps[wake.now];
+    wake.now ^= 1;
+    onto(wake.maps[wake.now], WAKE, WAKE);
+    if (far) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return;
+    }
+    const u = programs.wake();
+    unit = 0;
+    bind(u.was, was);
+    bind(u.noises, noises, VOLUME);
+    gl.uniform4f(u.who, f.x, f.y, f.z, Math.min(dt, 0.05));
+    gl.uniform4f(u.pace, wake.vx, wake.vy, time % 1000, 0);
+    screen();
+  }
 
   // ---------------------------------------------------------------- the mesh
   report("Unpacking the city");
@@ -570,7 +607,7 @@ async function createRenderer(canvas, report = () => {}) {
   const rig = await rigged,
     body = gl.createVertexArray(),
     MASK = 256;
-  let mask, maskBuffer;
+  let mask, maskBuffer, costume;
   if (rig) {
     gl.bindVertexArray(body);
     const feed = (i, data, wide, kind, normalized, whole) => {
@@ -583,6 +620,8 @@ async function createRenderer(canvas, report = () => {}) {
     feed(0, rig.mesh.position, 4, gl.SHORT, false);
     feed(1, rig.mesh.normal, 4, gl.BYTE, true);
     feed(2, rig.mesh.bone, 4, gl.UNSIGNED_BYTE, false, true);
+    feed(4, rig.mesh.detail, 4, gl.UNSIGNED_SHORT, false);
+    costume = heroineGPU(gl, rig);
     feed(3, rig.mesh.weight, 4, gl.UNSIGNED_BYTE, true);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, rig.mesh.index, gl.STATIC_DRAW);
@@ -634,6 +673,7 @@ async function createRenderer(canvas, report = () => {}) {
   }
   const sun = [0, 0, 1, 0];
   function drawWalker(f, frame, scene, dt) {
+    costume.update(f, dt);
     const lit = nearbyLamps(f, dt),
       at = new Float32Array(20),
       hue = new Float32Array(20);
@@ -677,6 +717,7 @@ async function createRenderer(canvas, report = () => {}) {
     view[15] = 1;
     const stand = [f.x, f.y, f.z, f.yaw];
     const paint = (u) => {
+      costume.bind(u, bind);
       gl.uniform4fv(u.bones, f.bones);
       gl.uniform4f(u.stand, ...stand);
       gl.drawElements(gl.TRIANGLES, rig.mesh.index.length, gl.UNSIGNED_SHORT, 0);
@@ -717,7 +758,6 @@ async function createRenderer(canvas, report = () => {}) {
     }
     u = programs.figure();
     unit = 0;
-    bind(u.maps, maps, ARRAY);
     bind(u.around, probe.color, CUBE);
     bind(u.fluence, fluence, VOLUME);
     bind(u.paints, scene.textures[1]);
@@ -1031,8 +1071,38 @@ async function createRenderer(canvas, report = () => {}) {
     }
     return h.open;
   }
-  /** Take away every house between the lens and the player, above them, or
-   * seen from behind the street the player is in. */
+  /** How far one can go from a point in a direction before a house is in the
+   * way. Houses the point is inside of, like arcades, do not count. */
+  function wall(x, y, z, dx, dy, dz, far, room = 0.45) {
+    for (const h of houses) {
+      const ox = x - h.x, oy = y - h.y;
+      if (Math.abs(ox) > h.ex + far + 1 || Math.abs(oy) > h.ey + far + 1) continue;
+      const at = [ox * h.c + oy * h.s, oy * h.c - ox * h.s, z],
+        to = [dx * h.c + dy * h.s, dy * h.c - dx * h.s, dz],
+        ends = [[-h.hx - room, h.hx + room], [-h.hy - room, h.hy + room], [h.low - room, h.high + room]];
+      let near = -Infinity, out = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const inverse = 1 / (to[k] || 1e-9),
+          p = (ends[k][0] - at[k]) * inverse, q = (ends[k][1] - at[k]) * inverse;
+        near = Math.max(near, Math.min(p, q));
+        out = Math.min(out, Math.max(p, q));
+      }
+      if (near >= out || out <= 0) continue;
+      // Standing close to a wall is already within its margin.
+      const inside = Math.abs(at[0]) < h.hx && Math.abs(at[1]) < h.hy && z > h.low && z < h.high;
+      if (near < 0 && (inside || towards(at, to, h) >= 0)) continue;
+      far = Math.min(far, Math.max(0, near));
+    }
+    return far;
+  }
+  /** Below zero when a direction leads further into the nearest wall. */
+  const towards = (at, to, h) => {
+    const x = Math.abs(at[0]) - h.hx, y = Math.abs(at[1]) - h.hy;
+    return x > y ? to[0] * Math.sign(at[0]) : to[1] * Math.sign(at[1]);
+  };
+  /** Take away the houses that are in the way all the same. From above that is
+   * every house over the player or seen from behind their street. On the street
+   * the camera keeps clear of walls, so it only happens in a tight corner. */
   function stepAside(v, dt, cam) {
     const [px, py, floor, wide] = hero,
       pz = floor + 1.1,
@@ -1045,7 +1115,7 @@ async function createRenderer(canvas, report = () => {}) {
       if (wide > 0 && h.high > floor + 1.2) {
         const dx = px - h.x, dy = py - h.y,
           // It leaves when touched, and returns once well clear of it.
-          give = h.away ? 0.55 : 0.12,
+          give = cam.ortho ? (h.away ? 0.55 : 0.12) : h.away ? 0.2 : 0,
           hx = h.hx + give, hy = h.hy + give,
           low = Math.max(h.low - 0.1, floor + 1), high = h.high + give,
           at = [dx * h.c + dy * h.s, dy * h.c - dx * h.s, pz],
@@ -1058,10 +1128,10 @@ async function createRenderer(canvas, report = () => {}) {
           far = Math.min(far, Math.max(p, q));
         });
         away = near < far;
-        if (!away && h.low < floor + 1) {
+        if (!away && cam.ortho && h.low < floor + 1) {
           const half = [h.hx, h.hy],
             d = Math.hypot(Math.max(0, Math.abs(at[0]) - h.hx), Math.max(0, Math.abs(at[1]) - h.hy));
-          if (d < (cam.ortho ? 11 : 13) + give * 2) {
+          if (d < 11 + give * 2) {
             let faced = false, seen = false;
             for (const [axis, sign] of fronts(h, floor)) {
               if (sign * at[axis] < half[axis] - 0.3) continue;
@@ -1072,19 +1142,22 @@ async function createRenderer(canvas, report = () => {}) {
             away = faced && !seen;
           }
         }
-        if (!away && h.low > floor + 2.3 - give) {
+        if (!away && cam.ortho && h.low > floor + 2.3 - give) {
           const reach = 6 + give * 4;
           away = Math.abs(dx) < h.ex + reach && Math.abs(dy) < h.ey + reach;
         }
         if (!away && !cam.ortho) {
           // The lens itself may be up against a wall.
-          const ex = v.x - h.x, ey = v.y - h.y, room = 0.7 + give;
+          const ex = v.x - h.x, ey = v.y - h.y, room = 0.1 + give;
           away =
             v.z > h.low - room && v.z < h.high + room &&
             Math.abs(ex * h.c + ey * h.s) < h.hx + room &&
             Math.abs(ey * h.c - ex * h.s) < h.hy + room;
         }
       }
+      // The camera needs a moment to draw back. Only what stays in its way goes.
+      h.blocked = away ? (h.blocked || 0) + dt : 0;
+      if (away && !cam.ortho && !h.away && h.blocked < 0.3) away = false;
       h.away = away;
       const to = away ? 1 : 0;
       if (h.gone !== to) {
@@ -1666,6 +1739,7 @@ async function createRenderer(canvas, report = () => {}) {
 
     // ---------------------------------------------- air
     gl.bindVertexArray(blank);
+    if (options.fog) stir(v.figure, dt, time);
     const air = targets[airFlip ? "airA" : "airB"],
       was = targets[airFlip ? "airB" : "airA"];
     airFlip ^= 1;
@@ -1680,6 +1754,8 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.fluence, fluence, VOLUME);
     gl.uniformMatrix4fv(u.last, false, new Float32Array(lastMatrix || clear));
     gl.uniform1f(u.blend, !airReady ? 1 : moved ? 0.16 : 0.07);
+    bind(u.wake, wake.maps[wake.now]);
+    gl.uniform4f(u.stirrer, wake.x, wake.y, wake.z, wake.on);
     gl.uniform1f(u.cover, ortho ? Math.max(0, Math.min(1, (ortho - 16) / 34)) * 0.72 : 1);
     const beams = [],
       stands = [];
@@ -1792,6 +1868,18 @@ async function createRenderer(canvas, report = () => {}) {
   draw.houses = houses;
   /** Call once the first picture is up. Settles when every detail is in. */
   draw.enrich = enrich;
+  draw.wall = wall;
+  /** Settles when the graphics card has really finished what it was given. */
+  draw.finished = () =>
+    new Promise((ok) => {
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const ask = () => {
+        if (gl.isContextLost() || gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED) ok();
+        else setTimeout(ask, 8);
+      };
+      setTimeout(ask, 0);
+    });
   draw.info = () => ({ width, height, quality, settled, count, slow });
   return draw;
 }

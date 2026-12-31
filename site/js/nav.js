@@ -125,7 +125,9 @@ const cityNav = (() => {
   let graph = null;
   const nodeKey = (i, j, h) =>
     ((i + 400) * 800 + j + 400) * 32 + Math.round(h / 1.2) + 6;
-  function build() {
+  /** Walk every floor once. It pauses now and then, so that the picture need
+   * not wait: see `prepare`. */
+  function* survey() {
     const X = [],
       Y = [],
       H = [],
@@ -137,6 +139,7 @@ const cityNav = (() => {
     table.set(nodeKey(...start, H[0]), 0);
     const links = [];
     for (let n = 0; n < X.length; n++) {
+      if (n % 64 === 63) yield;
       const row = [-1, -1, -1, -1];
       for (let d = 0; d < 4; d++) {
         const i = X[n] + (d === 0) - (d === 1),
@@ -157,6 +160,7 @@ const cityNav = (() => {
       links.push(row);
     }
     // Distance from the nearest edge, so routes keep off the railings.
+    yield;
     const room = new Uint8Array(X.length).fill(9);
     let front = [];
     links.forEach((row, n) => {
@@ -174,6 +178,7 @@ const cityNav = (() => {
             next.push(m);
           }
       front = next;
+      yield;
     }
     graph = { X, Y, H, links, room, table };
     // Rides join the network as extra edges.
@@ -200,7 +205,17 @@ const cityNav = (() => {
         ),
       );
     }
-    return graph;
+  }
+  const work = survey();
+  /** The network at once, for somebody who already asks for a route. */
+  function build() {
+    while (!work.next().done);
+  }
+  /** The network bit by bit, between frames. */
+  function prepare() {
+    const end = performance.now() + 3;
+    while (performance.now() < end) if (work.next().done) return;
+    setTimeout(prepare, 10);
   }
   function nearest(x, y, z, reach = 14) {
     let best = -1,
@@ -443,6 +458,6 @@ const cityNav = (() => {
     describe,
     levelName,
     length,
-    build: () => graph || build(),
+    prepare,
   };
 })();

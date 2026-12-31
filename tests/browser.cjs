@@ -12,7 +12,7 @@ exports.open = async ({ prepare, ...options } = {}) => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   if (prepare) await page.addInitScript(prepare);
   await page.goto(process.env.URL || "http://localhost:8000/");
-  await page.waitForFunction(() => window.district && document.getElementById("status").hidden, null, { timeout: 60000 });
+  await page.waitForFunction(() => window.district && document.getElementById("status").hidden, null, { timeout: 60000, polling: 100 });
   return { browser, page, errors };
 };
 let failed = 0;

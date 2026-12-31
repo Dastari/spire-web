@@ -34,16 +34,24 @@ const viewpoints = [
 // `state` is the street camera, `me` is the walker it follows.
 const state = { ortho: 0, pitch: -0.55, yaw: 0, dist: 7.5, boom: 7.5 };
 // How close and how far the street camera goes, and the overhead view's closest.
-const NEAR = 5, FAR = 13, CLOSEST = 6.5;
+const NEAR = 2.2, FAR = 10, CLOSEST = 3.5;
+// However tight the corner, the camera comes no closer than this.
+const SNUG = 1.7;
 // Metres a second. Shift runs, everything else walks.
-const WALK = 1.6, RUN = 6.3, MARCH = 1.3, CREEP = 1.05;
+const WALK = 0.975, RUN = 5.6, MARCH = 0.88, CREEP = 0.8;
 // A camera that looks at the walker keeps between 30 and 60 degrees of tilt.
 // Only the walker's own eyes may look level or up.
 const STEEP = -Math.PI / 3, SHALLOW = -Math.PI / 6;
 const tilt = (p) => clamp(p, STEEP, SHALLOW);
 const ownEyes = () => state.dist < 0.7;
 const nod = (p) => (ownEyes() ? clamp(p, -1.35, 1.2) : tilt(p));
-const running = () => keys.has("ShiftLeft") || keys.has("ShiftRight");
+const store = createStore(),
+  { settings } = store,
+  input = createInput(store.bindings);
+state.dist = state.boom = settings.distance;
+// Shift runs. For those who always run, it walks.
+const running = () => !!input.held("run") !== settings.alwaysRun;
+const say = (text) => (get("status").querySelector("p").textContent = text);
 let me = null;
 const LEVELS = [
   [-1.94, "Quay and concourse"],
@@ -55,7 +63,6 @@ const LEVELS = [
 ];
 const districtView = {};
 const touches = new Map();
-const keys = new Set();
 let overhead = true,
   zoom = 1,
   current = 0,
@@ -63,13 +70,15 @@ let overhead = true,
   stickId,
   strafe = 0,
   advance = 0,
+  hurry = false,
   riding = null,
   journey = null,
   drawing = null,
   busy = false,
   following = false, // the overhead view stays with the walker
   level = null, // chosen storey of the overhead view, or null for all of them
-  glide = null; // zoom the overhead view is easing towards
+  glide = null, // zoom the overhead view is easing towards
+  swing = null; // where the street camera is turning by itself
 
 // ------------------------------------------------------------- overhead view
 function viewSize() {
@@ -84,7 +93,6 @@ function groundLevel(x, y) {
   return r < 27.6 ? 0 : r < 45.2 ? -1.94 : r < 66 ? 3.16 : 8.26;
 }
 function fit(settle = true) {
-  get("power").setAttribute("aria-pressed", String(!!districtView.power));
   districtView.ortho = zoom * viewSize();
   const wide = clamp((districtView.ortho - 24) / 56, 0, 1);
   const ground =
@@ -105,19 +113,12 @@ function fit(settle = true) {
   districtView.hero = open > 0 && !districtView.power ? [districtView.x, districtView.y, ground, 2.6 * open] : null;
   districtView.cap = level === null ? undefined : LEVELS[level][0] + 4.4;
 }
-/** Lift the upper storeys off the city, one at a time. */
-function showLevel(by) {
+/** Lift the storeys above one off the city. Null shows all of them. */
+function showLevel(i) {
   if (!overhead) switchCamera();
-  const at = level === null ? LEVELS.length : level;
-  const next = clamp(at + by, 0, LEVELS.length);
-  level = next === LEVELS.length ? null : next;
-  get("level").textContent = level === null ? "All levels" : LEVELS[level][1];
-  get("up").disabled = level === null;
-  get("down").disabled = level === 0;
+  level = i === null || i >= LEVELS.length ? null : Math.max(0, i);
   fit(false);
 }
-get("up").onclick = () => showLevel(1);
-get("down").onclick = () => showLevel(-1);
 function reset() {
   zoom = 1;
   glide = null;
@@ -149,19 +150,18 @@ function pan(dx, dy) {
   districtView.y = 11.55 + y / limit;
 }
 function orbit(dt) {
-  const held = (k) => +keys.has(k);
-  districtView.yaw += dt * 1.42 * (held("ArrowRight") - held("ArrowLeft"));
-  const rate = held("Minus") - held("Equal") + held("ArrowDown") - held("ArrowUp");
+  const { held, look } = input;
+  districtView.yaw += dt * (1.42 * (held("turnRight") - held("turnLeft")) + 2.4 * settings.stick * look.x);
+  const lean = dt * (0.8 * (held("turnUp") - held("turnDown")) - 1.3 * settings.stick * look.y * upright());
+  if (lean) districtView.pitch = tilt(districtView.pitch + lean);
+  const rate = held("further") - held("closer");
   if (rate) magnify(Math.exp(dt * rate));
   const moved = move(dt, districtView.yaw);
   if (moved && !following) {
     // Setting off brings the view down to the walker.
     following = true;
     districtView.power = false;
-    if (level !== null) {
-      level = LEVELS.length - 1;
-      showLevel(1);
-    }
+    level = null;
     if (districtView.ortho > 17) glide = 10 / viewSize();
   }
   if (glide) {
@@ -174,12 +174,9 @@ function orbit(dt) {
     districtView.y += (me.y - districtView.y) * k;
   }
   fit(false);
-  get("needle").style.transform = "rotate(" + -districtView.yaw + "rad)";
 }
 function switchCamera() {
   overhead = !overhead;
-  document.body.classList.toggle("overhead", overhead);
-  get("switch").textContent = overhead ? "Walk streets" : "Overhead view";
   if (overhead) {
     // Rise from the walker instead of from wherever the view was left.
     Object.assign(districtView, { x: me.x, y: me.y, yaw: state.yaw, power: false });
@@ -193,16 +190,8 @@ function switchCamera() {
   }
   touches.clear();
   drag = null;
-  keys.clear();
-  advance = strafe = 0;
 }
-get("switch").onclick = switchCamera;
-get("home").onclick = reset;
-get("power").onclick = () => {
-  if (overhead && districtView.power) {
-    reset();
-    return;
-  }
+function showPower() {
   if (!overhead) switchCamera();
   following = false;
   Object.assign(districtView, {
@@ -214,20 +203,7 @@ get("power").onclick = () => {
   });
   zoom = Math.max(15.5, (13 * innerHeight) / innerWidth) / viewSize();
   fit();
-};
-get("focus").onclick = () => {
-  if (districtView.power) reset();
-  if (districtView.ortho < 18) {
-    reset();
-    return;
-  }
-  following = true;
-  Object.assign(districtView, { x: me.x, y: me.y, pitch: -0.83 });
-  zoom = CLOSEST / viewSize();
-  fit();
-};
-get("plus").onclick = () => magnify(0.76);
-get("minus").onclick = () => magnify(1 / 0.76);
+}
 addEventListener("resize", () => fit());
 canvas.onwheel = (e) => {
   e.preventDefault();
@@ -263,7 +239,6 @@ function jump(i) {
   current = (i + viewpoints.length) % viewpoints.length;
   const v = viewpoints[current];
   if (riding) leaveSeat();
-  get("place").textContent = v.label;
   settle(v.x, v.y, v.z);
   me.yaw = v.yaw;
   Object.assign(state, { yaw: v.yaw, pitch: v.pitch });
@@ -290,9 +265,9 @@ const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 /** Move the walker. Input is relative to whichever camera is in use, and the
  * body turns to face the way it goes. Returns whether the player is steering. */
 function move(dt, yaw) {
-  const on = (k) => +keys.has(k);
-  const forward = on("KeyW") - on("KeyS") + advance,
-    right = on("KeyD") - on("KeyA") + strafe,
+  const { held } = input;
+  const forward = held("forward") - held("back") + advance - input.move.y,
+    right = held("right") - held("left") + strafe + input.move.x,
     push = Math.min(1, Math.hypot(forward, right));
   if (push > 0.05) stopAuto();
   if (riding) ride(dt, push, yaw + Math.atan2(right, forward));
@@ -302,8 +277,8 @@ function move(dt, yaw) {
       heading = me.yaw;
     if (push > 0.05 && !busy && me.release()) {
       heading = yaw + Math.atan2(right, forward);
-      // The touch stick runs when it is pushed to the rim.
-      want = me.crouch ? CREEP : running() || Math.hypot(advance, strafe) > 0.94 ? RUN : me.formal ? MARCH : WALK;
+      // A stick pushed halfway walks slower still.
+      want = (me.crouch ? CREEP : running() || hurry ? RUN : me.formal ? MARCH : WALK) * clamp(push * 1.1, 0.5, 1);
     }
     const grip = me.airborne ? 1.6 : want ? 8 : 11,
       k = 1 - Math.exp(-dt * grip);
@@ -327,7 +302,7 @@ function move(dt, yaw) {
     const rise = me.ground - me.z;
     me.z = Math.abs(rise) > 1.2 || Math.abs(rise) < 0.0005 ? me.ground : me.z + rise * Math.min(1, dt * 15);
   }
-  me.lamp = lampWish ?? (overhead && following);
+  me.lamp = lampWish ?? (overhead && following && settings.lamp);
   me.update(dt);
   if (journey) track();
   offer();
@@ -335,13 +310,25 @@ function move(dt, yaw) {
 }
 /** Scroll or pinch. The camera never comes closer than a few paces. */
 function reachOut(by) {
-  if (!ownEyes()) state.dist = clamp(state.dist * Math.exp(by), NEAR, FAR);
+  if (ownEyes()) return;
+  settings.distance = state.dist = clamp(state.dist * Math.exp(by), NEAR, FAR);
+  store.save(input.save);
 }
 const seat = [0, 0, 0]; // what the camera looks at, a moment behind the walker
 let shoulder = 1.3;
-/** Hang the camera behind and above the walker. Its distance is only ever set
- * by the player: the renderer dissolves whatever would be in the way, so the
- * picture never lurches when a post or a wall passes by. */
+/** How far back the camera can go before a house or a tower stops it. A look
+ * to either side warns of corners, so it draws in before it gets there. */
+function clearance(yaw, pitch) {
+  let far = state.dist;
+  for (const off of [0, -0.14, 0.14, -0.3, 0.3]) {
+    const p = Math.cos(pitch),
+      d = drawing.wall(seat[0], seat[1], seat[2] + shoulder, -Math.sin(yaw + off) * p, -Math.cos(yaw + off) * p, -Math.sin(pitch), state.dist);
+    far = Math.min(far, d + Math.abs(off) * 7);
+  }
+  return Math.max(Math.min(SNUG, state.dist), far);
+}
+/** Hang the camera behind and above the walker. Buildings hold it back. Small
+ * things in the way do not: the renderer dissolves them. */
 function aim(dt) {
   // Coming out of first person the camera swings up to its working angle.
   const wanted = nod(state.pitch);
@@ -357,7 +344,9 @@ function aim(dt) {
   to.forEach((v, i) => {
     seat[i] = !dt || own || riding || far ? v : seat[i] + (v - seat[i]) * (1 - Math.exp(-dt * (i < 2 ? 15 : 9)));
   });
-  state.boom = own ? 0 : !dt || state.boom < 0.7 ? state.dist : state.boom + (state.dist - state.boom) * (1 - Math.exp(-dt * 10));
+  const back = own || riding || !drawing ? state.dist : clearance(yaw, pitch);
+  // In at once, out again without haste.
+  state.boom = own ? 0 : !dt || state.boom < 0.7 ? back : state.boom + (back - state.boom) * (1 - Math.exp(-dt * (back < state.boom ? 16 : 3)));
   state.x = seat[0] - s * p * state.boom + (own ? s * 0.1 : 0);
   state.y = seat[1] - c * p * state.boom + (own ? c * 0.1 : 0);
   state.z = seat[2] + shoulder - Math.sin(pitch) * state.boom;
@@ -371,11 +360,21 @@ function carryLamp() {
   lampWish = !me.lamp;
   sound.event("lamp", { on: lampWish });
 }
+const upright = () => (settings.invert ? -1 : 1);
 function update(dt) {
-  const on = (k) => +keys.has(k);
-  state.yaw += dt * 1.9 * (on("ArrowRight") - on("ArrowLeft"));
-  const by = dt * 1.1 * (on("ArrowUp") - on("ArrowDown"));
-  if (by) state.pitch = nod(state.pitch + by);
+  const { held, look } = input,
+    turn = 1.9 * (held("turnRight") - held("turnLeft")) + 2.7 * settings.stick * look.x,
+    lean = 1.1 * (held("turnUp") - held("turnDown")) - 1.6 * settings.stick * look.y * upright(),
+    away = held("further") - held("closer");
+  if (turn) swing = null;
+  if (swing !== null) {
+    const left = angle(swing - state.yaw);
+    state.yaw += left * Math.min(1, dt * 7);
+    if (Math.abs(left) < 0.01) swing = null;
+  }
+  state.yaw += dt * turn;
+  if (lean) state.pitch = nod(state.pitch + dt * lean);
+  if (away) reachOut(dt * away);
   move(dt, state.yaw);
   aim(dt);
 }
@@ -437,7 +436,7 @@ function board() {
   if (leg?.tram) riding.to = leg.tram[1];
 }
 function leaveSeat() {
-  if (!state.dist) state.dist = riding.dist;
+  if (!state.dist) state.dist = riding.dist || settings.distance;
   riding = null;
   me.seat = false;
   me.finish();
@@ -517,15 +516,18 @@ function offer() {
   }
   offered = action;
   const button = get("prompt"),
-    board_ = get("board");
-  if (button.hidden === !!text) button.hidden = !text;
-  if (text && button.dataset.text !== text) {
-    button.dataset.text = text;
-    button.innerHTML = "<kbd>E</kbd>";
-    button.append(text);
-  }
-  if (board_.hidden === !!note) board_.hidden = !note;
-  if (note && board_.textContent !== note) board_.textContent = note;
+    line = settings.hints && (text || note) ? [input.device, input.label("interact"), text, note].join("|") : "";
+  if (button.dataset.line === line) return;
+  button.dataset.line = line;
+  button.hidden = !line;
+  const part = (tag, words) => {
+    const e = document.createElement(tag);
+    e.textContent = words;
+    return words ? [e] : [];
+  };
+  button.replaceChildren(
+    ...(text && input.device !== "touch" ? [menu.cap("interact")] : []), ...part("span", text), ...part("small", note),
+  );
 }
 get("prompt").onclick = () => offered?.();
 
@@ -564,25 +566,14 @@ function ribbon(legs, from = 0) {
 }
 function startJourney(place) {
   const [name, , x, y, z] = place;
-  closeDirectory();
   if (riding) alight();
   const legs = cityNav.plan(
     { x: me.x, y: me.y, z: me.ground },
     { x, y, z },
   );
   if (!legs) return;
-  journey = { place, name, legs, leg: 0, point: 1, auto: false };
-  get("goal").textContent = name;
-  get("steps").replaceChildren(
-    ...cityNav.describe(legs, name).map((text) => {
-      const li = document.createElement("li");
-      li.textContent = text;
-      return li;
-    }),
-  );
-  get("journey").hidden = false;
-  get("auto").textContent = "Walk me there";
-  drawing?.route(ribbon(legs));
+  journey = { place, name, legs, leg: 0, point: 1, auto: false, steps: cityNav.describe(legs, name) };
+  chalk();
   if (overhead) switchCamera();
   const first = legs.find((l) => l.points);
   if (first && !riding) {
@@ -591,6 +582,8 @@ function startJourney(place) {
     if (ownEyes()) state.pitch = -0.08;
   }
 }
+/** The line on the floor that leads there. */
+const chalk = () => drawing?.route(journey && settings.route ? ribbon(journey.legs) : null);
 const reroute = () => {
   const auto = journey?.auto;
   startJourney(journey.place);
@@ -598,23 +591,17 @@ const reroute = () => {
 };
 function endJourney() {
   journey = null;
-  get("journey").hidden = true;
-  drawing?.route(null);
+  chalk();
 }
 function nextLeg() {
   journey.leg++;
   journey.point = 1;
   if (journey.leg >= journey.legs.length) arrive();
 }
-function arrive() {
-  const { name } = journey;
-  endJourney();
-  get("place").textContent = name;
-}
+const arrive = endJourney;
 function setAuto(on) {
   if (!journey) return;
   journey.auto = on;
-  get("auto").textContent = on ? "Stop" : "Walk me there";
 }
 const stopAuto = () => journey?.auto && setAuto(false);
 function follow(dt) {
@@ -722,7 +709,7 @@ function track() {
     }
   if (journey.point >= leg.points.length) nextLeg();
 }
-get("auto").onclick = () => {
+function walkRoute() {
   if (!journey) return;
   if (overhead) switchCamera();
   // Pick the line up again from wherever the visitor has wandered.
@@ -730,16 +717,14 @@ get("auto").onclick = () => {
     startJourney(journey.place);
     setAuto(true);
   } else setAuto(!journey.auto);
-};
-get("skip").onclick = () => {
-  const [name, , x, y, z] = journey.place;
+}
+function skipRoute() {
+  const [, , x, y, z] = journey.place;
   if (riding) leaveSeat();
   settle(x, y, z);
-  get("place").textContent = name;
   endJourney();
   if (overhead) switchCamera();
-};
-get("cancel").onclick = endJourney;
+}
 
 const ORDER = [
   "Old quarter",
@@ -756,188 +741,95 @@ const ORDER = [
   "High bridges",
   "Stilt Row",
 ];
-function list(filter = "") {
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean),
-    box = get("results");
-  box.replaceChildren();
-  for (const quarter of ORDER) {
-    const seen = {};
-    const found = district.places.filter(
-      ([name, q]) =>
-        q === quarter &&
-        words.every((w) => (name + " " + q).toLowerCase().includes(w)),
-    );
-    if (!found.length) continue;
-    const h = document.createElement("h3");
-    h.textContent = quarter;
-    box.append(h);
-    for (const place of found) {
-      const b = document.createElement("button");
-      seen[place[0]] = (seen[place[0]] || 0) + 1;
-      const twins = found.filter((p) => p[0] === place[0]).length;
-      b.textContent = place[0] + (twins > 1 ? " " + seen[place[0]] : "");
-      b.onclick = () => startJourney([b.textContent, ...place.slice(1)]);
-      box.append(b);
-    }
-  }
-  if (!box.children.length) {
-    const p = document.createElement("p");
-    p.textContent = "Nothing is registered under that name.";
-    box.append(p);
-  }
+/** The register of addresses by quarter, narrowed down by a few words. */
+function places(filter = "") {
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  return ORDER.map((quarter) => {
+    const all = district.places.filter((p) => p[1] === quarter),
+      seen = {};
+    // Doors that share a name are numbered.
+    const named = all.map(([name, ...rest]) => {
+      seen[name] = (seen[name] || 0) + 1;
+      return [name + (all.filter((p) => p[0] === name).length > 1 ? " " + seen[name] : ""), ...rest];
+    });
+    return [quarter, named.filter(([name]) => words.every((w) => (name + " " + quarter).toLowerCase().includes(w)))];
+  }).filter(([, found]) => found.length);
 }
-function openDirectory() {
-  toggleMoves(false);
-  get("directory").hidden = false;
-  keys.clear();
-  list(get("search").value);
-  if (matchMedia("(pointer: fine)").matches) get("search").focus();
-}
-function closeDirectory() {
-  get("directory").hidden = true;
-  get("search").blur();
-}
-get("find").onclick = () =>
-  get("directory").hidden ? openDirectory() : closeDirectory();
-get("closeDirectory").onclick = closeDirectory;
-get("search").oninput = (e) => list(e.target.value);
 
 // ------------------------------------------------------------- input
-function toggle() {
-  get("hud").hidden = !get("hud").hidden;
-  get("show").hidden = !get("hud").hidden;
-  advance = strafe = 0;
+async function fullscreen(on = !document.fullscreenElement) {
+  if (!document.fullscreenEnabled) return;
+  if (!on) return document.exitFullscreen();
+  await document.documentElement.requestFullscreen();
+  // Escape opens the menu here too. Holding it still leaves fullscreen.
+  navigator.keyboard?.lock?.(["Escape"]).catch(() => {});
 }
-async function fullscreen() {
-  if (document.fullscreenElement) await document.exitFullscreen();
-  else await document.documentElement.requestFullscreen();
+const free = () => !riding && !busy;
+const PRESSED = {
+  jump: () => free() && me.jump(),
+  roll: () => free() && me.roll(),
+  crouch: () => (me.crouch = !me.crouch),
+  march: () => (me.formal = !me.formal),
+  interact: () => offered?.(),
+  lamp: () => carryLamp(),
+  auto: () => walkRoute(),
+  view: () => switchCamera(),
+  eyes() {
+    if (!overhead) state.dist = ownEyes() ? settings.distance : 0;
+  },
+  recentre: () => (overhead ? reset() : (swing = me.yaw)),
+  levelUp: () => overhead && showLevel(level === null ? null : level + 1),
+  levelDown: () => overhead && showLevel((level ?? LEVELS.length) - 1),
+  menu: () => menu.toggle(),
+  directory: () => menu.toggle("Directory"),
+  moves: () => menu.toggle("Movements"),
+  mute: () => menu.change({ muted: !settings.muted }),
+  hud: () => document.body.classList.toggle("bare"),
+  fullscreen: () => fullscreen(),
+};
+input.press = (name) => {
+  sound.start();
+  if (me) PRESSED[name]?.();
+};
+input.changed = () => {
+  document.body.dataset.device = input.device;
+  menu.refresh();
+};
+/** Put changed settings to work and keep them. */
+const PICTURE = ["resolution", "fog", "reflections", "detail", "bloom", "light", "grain", "view", "ring"];
+function apply(changes) {
+  const seen = PICTURE.filter((k) => k in changes);
+  if (seen.length) drawing?.set(Object.fromEntries(seen.map((k) => [k, settings[k]])));
+  sound.set({ music: settings.music, effects: settings.effects, muted: settings.muted });
+  input.deadzone = settings.deadzone;
+  if ("distance" in changes && !ownEyes()) state.dist = settings.distance;
+  if ("route" in changes) chalk();
+  get("rate").hidden = !settings.rate;
+  store.save(input.save);
 }
-if (!document.fullscreenEnabled) get("full").hidden = true;
-get("full").onclick = fullscreen;
-get("prev").onclick = () => jump(current - 1);
-get("next").onclick = () => jump(current + 1);
-get("show").onclick = get("hide").onclick = toggle;
-function listMoves() {
-  const box = get("gestures");
-  const button = (label, run, note) => {
-    const b = document.createElement("button");
-    b.textContent = label;
-    if (note) {
-      const k = document.createElement("kbd");
-      k.textContent = note;
-      b.append(k);
-    }
-    b.onclick = run;
-    return b;
-  };
-  const group = (title, buttons) => {
-    const h = document.createElement("h3");
-    h.textContent = title;
-    box.append(h, ...buttons);
-  };
-  const flip = (name) => () => {
-    me[name] = !me[name];
-    refreshMoves();
-  };
-  group("Getting about", [
-    button("Crouch", flip("crouch"), "X"),
-    button("March", flip("formal"), "Z"),
-    button("Carry a lamp", carryLamp, "L"),
-    button("Jump", me.jump, "Space"),
-    button("Roll", me.roll, "Q"),
-  ]);
-  for (const [title, moves] of Object.entries(MOVES))
-    group(
-      title,
-      Object.entries(moves).map(([label, steps]) => {
-        const b = button(label, () => {
-          stopAuto();
-          if (!riding) me.play(steps);
-        });
-        b.dataset.clips = steps.join();
-        return b;
-      }),
-    );
-}
-function refreshMoves() {
-  if (get("moves").hidden) return;
-  const on = [me.crouch, me.formal, me.lamp];
-  get("gestures")
-    .querySelectorAll("button")
-    .forEach((b, i) => {
-      const lit = i < 3 ? on[i] : !!me.playing && b.dataset.clips?.split(",").includes(me.playing);
-      if ((b.getAttribute("aria-pressed") === "true") !== lit) b.setAttribute("aria-pressed", String(lit));
-    });
-}
-function toggleMoves(show = get("moves").hidden) {
-  closeDirectory();
-  get("moves").hidden = !show;
-}
-get("gesture").onclick = () => toggleMoves();
-get("closeMoves").onclick = () => toggleMoves(false);
-// A pressed button must not catch the next tap of the space bar.
+get("open").onclick = () => menu.open();
 addEventListener("click", (e) => {
   const button = e.target.closest?.("button");
   if (!button) return;
-  button.blur();
+  // A pressed button must not catch the next tap of the space bar.
+  if (!button.closest("#drawer")) button.blur();
   sound.event("ui");
 });
-addEventListener("keydown", (e) => {
-  if (e.code === "Escape") {
-    closeDirectory();
-    toggleMoves(false);
-    get("volume").hidden = true;
-  }
-  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
-  if (e.target.closest?.("input")) return;
-  keys.add(e.code);
-  if (e.code === "KeyP") get("power").click();
-  if (e.code === "KeyH") toggle();
-  if (e.code === "KeyG") {
-    e.preventDefault();
-    get("find").click();
-  }
-  if (e.code === "KeyE") offered?.();
-  if (e.code === "Space") {
-    e.preventDefault();
-    if (!riding && !busy) me.jump();
-  }
-  if (e.code === "KeyQ" && !riding && !busy) me.roll();
-  if (e.code === "KeyX") me.crouch = !me.crouch;
-  if (e.code === "KeyZ") me.formal = !me.formal;
-  if (e.code === "KeyL") carryLamp();
-  if (e.code === "KeyM") hush({ muted: !sound.levels.muted });
-  if (e.code === "KeyT") toggleMoves();
-  if (e.code === "KeyV" && !overhead) state.dist = state.dist < 0.7 ? 7.5 : 0;
-  if (e.code === "PageUp" || e.code === "PageDown") {
-    e.preventDefault();
-    showLevel(e.code === "PageUp" ? 1 : -1);
-  }
-  if (e.code === "KeyF" && document.fullscreenEnabled) fullscreen();
-  if (e.code === "KeyR") overhead ? reset() : jump(current);
-  if (e.code === "KeyC") {
-    e.preventDefault();
-    switchCamera();
-  }
-  if (/^Digit[1-9]$/.test(e.code)) {
-    if (overhead) switchCamera();
-    jump(+e.code.at(-1) - 1);
-  }
-});
-addEventListener("keyup", (e) => keys.delete(e.code));
 addEventListener("blur", () => {
-  keys.clear();
   touches.clear();
   advance = strafe = 0;
   drag = null;
 });
 // Hold any mouse button and drag to orbit. Shift or the middle button pans the
 // overhead view. Two fingers zoom.
+let still = true; // no drag yet, so it may be a click
 canvas.onpointerdown = (e) => {
-  if (!get("directory").hidden) closeDirectory();
+  if (e.pointerType === "touch") input.touch();
+  swing = null;
   if (e.button === 1) e.preventDefault();
   touches.set(e.pointerId, e);
   drag = e;
+  still = true;
   canvas.setPointerCapture(e.pointerId);
   if (e.pointerType === "mouse") canvas.classList.add("held");
 };
@@ -947,6 +839,7 @@ canvas.onpointermove = (e) => {
   touches.set(e.pointerId, e);
   const dx = e.clientX - old.clientX,
     dy = e.clientY - old.clientY;
+  if (Math.hypot(e.clientX - drag?.clientX, e.clientY - drag?.clientY) > 5) still = false;
   if (touches.size > 1) {
     const p = [...touches.values()].find((t) => t.pointerId !== e.pointerId);
     const len = (t) =>
@@ -959,27 +852,30 @@ canvas.onpointermove = (e) => {
     return;
   }
   if (overhead) {
-    const walking = ["KeyW", "KeyA", "KeyS", "KeyD"].some((k) => keys.has(k));
+    const walking = ["forward", "back", "left", "right"].some(input.held);
     if ((e.shiftKey && !walking) || e.buttons & 4) {
       following = false;
       pan(dx, dy);
     } else {
-      districtView.yaw += dx * 0.006;
-      districtView.pitch = tilt(districtView.pitch - dy * 0.004);
+      districtView.yaw += dx * 0.006 * settings.mouse;
+      districtView.pitch = tilt(districtView.pitch - dy * 0.004 * settings.mouse * upright());
     }
     return;
   }
-  const rate = 2.5 / Math.max(480, innerHeight);
+  const rate = (2.5 * settings.mouse) / Math.max(480, innerHeight);
   state.yaw += dx * rate;
-  state.pitch = nod(state.pitch - dy * rate);
+  state.pitch = nod(state.pitch - dy * rate * upright());
 };
 canvas.onlostpointercapture = (e) => {
   touches.delete(e.pointerId);
   drag = null;
   canvas.classList.remove("held");
+  // A click beside the drawer shuts it. A drag only turns the view.
+  if (still) menu.close();
 };
 const stick = get("stick");
 stick.onpointerdown = (e) => {
+  input.touch();
   stickId = e.pointerId;
   stick.setPointerCapture(stickId);
   stick.onpointermove(e);
@@ -990,6 +886,8 @@ stick.onpointermove = (e) => {
     x = e.clientX - rect.x - 48,
     y = e.clientY - rect.y - 48;
   const r = Math.max(32, Math.hypot(x, y));
+  // Pulled well past its rim it runs.
+  hurry = r > 74;
   strafe = x / r;
   advance = -y / r;
   stick.firstElementChild.style.transform =
@@ -997,6 +895,7 @@ stick.onpointermove = (e) => {
 };
 stick.onlostpointercapture = () => {
   stickId = null;
+  hurry = false;
   advance = strafe = 0;
   stick.firstElementChild.style.transform = "";
 };
@@ -1058,38 +957,36 @@ function heard(name) {
   if (overhead && districtView.ortho > 32) return;
   cityNav.stand(me.x, me.y, me.ground, 0.3);
   sound.event(name, { surface: cityNav.ground(), speed: me.speed, wet: me.ground < 2.5 });
+  if (settings.rumble && name === "land") input.rumble(0.35, 0.5, 110);
 }
 // Browsers only allow sound after a first touch or key.
 for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => sound.start(), { capture: true });
-const SOUND = "lowtown-sound";
-function hush(change) {
-  sound.set(change);
-  const { music, effects, muted } = sound.levels;
-  get("music").value = music;
-  get("effects").value = effects;
-  get("mute").textContent = muted ? "Sound off" : "Sound on";
-  get("mute").setAttribute("aria-pressed", String(!muted));
-  get("noise").classList.toggle("off", muted);
-  try {
-    localStorage.setItem(SOUND, JSON.stringify({ music, effects, muted }));
-  } catch {
-    // Private windows may refuse. The setting then lasts for this visit.
-  }
-}
-{
-  let saved = {};
-  try {
-    saved = JSON.parse(localStorage.getItem(SOUND)) || {};
-  } catch {}
-  hush(saved);
-}
-get("mute").onclick = () => hush({ muted: !sound.levels.muted });
-get("music").oninput = get("effects").oninput = (e) => hush({ [e.target.id]: +e.target.value, muted: false });
-get("noise").onclick = () => {
-  const box = get("volume");
-  box.hidden = !box.hidden;
-};
-get("closeVolume").onclick = () => (get("volume").hidden = true);
+
+// ------------------------------------------------------------- menu
+const menu = createMenu({
+  settings, input, apply,
+  game: {
+    levels: LEVELS, viewpoints, places, jump, fullscreen, showLevel,
+    journey: () => journey,
+    auto: walkRoute, skip: skipRoute, forget: endJourney, go: startJourney,
+    overhead: () => overhead,
+    look: (up) => up !== overhead && switchCamera(),
+    level: () => level,
+    power: showPower,
+    overview() {
+      if (!overhead) switchCamera();
+      reset();
+    },
+    me: () => me,
+    lamp: (on) => on !== me.lamp && carryLamp(),
+    play(steps) {
+      stopAuto();
+      if (!riding) me.play(steps);
+    },
+  },
+});
+if (matchMedia("(pointer: coarse)").matches) input.touch();
+input.changed();
 
 // ------------------------------------------------------------- the loop
 /** Turns of the three hands for the visitor's own time of day. */
@@ -1101,18 +998,26 @@ function clockHands() {
     tick = Math.floor(s) + 1 - Math.exp(-(s % 1) * 11) * Math.cos((s % 1) * 34);
   return [((d.getHours() % 12) + m / 60) / 12, m / 60, (tick - 1) / 60];
 }
-createRenderer(canvas, (text) => (get("status").textContent = text))
-  .then((draw) => {
+createRenderer(canvas)
+  .then(async (draw) => {
     drawing = draw;
     me = createWalker(draw.rig, (x, y, z) => cityNav.stand(x, y, z, 0.6));
     me.heard = heard;
     draw.standing = (x, y, z) => cityNav.stand(x, y, z, 0.7) !== null;
-    listMoves();
+    apply(settings);
     reset();
+    switchCamera();
     jump(0);
-    following = false;
-    let last = performance.now();
+    let last = performance.now(),
+      counted = [last, 0];
     function frame(now) {
+      requestAnimationFrame(frame);
+      show(now);
+    }
+    function show(now) {
+      const least = settings.cap ? 1000 / settings.cap : 0;
+      if (now - last < least - 3) return;
+      input.poll();
       const delta = clamp((now - last) / 1000, 0.001, 0.1);
       if (overhead) orbit(delta);
       else update(delta);
@@ -1122,21 +1027,40 @@ createRenderer(canvas, (text) => (get("status").textContent = text))
       v.lifts = [0, 1, 2, 3].map((i) => cityNav.lift(i, t));
       v.hands = clockHands();
       v.figure = me.pose(!overhead && state.boom < 0.75);
+      if (v.figure) {
+        v.figure.ground = cityNav.stand;
+        v.figure.windTime = t;
+      }
       if (v.figure) v.figure.ring = riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
       draw(v, t);
-      draw.pace(now - last);
+      draw.pace(now - last, Math.max(16.7, least));
       listen(delta, v, t);
-      refreshMoves();
       last = now;
-      requestAnimationFrame(frame);
+      counted[1]++;
+      if (now - counted[0] > 500) {
+        const rate = Math.round((counted[1] * 1000) / (now - counted[0]));
+        if (settings.rate) get("rate").textContent = `${rate} fps  ${Math.round(draw.info().quality * 100)}%`;
+        counted = [now, 0];
+        menu.tick();
+      }
+      menu.frame();
     }
+    // Drivers finish their programs when they are first used. That happens
+    // behind the title, so the first steps do not stutter.
+    for (let k = 0; k < 8; k++) {
+      show(last + 16);
+      await draw.finished();
+    }
+    last = performance.now();
+    counted = [last, 0];
     frame(last);
     get("status").hidden = true;
     get("hud").hidden = false;
+    get("fade").classList.remove("dark");
     draw.whole = draw.enrich().catch((e) => console.error(e));
-    setTimeout(() => cityNav.build(), 400);
+    setTimeout(cityNav.prepare, 400);
   })
   .catch((e) => {
     console.error(e);
-    get("status").textContent = e.message;
+    say(e.message);
   });

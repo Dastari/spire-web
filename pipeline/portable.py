@@ -16,6 +16,7 @@ def text(name):
 
 
 district = dict(plan["district"], **{k: text(n) for k, n in plan["files"].items()})
+district["score"] = text("register.mp3")
 surfaces = [[props, text(name)] for props, name in plan["surfaces"]]
 order = re.search(r"scripts = (\[.*?\])", (site / "js/boot.js").read_text(encoding="utf8"))
 code = "".join(
@@ -29,12 +30,18 @@ data = (
     + json.dumps(district, separators=(",", ":"))
     + ";\n</script>\n"
 )
-html = re.sub(r'<script src="js/boot.js"></script>', lambda _: data + code, html)
-html = re.sub(
-    r'<link rel="stylesheet" href="style.css"\s*/?>',
-    lambda _: "<style>\n" + (site / "style.css").read_text(encoding="utf8") + "</style>",
-    html,
+style = re.sub(
+    r'url\("(fonts/[^"]+)"\)',
+    lambda m: "url(data:font/woff2;base64," + base64.b64encode((site / m[1]).read_bytes()).decode() + ")",
+    (site / "style.css").read_text(encoding="utf8"),
 )
+for pattern, inline in [
+    (r'<script src="js/boot.js"></script>', data + code),
+    (r'<link rel="preload"[^>]*>\s*', ""),
+    (r'<link rel="stylesheet" href="style.css"\s*/?>', "<style>\n" + style + "</style>"),
+]:
+    html, found = re.subn(pattern, lambda _: inline, html)
+    assert found, "index.html has changed: " + pattern
 target = root / "build/Lowtown.html"
 target.parent.mkdir(exist_ok=True)
 target.write_text(html, encoding="utf8")
