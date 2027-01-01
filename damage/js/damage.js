@@ -249,6 +249,7 @@ class Damage {
    * broken crate, dust, sparks and a ring on the water for a moment. `reset` takes it all back. from: somewhere above a floor. */
   rehearse(from) {
     this.rehearsing = true;
+    this.relight.rehearse();
     const down = [0, 0, -1], hit = this.city.trace(from, down, 30);
     if (hit) {
       Object.assign(hit, material(this.city, hit.face, hit.normal, hit.s, hit.t));
@@ -271,7 +272,7 @@ class Damage {
   /** A lamp has just gone out: the haze in the air is taken anew. */
   clears() { return this.lamps.forget > 0; }
   stirred() { return this.awake > 0; }
-  marks(mirror, polished) { this.marksOf.draw(mirror, polished); }
+  marks(mirror, polished) { this.marksOf.draw(mirror, polished, this.rehearsing); }
   things(simple, mirror, polished) { this.look.draw(simple ? "lite" : "full", mirror, polished); }
   shadows() { this.look.draw("depth"); }
   /** What moves near a lamp throws a new shadow: one side of a lamp's picture a frame is taken again. */

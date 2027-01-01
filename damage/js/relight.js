@@ -188,18 +188,49 @@ class Relight {
   async start(shaders) {
     const { gl } = this, plain = "void main(){}", text = "precision highp sampler2D;\n";
     [this.cast, this.old, this.lamp, this.fresh, this.airs] = await Promise.all([shaders.make(reCast, plain), shaders.make(reSpread, text + reOld), shaders.make(reSpread, text + reLamp), shaders.make(reSpread, text + reNew), shaders.make(screenful, text + reAir)]);
-    const flat = (format) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, format, SHEET, SHEET); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST); return t; };
-    this.make = () => {
+    const flat = (format, size) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, format, size, size); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST); return t; };
+    this.make = (size = SHEET, cube = CUBE) => {
       if (this.sheets) return;
-      this.sheets = [flat(gl.RGBA16F), flat(gl.RGBA16F), flat(gl.RGBA16F), flat(gl.RGBA16F)]; // light, way, add, ways
+      this.sheets = [0, 1, 2, 3].map(() => flat(gl.RGBA16F, size)); // light, way, add, ways
       this.frames = [0, 1, 2].map(() => gl.createFramebuffer());
       for (const i of [0, 1]) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.frames[i]); for (const k of [0, 1]) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, this.sheets[i * 2 + k], 0); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); }
-      this.cube = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.cube); gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, gl.DEPTH_COMPONENT24, CUBE, CUBE);
+      this.cube = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.cube); gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, gl.DEPTH_COMPONENT24, cube, cube);
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_CUBE_MAP, k, v);
       this.dark = gl.createFramebuffer();
       this.list = gl.createVertexArray(); this.rows = gl.createBuffer(); gl.bindVertexArray(this.list); gl.bindBuffer(gl.ARRAY_BUFFER, this.rows); gl.enableVertexAttribArray(0); gl.vertexAttribIPointer(0, 2, gl.INT, 0, 0); gl.vertexAttribDivisor(0, 1); gl.bindVertexArray(null);
-      this.level = flat(gl.RGBA16F);
+      this.level = flat(gl.RGBA16F, Math.max(size, 128));
     };
+  }
+  /** Many drivers finish a program only when it first draws, and five of them would hold up the picture when the
+   * first lamp is shot. So each draws once behind the title, into small sheets that are thrown away again. What
+   * belongs to the city is touched in a single point, and that one keeps its value: the lamp has no light. */
+  rehearse() {
+    if (!this.cast || this.sheets) return;
+    const { gl, lent } = this, l = this.lamps[0], lamp = { ...l, hue: [0, 0, 0] }, [w, h] = lent.atlas;
+    this.make(16, 16); this.reach = 1;
+    const size = (u, w, h) => { gl.uniform2f(u.whole, w, h); gl.uniform1f(u.units, this.city.units); };
+    const target = (i) => { gl.bindFramebuffer(gl.FRAMEBUFFER, this.frames[i]); gl.viewport(0, 0, 16, 16); };
+    gl.disable(gl.SCISSOR_TEST); gl.colorMask(true, true, true, true);
+    gl.bindVertexArray(this.list); gl.bindBuffer(gl.ARRAY_BUFFER, this.rows); gl.bufferData(gl.ARRAY_BUFFER, new Int32Array([0, 0]), gl.STREAM_DRAW);
+    const one = () => { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); gl.bindVertexArray(this.list); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1); };
+    let u = this.old.use(); target(0); size(u, 16, 16); gl.disable(gl.BLEND); gl.uniform1i(u.back, 0); gl.uniform1i(u.flat_, lent.fine() ? 0 : 1);
+    this.bind(0, u.lightmap, lent.lightmap); this.bind(1, u.heading, lent.heading); one();
+    this.shadow(l.at, null, 16);
+    u = this.lamp.use(); target(1); size(u, 16, 16); gl.uniform1i(u.back, 0); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.uniform4f(u.lamp, ...l.at, l.reach); gl.uniform3f(u.hue, 0, 0, 0); gl.uniform3f(u.from, ...l.at); this.boxes(u, []); this.bind(0, u.seen, this.cube, gl.TEXTURE_CUBE_MAP); one();
+    gl.disable(gl.BLEND);
+    u = this.fresh.use(); gl.uniform1i(u.back, 1); gl.uniform3f(u.hue, 1, 1, 1); gl.uniform2f(u.bounce, ...BOUNCE); this.boxes(u, []);
+    this.bind(0, u.light, this.sheets[0]); this.bind(1, u.way, this.sheets[1]); this.bind(2, u.add, this.sheets[2]); this.bind(3, u.ways, this.sheets[3]); this.bind(4, u.fluence, lent.fluence, gl.TEXTURE_3D);
+    // The last point of the sheet. The face that is drawn does not reach it.
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(w - 1, h - 1, 1, 1);
+    for (const turns of lent.fine() ? [0, 1] : [0]) { gl.uniform1i(u.turns, turns); size(u, w, h); gl.bindFramebuffer(gl.FRAMEBUFFER, this.frames[2]); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, turns ? lent.heading : lent.lightmap, 0); gl.drawBuffers([gl.COLOR_ATTACHMENT0]); gl.viewport(0, 0, w, h); one(); }
+    gl.disable(gl.SCISSOR_TEST);
+    this.thin(lamp, l.at);
+    for (const t of [...this.sheets, this.cube, this.level, this.kept]) gl.deleteTexture(t);
+    for (const f of [...this.frames, this.dark]) gl.deleteFramebuffer(f);
+    gl.deleteVertexArray(this.list); gl.deleteBuffer(this.rows);
+    this.sheets = this.kept = this.box = null;
+    gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
   /** The faces some light can fall on, each with a place in the sheet. Several lists if one sheet is too small. */
   faces(lamps, near = null, own = null) {
@@ -236,10 +267,10 @@ class Relight {
   }
   bind(i, l, t, kind = this.gl.TEXTURE_2D) { const { gl } = this; if (!l) return; gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(kind, t); gl.uniform1i(l, i); }
   /** What can be seen from one spot, on the sides that are asked for. */
-  shadow(at, only = null) {
+  shadow(at, only = null, side = CUBE) {
     const { gl, lent } = this, u = this.cast.use(), a = (REL_FAR + REL_NEAR) / (REL_FAR - REL_NEAR), b = (-2 * REL_FAR * REL_NEAR) / (REL_FAR - REL_NEAR);
     gl.uniform1i(u.faces, 5); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, lent.sheet);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.dark); gl.viewport(0, 0, CUBE, CUBE); gl.bindVertexArray(lent.index); gl.uniform1f(u.units, this.city.units);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.dark); gl.viewport(0, 0, side, side); gl.bindVertexArray(lent.index); gl.uniform1f(u.units, this.city.units);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.clearDepth(1);
     CUBE_SIDES.forEach(([z, x, y], i) => {
       if (only && !only(z)) return;

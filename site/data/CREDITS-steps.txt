@@ -1,0 +1,71 @@
+Lowtown | Bare footstep recordings
+
+Every recording is dedicated to the public domain under CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The only derived file is steps-bare.mp3: 32 slots of half a second, numbered
+from zero. All takes were trimmed, filtered, noise reduced, level matched,
+faded and converted to mono; some were also softened at the sharpest peaks.
+The source files are Freesound's public MP3 previews. Each take below: slot,
+then its start in the original -> start in steps-bare.mp3, in seconds.
+
+00-07  Stone and concrete
+
+concrete_01a_barefeet_walk.wav
+sturmankin | CC0 1.0
+https://freesound.org/people/sturmankin/sounds/272247/
+272247_4181170-hq.mp3
+slot 00: 30.690 -> 0.000; slot 02: 3.960 -> 1.000; slot 04: 8.209 -> 2.000; slot 06: 15.240 -> 3.000
+
+paving_01a_barefeet_walk.wav
+sturmankin | CC0 1.0
+https://freesound.org/people/sturmankin/sounds/273065/
+273065_4181170-hq.mp3
+slot 01: 7.576 -> 0.500; slot 03: 8.429 -> 1.500; slot 05: 15.740 -> 2.500; slot 07: 22.100 -> 3.500
+
+08-15  Wood
+
+wood_01a_barefeet_walk.wav
+sturmankin | CC0 1.0
+https://freesound.org/people/sturmankin/sounds/273360/
+273360_4181170-hq.mp3
+slot 08: 33.430 -> 4.000; slot 09: 10.209 -> 4.500; slot 10: 19.460 -> 5.000; slot 11: 24.189 -> 5.500
+slot 12: 26.850 -> 6.000; slot 13: 36.040 -> 6.500; slot 14: 37.019 -> 7.000; slot 15: 42.475 -> 7.500
+
+16-23  Metal
+
+No public domain recording of a bare foot on metal was found. Each slot is a
+bare step from a tiled and lino floor, with the quiet ring of a hit on metal
+(rubber and fingertips, not a foot) laid under it.
+
+Bare Feet Tiles Lino Floor Slapping Padding.WAV
+Breezy2000uk | CC0 1.0
+https://freesound.org/people/Breezy2000uk/sounds/608369/
+608369_2626411-hq.mp3
+slot 16: 14.670 -> 8.000; slot 17: 15.930 -> 8.500; slot 18: 17.750 -> 9.000; slot 19: 61.369 -> 9.500
+slot 20: 23.650 -> 10.000; slot 21: 26.808 -> 10.500; slot 22: 55.100 -> 11.000; slot 23: 11.490 -> 11.500
+
+Game Character Footsteps On Metal (the ring only)
+IENBA | CC0 1.0
+https://freesound.org/people/IENBA/sounds/698698/
+698698_9616576-hq.mp3
+slot 16: 10.010 -> 8.000; slot 17: 10.730 -> 8.500; slot 18: 11.800 -> 9.000; slot 19: 12.900 -> 9.500
+slot 20: 13.570 -> 10.000; slot 21: 14.720 -> 10.500; slot 22: 15.790 -> 11.000; slot 23: 16.870 -> 11.500
+
+24-31  Wet floor
+
+Footsteps, barefoot on wet tile.wav
+SpliceSound | CC0 1.0
+https://freesound.org/people/SpliceSound/sounds/338106/
+338106_1480854-hq.mp3
+slot 24: 2.554 -> 12.000; slot 25: 4.390 -> 12.500; slot 26: 5.570 -> 13.000; slot 27: 8.167 -> 13.500
+slot 28: 9.090 -> 14.000; slot 29: 10.207 -> 14.500; slot 30: 10.770 -> 15.000; slot 31: 7.427 -> 15.500
+
+The boots (steps.mp3)
+
+The boot steps are by Vrymaa, alec_mackay and SpliceSound on Freesound, CC0.
+Their full entries are in CREDITS.txt.
+https://freesound.org/people/Vrymaa/sounds/753290/
+https://freesound.org/people/Vrymaa/sounds/753292/
+https://freesound.org/people/alec_mackay/sounds/463666/
+https://freesound.org/people/SpliceSound/sounds/338106/

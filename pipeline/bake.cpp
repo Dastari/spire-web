@@ -271,6 +271,31 @@ extern "C" void volume(int count, Face *faces, int nl, Lamp *lights, int *size,
 
 // Coincident faces flicker as the camera moves. Probe each face along its own
 // normal and list neighbours that lie in the same plane and face the same way.
+// The first faces along each ray, nearest first. A ray is a point and the whole way to go.
+extern "C" void cast(int count, Face *faces, int n, float *rays, int most,
+                     int *ids, float *far) {
+  World world(count, faces);
+#pragma omp parallel for schedule(dynamic, 512)
+  for (int i = 0; i < n; i++) {
+    float *r = rays + 6 * i, from = 0;
+    int *id = ids + i * most;
+    Ray ray;
+    for (int k = 0, tries = 0; k < most && tries < 60; tries++) {
+      ray.start({r[0], r[1], r[2]}, {r[3], r[4], r[5]}, 1);
+      ray.hit.ray.tnear = from;
+      rtcIntersect1(world.scene, &ray.ctx, &ray.hit);
+      if (ray.hit.hit.geomID == RTC_INVALID_GEOMETRY_ID)
+        break;
+      from = ray.hit.ray.tfar;
+      if (int f = ray.hit.hit.primID / 2; !k || id[k - 1] != f) {
+        id[k] = f;
+        far[i * most + k++] = from;
+      }
+      from += 2e-5f;
+    }
+  }
+}
+
 extern "C" int coplanar(int count, Face *faces, float gap, int *pairs,
                         int limit) {
   World world(count, faces);

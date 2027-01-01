@@ -34,8 +34,9 @@ def shop_label(x, seed):
     return label
 
 
-def dwelling(k, w, d, floors, ground=FLOOR, shop=False, door_on=True, roof=True, ends="lr"):
-    """A narrow house. Its street front faces -Y and its floor is at zero."""
+def dwelling(k, w, d, floors, ground=FLOOR, shop=False, door_on=True, roof=True, ends="lr", juts=True):
+    """A narrow house. Its street front faces -Y and its floor is at zero.
+    Without `juts` nothing stands out over the street, where a stair climbs past."""
     paint_, cover, look = LOOKS[k * 5 % len(LOOKS)]
     code = look + WALL[cover] + FLATS
     dice = Random(k * 7919 + 13)
@@ -87,7 +88,9 @@ def dwelling(k, w, d, floors, ground=FLOOR, shop=False, door_on=True, roof=True,
     if floors > 1:
         what = dice.randrange(5)
         bx = -side * w * 0.17
-        if what == 0:
+        if not juts:
+            pass
+        elif what == 0:
             tall = min(floors - 1, 1 + dice.randrange(3)) * FLOOR
             box(bx, -0.38, ground + 0.18, 1.7, 0.76, tall - 0.36, dice.choice([oak, "5b4a3e", "6f6a5f"]), "timber", skip="b")
             glazing(bx, -0.766, ground + 0.5, 1.5, tall - 0.95, 2, max(1, round(tall / FLOOR)), CASEMENT + WALL["tin"] + FLATS, "59605c")
@@ -273,7 +276,9 @@ def warrens():
                 house(j, SKYWAY, 0, 1, "Warren Arcade", ground=4.66, shop=j % 4 != 2 and not stair_here, door_on=not stair_here, roof=False)
             with group(0, 0, SKYWAY, a):
                 start = len(faces)
-                box(0, 37.1, 4.38, 0.34, KERB1 - KERB0, 0.3, "4f4a44", "iron", skip="t")
+                # Where a stair comes up, the girder ends at the edge of its opening.
+                inner = SPLIT if any(x + 0.3 * GOING < a < x + 1.1 * GOING for x in LOW_FOOT) else KERB0
+                box(0, (inner + KERB1) / 2, 4.38, 0.34, KERB1 - inner, 0.3, "4f4a44", "iron", skip="t")
                 if j % 2 == 0:
                     cylinder(0, 37.5, 3.3, 0.02, 1.1, iron, n=6)
                     lathe(0, 37.5, 3.02, [(0.05, 0.3), (0.3, 0.14), (0.31, 0.1)], green, "tin", n=14)
@@ -294,7 +299,8 @@ def warrens():
                 if not lift:
                     house(j, CROWN, 1, tall, "Crown Row", shop=j % 5 == 2, roof=not covered)
                 opening = any(x + 0.4 * GOING < a < x + GOING for x in LOW_FOOT)
-                house(j, CROWN, 0, other, "Crown Row", shop=j % 4 == 1 and not stairs, door_on=not stairs and not opening, roof=not covered)
+                house(j, CROWN, 0, other, "Crown Row", shop=j % 4 == 1 and not stairs, door_on=not stairs and not opening, roof=not covered,
+                      juts=not any(x - PLOT / 2 < a < x + 2 * GOING + LAND + PLOT / 2 for x in TOP_FOOT))
                 if not covered and min(tall, other) >= 3 and not stairs:
                     # Rooms that span the street from house to house.
                     start = len(faces)
@@ -472,7 +478,7 @@ def rookery():
                 seed_ = 300 + round(level) * 7 + round(x * 3) * 5 + i
                 with group(0, 0, level, a):
                     with group(0, 10.86, 0):
-                        dwelling(seed_, 3.66, 3.1, floors, ground, shop=i in (1, 3) and level != HIGH, roof=level == HIGH)
+                        dwelling(seed_, 3.66, 3.1, floors, ground, shop=i in (1, 3) and level != HIGH, roof=level == HIGH, juts=level != CROWN)
                         n += 1
                         address(f"{n} {['Rookery Low', 'The Rookery', 'Rookery Top'][[SKYWAY, CROWN, HIGH].index(level)]}", "The Rookery", 0, -1.1)
                         box(0, 1.5, -0.4, 3.8, 3.3, 0.4, iron, "iron", skip="t")

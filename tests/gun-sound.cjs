@@ -62,9 +62,9 @@ const tap = () => {
   check("the magazine is heard out, fetched and in", ["release", "magout", "grab", "magin"].every((n) => heard.includes(n)), heard.join());
   check("quieter than a shot, louder than nothing", change.peak < burst.peak - 6 && change.peak > quiet.peak, `${change.peak.toFixed(1)} dB`);
   const over = async (ms) => (await wait(ms), page.waitForFunction(() => !arms.gun.gun.clip, null, { timeout: 40000 })); // the movement has ended
-  await page.keyboard.press("2");
+  await page.keyboard.press("b");
   await over(900);
-  await page.keyboard.press("3");
+  await page.keyboard.press("t");
   await over(1800);
   heard = await names();
   check("selector and stock", heard.includes("selector") && heard.filter((n) => n === "stock").length === 2, heard.join());

@@ -28,8 +28,9 @@ A push to `main` that touches `site/` publishes the page through GitHub Pages.
 
 ## Controls
 
-The picture carries nothing but a menu icon. Near a lift or a tram a line says
-what E does. That can be turned off under Gameplay.
+The picture carries nothing but the key for the menu, and with the gun in her hand
+its rounds and two more keys. Near a lift or a tram a line says what E does. Under
+Gameplay *On-screen hints* turns these off.
 
 | | Keys and mouse | Controller |
 | --- | --- | --- |
@@ -42,12 +43,16 @@ what E does. That can be turned off under Gameplay.
 | Draw the gun, put it away | 1 | Y |
 | Raise and steer it, fire | hold the right button, then the left. Or Enter for both | LT, RT |
 | Change the magazine, fill the empty ones from the box, stop filling | R | X |
-| Safe, single or automatic, stock, one hand or two, look at it | 2, 3, 4, 5 | |
+| Single shots or automatic | B | up |
+| Open the stock, which takes both hands, or fold it | T | left |
+| The wheel: all of that, look at it, put it away | hold Tab, point, let go | hold RB, right stick |
+| Look at it | Y | |
 | Look where she looks | L | |
 | Overhead view, first person | C, V | down, R3 |
 | Free camera, and back | N | *Developer*, *Views*, or bind a button |
 | Menu, character | Esc, I | Menu, View |
-| Directory, poses | G, T | *Menu*, up |
+| Directory, poses | G, P | *Menu*, up without the gun |
+| Record ten seconds of how it runs | O | |
 
 A click captures the mouse. Esc, the menu and her own screen give it back, and
 *Capture the mouse* under Gameplay turns this off.
@@ -69,6 +74,7 @@ including the tram. Settings are kept in the browser's local storage.
 | Poses | Every movement she has, and her stances |
 | Rig | Her bones, or those the clips move, drawn over the picture. Feet on the floor, head follows the view and hands on the gun, each on or off |
 | Views | The whole district, one storey at a time, the free camera, and others |
+| Performance | *Record 10 seconds*, or O while playing. Then how long every frame took, and *Save* or *Copy summary* |
 | Components | The interface kit |
 | Ammunition | *Physicalised ammo* swaps between the two ways below. *Refill* |
 | City | *Mend what is broken* |
@@ -82,7 +88,10 @@ Glasshouse, in that order. It waits 8 seconds and runs for 10. Every floor is
 level. Stairs and lifts join the storeys, and there are no ramps.
 `pipeline/survey.py` walks the whole network before each bake and stops the build
 if any address cannot be reached on foot, if anything stands in the way of the
-tram, or if a stretch of its line has no rails.
+tram, if a stretch of its line has no rails, or if something bars a stair. It also
+gives every banner and every piece of washing room to swing: a rod moves out past what juts
+from the wall, a drop ends above what is below it, and cloth with no room is left off.
+`site/js/shaders.js` keeps each cloth within that room.
 
 ## Character
 
@@ -143,10 +152,18 @@ character lab in [`character/`](character/README.md), so change her there. She m
 
 A Škorpion vz. 61 in 7.65 × 17 mm, 850 rounds a minute, with magazines for 20 and
 10. It hangs at her right hip until it is drawn. Raised, it points at the middle
-of the picture and she faces that way, whichever way she walks. Every shot is
-followed to the first wall, floor or water in its line. The bolt, the magazine
-with the rounds in it, the selector and the folding stock all move, cases fly out
-of the top and roll about, and an empty gun keeps its bolt back.
+of the picture.
+
+Held out in one hand, she stands sideways to it with a straight arm and looks along
+it. Walking, her legs go where she goes and her chest stays as far sideways as they
+allow: to her left she walks ahead like that, to her right she steps backwards. The
+gun comes down to run. With the stock open she holds it in both hands and faces it. The
+numbers are `SIDEWAYS` and `SHOULDER` in `site/js/arms.js`, and *Developer*, *Poses*
+holds her there.
+
+Every shot is followed to the first wall, floor or water in its line. The bolt, the
+magazine with the rounds in it, the selector and the folding stock all move, cases
+fly out of the top and roll about, and an empty gun keeps its bolt back.
 
 ### Ammunition
 
@@ -252,7 +269,8 @@ The number is hemisphere rays per light texel. Use 1 for a draft. Set
 
 ## How it is drawn
 
-`site/js/renderer.js` and `shaders.js` hold the renderer.
+`site/js/renderer.js` and `shaders.js` hold the renderer. `recorder.js` takes the
+performance recording; it touches the graphics calls only while it runs.
 
 - Light is baked: every lamp, sign and lit window, two bounces, plus the main
   direction it arrives from, which drives relief, highlights and self-shadowing.
@@ -264,7 +282,8 @@ The number is hemisphere rays per light texel. Use 1 for a draft. Set
   shadow falls on floors and walls from each of them, and she shades herself.
 - The same pictures cut the light shafts out of the haze.
 - She is drawn in one frame and the city over many, so her outline is feathered
-  and a little of the light behind her creeps round it.
+  and a little of the light behind her creeps round it. *Soft character edges* turns
+  both off.
 - The *Noir* setting drains the colour from everything but reds and lamplight.
   Bright lamps smear sideways, as in an old wide lens.
 - Masonry uses parallax occlusion mapping. Paving on curved streets is mapped in
@@ -292,7 +311,8 @@ The number is hemisphere rays per light texel. Use 1 for a draft. Set
 `sound.js` places every source in space: lamps, trams, water, cloth, wind, neon.
 Rays through a coarse grid of the city decide what is muffled, how much a street
 echoes and how strong the wind blows on a gantry. Footsteps are recordings, chosen
-by what she stands on. So are the sounds of the gun, which echo longer in an
+by what she stands on and by what is on her feet: shoes name theirs in `sole`, see
+`SOLES`, and without shoes they are bare. So are the sounds of the gun, which echo longer in an
 alley. Everything else is synthesised.
 
 ## Test it
@@ -336,8 +356,9 @@ stand-in. After three deaths in ten minutes it says so and stops.
 ## Credits
 
 - Animation: Universal Animation Library by Quaternius, CC0.
-- Footsteps: recordings by Vrymaa, alec_mackay and SpliceSound on Freesound, CC0.
-  See `site/data/CREDITS.txt`.
+- Footsteps: recordings by Vrymaa, alec_mackay, SpliceSound, sturmankin,
+  Breezy2000uk and IENBA on Freesound, CC0. See `site/data/CREDITS.txt` and
+  `site/data/CREDITS-steps.txt`.
 - Sounds of the gun: The Free Firearm Sound Library by Still North Media and
   recordings on Freesound, CC0. See `site/data/CREDITS-gun.txt`.
 - Sable's body began as GNM Body by Google, Apache License 2.0. See

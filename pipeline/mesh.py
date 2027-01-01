@@ -32,6 +32,7 @@ CUT = 0.95
 paths = []
 # Parts that move are described here and built on the GPU every frame.
 wires, cloths, clocks, faulty, pools, beacons = [], [], [], [], [], []
+rods = {}  # cloth: the first face of the rod it hangs from
 # Every address in the city: name, quarter and the spot in front of its door.
 places, stops = [], []
 UV = Random(361)
@@ -147,14 +148,29 @@ def cloth_on(line, t0, t1, drop, paint, art=-1, weight=1.0):
     )
 
 
-def banner(x, y, z, w, drop, art, weight=0.4):
+def banner(x, y, z, w, drop, art, weight=0.85):
     """A long cloth hung from a chromed rod. `z` is the rod."""
     a, b = (x - w / 2, y - 0.16, z), (x + w / 2, y - 0.16, z)
     beam(add(a, (-0.14, 0, 0)), add(b, (0.14, 0, 0)), 0.055, 0.055, steel_rod, "chrome")
     for p in (a, b):
         beam((p[0], y, z), p, 0.04, 0.04, steel_rod, "chrome")
     wires.append([*world(a), *world(b), 0, 0.0, 0])
+    rods[len(cloths)] = len(faces) - 18
     cloth_on(len(wires) - 1, 0, 1, drop, "ffffff", art, weight)
+
+
+def pull(first, by):
+    """Draw a banner's rod away from its wall. The feet of its two arms stay there."""
+    for i in range(first, first + 18):
+        corners = [add(p, by) for p in faces[i][:4]]
+        if i - first > 5:
+            # beam(): four sides from its start to its end, then the cap of each.
+            part = (i - first) % 6
+            if part == 4:
+                corners = faces[i][:4]
+            elif part < 4:
+                corners[:2] = faces[i][:2]
+        faces[i] = (*corners, *faces[i][4:])
 
 
 steel_rod = "b9b6ae"

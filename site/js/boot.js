@@ -5,7 +5,7 @@
 (async () => {
   const stamp = new URL(document.currentScript.src).search;
   // The first eight draw the title. The last two read the plan of the city as they start.
-  const scripts = ["ui/theme", "ui/cursor", "ui/icons", "ui/paint", "ui/layout", "ui/ui", "ui/kit", "js/front", "js/mesh", "js/shaders", "js/figure", "js/skeleton", "js/heroine", "js/sable", "js/weapons", "js/damage", "js/renderer", "js/walker", "js/arms", "js/stage", "js/lantern", "js/showcase", "js/sound", "js/input", "js/menu", "js/items", "js/character", "js/ammo", "js/capture", "js/nav", "js/walk"];
+  const scripts = ["ui/theme", "ui/cursor", "ui/icons", "ui/paint", "ui/layout", "ui/ui", "ui/kit", "js/front", "js/mesh", "js/shaders", "js/figure", "js/skeleton", "js/heroine", "js/sable", "js/weapons", "js/damage", "js/renderer", "js/walker", "js/arms", "js/stage", "js/lantern", "js/showcase", "js/sound", "js/input", "js/menu", "js/items", "js/character", "js/ammo", "js/capture", "js/recorder", "js/nav", "js/walk"];
   // How much memory there is for pictures. 0: a computer. 1: a telephone, with pictures of half the
   // width. 2: neither was enough. A page that dies for want of memory never says goodbye, so the
   // next one in this tab knows. After three within ten minutes it says so and stops.

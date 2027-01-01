@@ -1,5 +1,5 @@
 // Plays the page the way a visitor would: keys, mouse, menu, controller, touch.
-// node tests/play.cjs [keys|mouse|eyes|close|camera|menu|character|show|gun|triggers|pad|touch|hide|title|phone|death|load ...]   all of them by default
+// node tests/play.cjs [keys|mouse|eyes|close|camera|menu|character|show|gun|stance|wheel|climb|ammo|damage|triggers|pad|touch|hide|title|phone|death|load ...]   all of them by default
 const { launch, open, entered, hands, check, done } = require("./browser.cjs");
 const shots = process.env.OUT;
 /** A controller that is not there. tap(button) presses it for a moment. */
@@ -28,6 +28,16 @@ const settled = async (page) => {
 
 /** As long as the gun and the breakables need where nothing finer is made ready. */
 const settledOn = (page) => page.evaluate(() => drawing.whole).then(() => page.waitForFunction(() => arms?.gun, null, { timeout: 60000, polling: 100 }));
+
+/** Which way her head, her chest and her hips are turned from the aim, and how far her arm is stretched. The resting pose looks along z. */
+const looking = () => {
+  const r = drawing.rig, yaw = posing ? posing.yaw : sight.yaw, turned = (name) => {
+    const m = r.inverse, j = r.id[name], a = [m[j * 16 + 8], m[j * 16 + 9], m[j * 16 + 10]], [x, y] = [0, 1].map((k) => a.reduce((s, v, i) => s + r.world[j * 12 + k * 4 + i] * v, 0));
+    return angle(Math.atan2(x, y) + me.yaw - yaw);
+  };
+  const at = (name) => r.spot(r.id[name]), far = (a, b) => Math.hypot(...at(a).map((v, i) => v - at(b)[i]));
+  return [turned("Head"), turned("spine_03"), turned("pelvis"), far("upperarm_r", "hand_r") / (far("upperarm_r", "lowerarm_r") + far("lowerarm_r", "hand_r"))];
+};
 
 const parts = {
   /** Houses and decks leave when they cover the player, and only then. */
@@ -527,13 +537,13 @@ const parts = {
     if (shots) await page.screenshot({ path: shots + "/character.png" });
     await press("ArrowDown", "ArrowDown", "ArrowDown", "Enter");
     // The spares come out a frame later, and a busy machine draws few of them.
-    await page.waitForFunction(() => ui.focused && ui.name(ui.focused) !== "Other hand", null, { timeout: 3000 }).catch(() => {});
+    await page.waitForFunction(() => ui.focused && ui.name(ui.focused) !== "Other hand", null, { timeout: 10000 }).catch(() => {});
     check("a place opens its spares", (await focus()) === "Watch baton", await focus());
     await press("ArrowRight", "ArrowRight");
     const lamp = await focus();
     await press("Enter");
     check("the lamp goes into her other hand and lights", lamp === "Hand lamp" && (await worn()).off === "lamp" && (await get(() => lampInHand)), lamp);
-    await page.waitForFunction((n) => ui.focused && ui.name(ui.focused) === n, "Other hand", { timeout: 3000 }).catch(() => {});
+    await page.waitForFunction((n) => ui.focused && ui.name(ui.focused) === n, "Other hand", { timeout: 10000 }).catch(() => {});
     check("the focus is back on the place", (await focus()) === "Other hand");
     await press("Delete");
     check("Delete puts it away", !(await worn()).off && !(await get(() => lampInHand)));
@@ -657,7 +667,21 @@ const parts = {
   },
   /** What shots do: a lamp goes out, a crate falls apart and is no longer in her way, walls keep marks, and all of it can be mended. */
   async damage() {
-    const { browser, page, errors } = await open({ viewport: { width: 640, height: 400 } });
+    // A shader that draws for the first time stops the picture, for seconds on some computers. All of them have to draw behind the title.
+    const prepare = () => {
+      const P = WebGL2RenderingContext.prototype, seen = new WeakSet(), use = P.useProgram;
+      let now = null;
+      window.late = [];
+      P.useProgram = function (p) { now = p; return use.call(this, p); };
+      for (const f of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
+        const draw = P[f];
+        P[f] = function (...a) {
+          if (now && !seen.has(now)) seen.add(now), typeof front !== "undefined" && front.there && late.push(window.doing || "walking");
+          return draw.apply(this, a);
+        };
+      }
+    };
+    const { browser, page, errors } = await open({ viewport: { width: 640, height: 400 }, prepare });
     const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms);
     const until = (f, ms = 20000) => page.waitForFunction(f, null, { timeout: ms, polling: 50 }).then(() => true, () => false);
     await settled(page);
@@ -679,6 +703,7 @@ const parts = {
     }
     check("a crate falls apart", (await get((i) => damage.props.list[i].opened, crate.i)) && (await get(() => broke.includes("crate.break"))), await get(() => [...new Set(broke)].join(" ")));
     check("and is out of her way", (await stands()) !== null);
+    check("no shader was new to any of it", await get(() => !late.length), await get(() => late.length));
     if (shots) await page.screenshot({ path: shots + "/damage.png" });
     await get(() => menu.open("Developer"));
     await wait(400);
@@ -932,6 +957,14 @@ const parts = {
     check("the click that brought it back fires nothing", (await get(() => arms.rounds[0])) === rounds);
     await get(() => menu.change({ capture: false }));
     check("switched off it is left alone", await freed());
+    // The menu opens in the middle of a drag. Its end is never seen.
+    await page.mouse.move(500, 300);
+    await page.mouse.down();
+    await page.mouse.move(540, 300, { steps: 3 });
+    check("a hand that turns the view hides its pointer", await until(() => canvas.classList.contains("held")));
+    await k.press("Escape");
+    check("and the menu shows it", await until(() => !!menu.page() && !canvas.classList.contains("held") && getComputedStyle(canvas).cursor !== "none"));
+    await page.mouse.up();
     check("mouse: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
@@ -1012,7 +1045,7 @@ const parts = {
     const { browser, page, errors } = await open({ viewport: { width: 960, height: 540 } });
     const get = (f, a) => page.evaluate(f, a), wait = (ms) => page.waitForTimeout(ms), { words } = hands(page);
     const until = (f, ms = 25000) => page.waitForFunction(f, null, { timeout: ms, polling: 30 }).then(() => true, () => false);
-    const front = () => get(() => angle(me.yaw + me.turn - sight.yaw));
+    const front = () => get(looking).then(([head]) => head);
     check("the gun arrives", await until(() => arms?.gun, 20000));
     await settled(page);
     await get(() => menu.change({ physical: true })); // magazines and a box. See ammo() for the other way
@@ -1048,7 +1081,7 @@ const parts = {
     const aside = ([x, y, yaw]) => (me.x - x) * Math.cos(yaw) - (me.y - y) * Math.sin(yaw);
     let slid = 0;
     for (let i = 0; i < 25 && slid > -0.5; i++) await wait(150), (slid = await get(aside, at));
-    check("she steps aside and keeps facing her aim", slid < -0.4 && Math.abs(await front()) < 0.25, `${slid.toFixed(1)} m, ${(await front()).toFixed(2)}`);
+    check("she steps aside and keeps her eyes on the sights", slid < -0.4 && Math.abs(await front()) < 0.15, `${slid.toFixed(1)} m, ${(await front()).toFixed(2)}`);
     await page.keyboard.up("a");
     await page.keyboard.down("s");
     check("and walks backwards", await until(() => me.back && me.speed > 0.5));
@@ -1069,8 +1102,8 @@ const parts = {
     await page.keyboard.press("Enter", { delay: 500 });
     await page.keyboard.press("r");
     check("an empty one is kept and the bolt is let go", await until(() => heardGun.lastIndexOf("bolt forward") > heardGun.lastIndexOf("magazine in") && heardGun.lastIndexOf("magazine in") > heardGun.lastIndexOf("bolt stays back") && !arms.gun.gun.clip) && await get((left) => arms.rounds[0] === left - 1 && character.ammo.of("magazine20") === 0 && !heardGun.includes("drops magazine"), left), await get(() => arms.rounds.join()));
-    await page.keyboard.press("2");
-    await until(() => !arms.gun.gun.clip && arms.rounds[2] !== "20");
+    await page.keyboard.press("b");
+    await until(() => !arms.gun.gun.clip && arms.rounds[2] === "1");
     const set = await get(() => arms.rounds);
     await page.keyboard.down("Enter");
     await page.waitForFunction((n) => arms.rounds[0] < n, set[0], { timeout: set[2] === "1" ? 25000 : 1500 }).catch(() => {});
@@ -1078,7 +1111,7 @@ const parts = {
     await page.keyboard.up("Enter");
     await wait(200);
     const shots = set[0] - (await get(() => arms.rounds[0]));
-    check("2 turns the selector", set[2] !== "20" && shots === +(set[2] === "1"), `${set[2]}: ${shots} shots`);
+    check("B sets it to single shots", set[2] === "1" && shots === 1, `${set[2]}: ${shots} shots`);
     await get(() => { window.drawnAt = seconds(); (function on() { drawnAt = seconds(); requestAnimationFrame(on); })(); });
     await page.keyboard.down("ShiftRight");
     const up = await until(() => arms.aiming);
@@ -1104,6 +1137,191 @@ const parts = {
     await get(() => carries({}));
     check("taken off it is gone", await until(() => !arms.ready && !arms.shown && !document.hidden));
     check("gun: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  /** One hand, sideways to the aim: how she stands and how she walks with it. */
+  async stance() {
+    const { browser, page, errors } = await open({ viewport: { width: 320, height: 240 } });
+    const get = (f, a) => page.evaluate(f, a), pictures = (n) => get((n) => new Promise((ok) => { const on = () => (n-- > 0 ? requestAnimationFrame(on) : ok()); on(); }), n);
+    const until = (f, ms = 20000) => page.waitForFunction(f, null, { timeout: ms, polling: 30 }).then(() => true, () => false);
+    await until(() => arms?.gun);
+    await get(() => { menu.change({ resolution: 0.5, shadows: 1, shafts: 0, reflections: 0 }); menu.open("Poses"); });
+    await hands(page).click("Aim, one hand", "switch");
+    check("a pose of its own for developers", await until(() => posing && arms.drawn && arms.aiming && arms.sidelong > 0.8));
+    await get(() => menu.close());
+    await pictures(40);
+    const [head, chest, , reach] = await get(looking);
+    check("she stands sideways and looks along the gun", Math.abs(head) < 0.08 && chest < -0.5 && chest > -1, `${head.toFixed(2)} ${chest.toFixed(2)}`);
+    check("with a long arm", reach > 0.95 && reach <= 1, reach.toFixed(3));
+    await get(() => { pose(null); arms.draw(true); mouseAim = true; });
+    for (const [keys, legs, back] of [["w", 0, false], ["wd", 0.79, false], ["d", -1.25, true], ["sd", -0.79, true], ["s", 0, true], ["sa", 0.79, true], ["a", -1.25, false], ["wa", -0.79, false]]) {
+      await get(() => { me.x = -0.9; me.y = 1; state.yaw = 0; });
+      for (const k of keys) await page.keyboard.down(k);
+      await pictures(28);
+      const [head, chest, hips] = await get(looking), is = await get(() => ({ back: me.back, speed: me.speed }));
+      for (const k of keys) await page.keyboard.up(k);
+      check("walking " + keys.toUpperCase(), Math.abs(head) < 0.1 && chest < 0.15 && chest > -1.15 && Math.abs(hips - legs) < 0.3 && is.back === back && is.speed < 1.6, `head ${head.toFixed(2)}, chest ${chest.toFixed(2)}, hips ${hips.toFixed(2)} ${JSON.stringify(is)}`);
+    }
+    await page.keyboard.down("w");
+    await page.keyboard.down("Shift");
+    await pictures(40);
+    const held = await get(() => me.speed);
+    await get(() => { mouseAim = false; });
+    await until(() => me.speed > 2.4);
+    check("she does not run with it raised", held < 1.6 && (await get(() => me.speed)) > 2.4, held.toFixed(2));
+    await page.keyboard.up("Shift");
+    await page.keyboard.up("w");
+    check("stance: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  /** The ring of what the gun can do, and the two that have a key of their own. */
+  async wheel() {
+    const ready = (page) => page.waitForFunction(() => arms?.gun, null, { timeout: 60000, polling: 50 }), pictures = (page, n) => page.evaluate((n) => new Promise((ok) => { const on = () => (n-- > 0 ? requestAnimationFrame(on) : ok()); on(); }), n);
+    const calm = (page) => pictures(page, 3).then(() => page.waitForFunction(() => arms.gun.gun.drawn && !arms.gun.gun.clip, null, { timeout: 30000, polling: 30 })).then(() => pictures(page, 2));
+    const set = (page) => page.evaluate(() => { return `${arms.handling.setting} ${arms.handling.stock ? "open" : "folded"} ${arms.gun.gun.hold === "two" ? "both" : "one"}`; });
+    await Promise.all([
+      (async () => {
+        const { browser, page, errors } = await open({ viewport: { width: 960, height: 600 }, capture: true }), get = (f, a) => page.evaluate(f, a), k = page.keyboard;
+        await ready(page);
+        await page.mouse.click(480, 300);
+        await page.waitForFunction(() => captured.on, null, { timeout: 10000 });
+        await k.press("1");
+        await calm(page);
+        check("T opens the stock and takes it in both hands", (await k.press("t"), await calm(page), await set(page)) === "20 open both", await set(page));
+        check("T again, folded and in one hand", (await k.press("t"), await calm(page), await set(page)) === "20 folded one", await set(page));
+        check("B: single shots", (await k.press("b"), await calm(page), await set(page)) === "1 folded one", await set(page));
+        check("B again: automatic", (await k.press("b"), await calm(page), await set(page)) === "20 folded one", await set(page));
+        const yaw = await get(() => state.yaw);
+        await k.down("Tab");
+        await pictures(page, 3);
+        check("Tab opens the wheel, nothing chosen", await get(() => !!wheel && wheel.at === null && ui.all().map(ui.name).filter((n) => n !== "Menu").join() === "Automatic,Open stock,Inspect,Put away,Single"));
+        await page.mouse.move(560, 240, { steps: 4 });
+        await pictures(page, 3);
+        check("the mouse points and the view stays", await get((yaw) => wheel.at === 1 && state.yaw === yaw, yaw), await get(() => wheel.at));
+        if (shots) await page.screenshot({ path: shots + "/wheel.png" });
+        await k.up("Tab");
+        await calm(page);
+        check("letting go chooses", (await set(page)) === "20 open both" && (await get(() => !wheel)), await set(page));
+        await k.down("Tab");
+        await pictures(page, 3);
+        await page.mouse.move(480, 200, { steps: 4 });
+        await page.mouse.move(400, 200, { steps: 4 });
+        await pictures(page, 2);
+        const rounds = await get(() => arms.rounds[0]);
+        await page.mouse.down();
+        await page.mouse.move(402, 202);
+        await calm(page);
+        await pictures(page, 10);
+        await page.mouse.up();
+        await k.up("Tab");
+        check("a click chooses too and fires nothing", (await set(page)).startsWith("1 ") && (await get(() => arms.rounds[0])) === rounds, await set(page));
+        await k.down("Tab");
+        await pictures(page, 3);
+        await page.mouse.move(402, 400, { steps: 4 });
+        await k.press("Escape");
+        await pictures(page, 3);
+        await k.up("Tab");
+        check("Esc leaves it without", await get(() => !wheel && !arms.gun.gun.clip && arms.drawn), await get(() => JSON.stringify([wheel, arms.gun.gun.clip?.name, arms.drawn, menu.page()])));
+        check("wheel: no errors", !errors.length, errors.join(" | "));
+        await browser.close();
+      })(),
+      (async () => {
+        const { browser, page, errors } = await open({ prepare: fake, viewport: { width: 640, height: 400 } }), get = (f, a) => page.evaluate(f, a), hold = (i, on) => get(([i, on]) => (pad.buttons[i] = { pressed: on, value: +on }), [i, on]);
+        await ready(page);
+        await get(() => tap(3));
+        await calm(page);
+        await get(() => tap(12));
+        await calm(page);
+        check("up on the cross: single shots, and no page opens", (await set(page)) === "1 folded one" && (await get(() => !menu.page())), await set(page));
+        await get(() => tap(14));
+        await calm(page);
+        check("left: the stock", (await set(page)) === "1 open both", await set(page));
+        const was = await get(() => [state.yaw, state.dist]);
+        await hold(5, true);
+        await pictures(page, 4);
+        await get(() => (pad.axes[3] = -0.9));
+        await pictures(page, 4);
+        check("RB opens the wheel, the right stick points", await get(([yaw, dist]) => wheel?.at === 0 && state.yaw === yaw && state.dist === dist, was));
+        await hold(5, false);
+        await get(() => (pad.axes[3] = 0));
+        await calm(page);
+        check("letting go chooses, on a controller", (await set(page)) === "20 open both", await set(page));
+        await get(() => tap(3));
+        await page.waitForFunction(() => !arms.drawn && !arms.gun.gun.drawn, null, { timeout: 20000 });
+        await hold(5, true);
+        await pictures(page, 12);
+        check("without the gun RB brings the camera nearer", await get((d) => !wheel && state.dist < d, was[1]));
+        await hold(5, false);
+        check("wheel, controller: no errors", !errors.length, errors.join(" | "));
+        await browser.close();
+      })(),
+      (async () => {
+        const { browser, page, errors } = await open({ viewport: { width: 740, height: 360 }, hasTouch: true, isMobile: true }), h = hands(page);
+        await ready(page);
+        await page.touchscreen.tap(300, 120);
+        await pictures(page, 4);
+        await h.tap("Draw");
+        await calm(page);
+        await h.tap("Weapon");
+        await pictures(page, 4);
+        await h.tap("Open stock");
+        await calm(page);
+        check("a finger opens it at the read-out and taps", (await set(page)) === "20 open both" && (await page.evaluate(() => !wheel)), await set(page));
+        check("wheel, touch: no errors", !errors.length, errors.join(" | "));
+        await browser.close();
+      })(),
+    ]);
+  },
+  /** Up the longest stairs on foot: nothing bars the way. */
+  async record() {
+    const { browser, page, errors } = await open({ viewport: { width: 960, height: 600 } }), get = (f, a) => page.evaluate(f, a);
+    // Everything it listens to has to be as it was when it is over.
+    const own = () => get(() => [Object.keys(drawing.gl).length, ...["drawArrays", "drawElementsInstanced", "bindFramebuffer", "useProgram", "texImage2D", "getParameter"].map((n) => drawing.gl[n] === WebGL2RenderingContext.prototype[n]), String(CanvasRenderingContext2D.prototype.getImageData).includes("native")].join());
+    const before = await own();
+    await get(() => menu.open("Performance"));
+    await hands(page).click("Record 10 seconds", "button");
+    await page.waitForFunction(() => recorder.on, null, { timeout: 10000 });
+    check("the menu makes way for it", await get(() => !menu.page()));
+    await page.keyboard.down("w");
+    await page.waitForTimeout(1500);
+    await page.keyboard.up("w");
+    check("it ends by itself and shows what it found", await page.waitForFunction(() => recorder.result && menu.page() === "Performance", null, { timeout: 30000 }).then(() => true, () => false), await get(() => String(menu.page())));
+    check("everything is as it was before", (await own()) === before, `${before} / ${await own()}`);
+    const r = await get(() => JSON.parse(recorder.text())), rows = r.pictures.rows, at = (f) => r.pictures.fields.indexOf(f);
+    check("ten seconds, every frame", r.lasted > 9900 && r.lasted < 13000 && rows.length === r.summary.pictures + r.summary.skipped && rows.length > 20, `${r.lasted} ms, ${rows.length} frames`);
+    check("with times that fit", rows.every((v, i) => v[at("ended")] >= v[at("called")] && v[at("draws")] >= 0 && (!i || v[at("at")] >= rows[i - 1][at("at")])) && rows.some((v) => v[at("draws")] > 50));
+    check("the programs have names", r.programs.length > 20 && r.passes.length > 10 && r.passes.every((p) => p.first));
+    check("the summary fits a message", await get(() => { const s = recorder.text(true); return JSON.parse(s).summary.pictures > 0 && s.length < 60000; }), await get(() => recorder.text(true).length));
+    const [file] = await Promise.all([page.waitForEvent("download", { timeout: 10000 }), hands(page).click("Save", "button")]);
+    check("it is saved as a file", /^spire-performance-[\d-]+\.json$/.test(file.suggestedFilename()), file.suggestedFilename());
+    await get(() => menu.close());
+    await page.keyboard.press("o");
+    check("O records again, O ends it", await page.waitForFunction(() => recorder.on, null, { timeout: 10000 }).then(() => page.waitForFunction(() => recorder.left < 10, null, { timeout: 15000 })).then(() => page.keyboard.press("o")).then(() => page.waitForFunction(() => !recorder.on && recorder.result?.lasted < 9000, null, { timeout: 15000 })).then(() => true, () => false));
+    await get(() => menu.close());
+    check("ended at once it has nothing to show", await get(async () => { recorder.start(); recorder.stop(); await new Promise((ok) => setTimeout(ok, 300)); menu.open("Performance"); return !recorder.on && !recorder.closing && !recorder.result; }));
+    await page.waitForTimeout(500);
+    check("record: no errors", !errors.length, errors.join(" | "));
+    await browser.close();
+  },
+  async climb() {
+    const { browser, page, errors } = await open({ viewport: { width: 480, height: 320 } }), get = (f, a) => page.evaluate(f, a);
+    const flights = await get(() => district.paths.map((p, i) => [Math.abs(p[7] - p[8]), i]).filter(([rise, i]) => rise > 2 && district.paths[i][0] === 0).sort((a, b) => b[0] - a[0]).slice(0, 6).map(([, i]) => i));
+    for (const i of flights) {
+      const from = await get((i) => {
+        const p = district.paths[i], up = p[8] > p[7] ? 1 : -1, v = -up * (p[6] - 0.3), way = [-p[4] * up, p[3] * up];
+        me.vx = me.vy = 0;
+        Object.assign(me, { x: p[1] - p[4] * v, y: p[2] + p[3] * v, z: Math.min(p[7], p[8]) + 0.1, ground: Math.min(p[7], p[8]) + 0.1, yaw: Math.atan2(...way) });
+        state.yaw = me.yaw;
+        return [Math.min(p[7], p[8]), Math.max(p[7], p[8]), p[6] * 2];
+      }, i);
+      await page.keyboard.down("Shift");
+      await page.keyboard.down("w");
+      const up = await page.waitForFunction((top) => me.z > top - 0.25, from[1], { timeout: 30000, polling: 50 }).then(() => true, () => false);
+      await page.keyboard.up("w");
+      await page.keyboard.up("Shift");
+      check(`stairs ${i} from ${from[0]} to ${from[1]} m`, up, await get(() => [me.x, me.y, me.z].map((v) => v.toFixed(1)).join(" ")));
+    }
+    check("climb: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
   /** Rounds by kind, and the page for developers that switches to magazines. */

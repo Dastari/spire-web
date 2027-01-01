@@ -566,6 +566,24 @@ const kit = (() => {
   /** What to press and what it does. */
   const prompt = ({ cap, label, note, onPress, cls, ...p }) =>
     box(cx("flex items-center gap-3 min-h-control-md px-2 rounded-md text-shadow nowrap", cls), onPress ? { role: "button", label, onPress, ...p } : {}, cap, label && text(label), note && text(note, "text-sm text-bone-2"));
+  /** Choices in a ring, for a hand that has no pointer: held open, pointed at, let go. The first
+   * stands at the top and the others follow with the clock. `at` is the one pointed at. */
+  const wheel = ({ options, at = null, onPick, size = 380, cls, ...p }) => {
+    const list = optionsOf(options), part = 1 / list.length, thick = size * 0.28, middle = (size - thick) / 2, gap = 2 / (Math.PI * size);
+    return box(cx(`size-[${size}] shrink-0`, cls), { ...p, draw(P, x, y, w, h, look) {
+      const inner = w - 2 * thick - 8;
+      list.forEach((o, i) => {
+        const from = (i - 0.5) * part, lit = i === at && !o.disabled;
+        P.arc(x, y, w, thick, from + gap, part - 2 * gap, look.paint(lit ? "tone-solid" : "ink-1/80"));
+        if (o.on) P.arc(x + (w - inner) / 2, y + (h - inner) / 2, inner, 3, from + gap * 3, part - gap * 6, look.paint("brass-4"));
+      });
+    } }, list.map((o, i) => {
+      const a = i * part * 2 * Math.PI, wide = Math.min(104, size * 0.27), high = size * 0.18;
+      return box(cx(`absolute left-[${round(size / 2 + Math.sin(a) * middle - wide / 2)}] top-[${round(size / 2 - Math.cos(a) * middle - high / 2)}] w-[${round(wide)}] h-[${round(high)}] items-center justify-center gap-1.5 rounded-md text-center leading-tight off:opacity-35`, i === at && !o.disabled ? "text-black" : "text-bone-4"),
+        { key: String(o.value), role: "button", label: o.label, on: o.on, disabled: o.disabled, skip: true, onPress: () => onPick?.(o.value) },
+        o.mark ? mark(o.mark, 26) : o.icon && icon(o.icon, 24), text(o.label, "text-sm font-medium"));
+    }));
+  };
   const MOUSE = {
     body: "M24 3a18 18 0 0 1 18 18v22a18 18 0 0 1-36 0V21A18 18 0 0 1 24 3zM6 26h36M24 3v23",
     left: "M23 4v21H7V21A17 17 0 0 1 23 4z", right: "M25 4v21h16V21A17 17 0 0 0 25 4z", turn: "M18 39l-5 5 5 5M30 39l5 5-5 5M14 44h20",
@@ -651,6 +669,6 @@ const kit = (() => {
   return {
     icon, thing, mark, spinner, button, group, link, field, input, number, select, autocomplete, menuList, dropdown, context, checkbox, radio, radios, toggle, knob, segmented, stepper, slider,
     tabs, heading, title, rule, row, card, fold, crumbs, table, badge, count, tag, bar, pips, dial, skeleton, stat, signed: SIGNED, dialog, drawer, popover, alert, toast, toasts,
-    slot, slots, carry, carrying, get carried() { return carried; }, itemcard, key, pad, prompt, mouse, gamepad, options: optionsOf,
+    slot, slots, carry, carrying, get carried() { return carried; }, itemcard, key, pad, prompt, wheel, mouse, gamepad, options: optionsOf,
   };
 })();

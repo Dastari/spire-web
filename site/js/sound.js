@@ -408,20 +408,26 @@ function createSound() {
     hit("noise", 1900, 0.18 * v, 0.16, p, 0.17);
   }
 
+  // What is on her feet, and the recordings of it. Shoes name theirs in items.js.
+  const SOLES = { boots: "steps", bare: "steps-bare" };
   // Eight half-second slots per surface, with silence around every cut.
   // The water track is a quiet layer so the underlying shoe stays audible.
   const paving = 0, boards = 8, gantry = 16, waterStep = 24;
   const lastStep = new Int8Array(4).fill(-1);
-  let steps, fetchingSteps = false, foot = 1;
+  const steps = Object.create(null);
+  let sole = "boots", fetchingSteps = false, foot = 1;
 
+  /** First the steps she takes now, then the others, so a change of shoes is heard at once. */
   async function loadSteps() {
-    if (steps || fetchingSteps) return;
+    if (fetchingSteps) return;
     fetchingSteps = true;
     try {
-      const embedded = window.district?.steps;
-      const response = await fetch(embedded ? "data:audio/mpeg;base64," + embedded : "data/steps.mp3");
-      if (!response.ok) return;
-      steps = await ctx.decodeAudioData(await response.arrayBuffer());
+      for (const kind of [sole, ...Object.keys(SOLES)]) {
+        if (steps[kind]) continue;
+        const embedded = window.district?.[SOLES[kind]];
+        const response = await fetch(embedded ? "data:audio/mpeg;base64," + embedded : `data/${SOLES[kind]}.mp3`);
+        if (response.ok) steps[kind] = await ctx.decodeAudioData(await response.arrayBuffer());
+      }
     } catch {
       // Leave footfalls silent until a later gesture can load them.
     } finally {
@@ -435,7 +441,7 @@ function createSound() {
     if (previous >= 0 && index >= previous) index++;
     lastStep[bank / 8] = index;
     const node = ctx.createBufferSource(), side = ctx.createStereoPanner();
-    node.buffer = steps;
+    node.buffer = steps[sole];
     node.playbackRate.value = rate;
     side.pan.value = pan;
     side.connect(scene);
@@ -444,7 +450,7 @@ function createSound() {
   }
 
   function step(detail) {
-    if (!steps) return;
+    if (!steps[sole]) return;
     const surface = detail.surface;
     const bank = surface === "metal" || surface === "iron" || surface === "plate" ? gantry :
       surface === "timber" || surface === "wood" ? boards : paving;
@@ -569,11 +575,13 @@ function createSound() {
       case "step": step(detail); break;
       case "jump": hit("noise", 900, 0.37, 0.32, 0, 0, 0, 0.045); break;
       case "land":
-      case "roll":
-        hit("sine", 127, 0.24, 0.43, 0, 0, 39);
-        hit("noise", 340, 0.68, 0.53);
+      case "roll": {
+        const weight = sole === "bare" ? 0.55 : 1;
+        hit("sine", 127, 0.24 * weight, 0.43, 0, 0, 39);
+        hit("noise", 340, 0.68 * weight, 0.53);
         if (name === "roll") hit("noise", 1200, 0.29, 0.84, 0, 0.08, 0, 0.17);
         break;
+      }
       case "lamp":
         hit("noise", 2800, 0.24, 0.089);
         hit("triangle", detail.on ? 950 : 600, 0.049, 0.083, 0, 0.038, 372);
@@ -793,5 +801,10 @@ function createSound() {
     }
   }
 
-  return { start, set, update, event, get levels() { return { ...levels }; } };
+  /** What her steps sound like from now on: one of SOLES. */
+  function wear(kind) {
+    sole = SOLES[kind] ? kind : "boots";
+  }
+
+  return { start, set, update, event, wear, get levels() { return { ...levels }; } };
 }

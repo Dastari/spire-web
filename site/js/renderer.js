@@ -63,10 +63,10 @@ async function createRenderer(canvas, report = () => {}) {
         gl.uniform1i(u.faces, FACES);
       }
     });
-    return () => {
+    return Object.assign(() => {
       gl.useProgram(p);
       return u;
-    };
+    }, { program: p });
   }
   const lite = "#define LITE\n",
     depthOnly = "#define DEPTH\n",
@@ -110,6 +110,7 @@ async function createRenderer(canvas, report = () => {}) {
     fluence: program(screenVertex, fluenceFragment),
     heading: program(screenVertex, headingFragment),
   };
+  for (const [name, made] of Object.entries(programs)) made.program.label = name; // for recordings
 
   // ---------------------------------------------------------------- textures
   function texture(kind = TEX, filter = gl.LINEAR, wrap = gl.CLAMP_TO_EDGE) {
@@ -608,10 +609,10 @@ async function createRenderer(canvas, report = () => {}) {
     ),
   );
   const washing = instances(
-    [4, 4, 4, 4, 1],
+    [4, 4, 4, 4, 3],
     new Float32Array(
       district.cloths.flatMap(
-        ([wire, t0, t1, drop, r, g, b, art, weight], i) => [
+        ([wire, t0, t1, drop, r, g, b, art, weight, behind, before]) => [
           ...wireData[wire][0],
           ...wireData[wire][1],
           t0,
@@ -624,6 +625,8 @@ async function createRenderer(canvas, report = () => {}) {
           art,
           // The cloth has to follow the very cable it is pegged to.
           wireData[wire][2],
+          behind,
+          before,
         ],
       ),
     ),
@@ -1035,7 +1038,7 @@ async function createRenderer(canvas, report = () => {}) {
     shadows: 2, // 0 off, 1 three lamps, 2 six
     shafts: 2, // 0 off, 1 coarse, 2 full
     noir: 0.5, flare: 1,
-    detail: 1, bloom: 1, grain: 1, light: 1, view: 1, ring: true,
+    detail: 1, bloom: 1, grain: 1, light: 1, view: 1, ring: true, soft: true,
   };
   let width = 0,
     height = 0,
@@ -2362,6 +2365,7 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.depths, frame.depths);
     bind(u.still, scene.depths);
     gl.uniform4fv(u.body, here);
+    gl.uniform1f(u.feather, options.soft ? 1 : 0);
     screen();
 
     if (options.fog && !ortho) {
@@ -2523,6 +2527,15 @@ async function createRenderer(canvas, report = () => {}) {
   };
   /** Make ready what she needs close up: some seconds of work with short waits in it. */
   draw.programs = () => herself.then(() => !small && sable?.programs()).catch((e) => console.warn("Not in full:", e));
+  /** She is drawn as from close by, and the coat over the surroundings is laid, so thin that nothing of it is seen. */
+  draw.rehearse = (on) => {
+    if (!small) sable?.rehearse(on);
+    if (!on) return;
+    const was = probe.mix;
+    probe.mix = Infinity;
+    mixProbe();
+    probe.mix = was;
+  };
   draw.prepare = () => !small && sable?.prepare().catch((e) => console.warn("Not in full:", e)).then(() => (draw.prepared = true));
   draw.set = (changes) => {
     Object.assign(options, changes);

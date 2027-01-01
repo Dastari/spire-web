@@ -6,7 +6,7 @@ from gardens import terraces
 from ward import *
 from works import power, waterfront
 from warrens import inner_city
-from survey import survey, tram_path
+from survey import climb, hang, survey, tram_path
 
 
 def deck(x1, y1, x2, y2, z=0):
@@ -37,7 +37,7 @@ def stair():
         y = 10 + i * 0.32
         z = -0.15 * (i + 1)
         box(-1.6, y + 0.16, z - 0.24, 8, 0.325, 0.24, "918579", "render")
-        box(-1.6, y + 0.024, z - 0.069, 8, 0.057, 0.067, steel)
+        box(-1.6, y + 0.024, z - 0.069, 8, 0.057, 0.081, steel)
         for x in (-3.83, 2.26):
             if i % 3 == 0:
                 box(x, y, z, 0.089, 0.089, 1.15, iron)
@@ -283,6 +283,7 @@ def build():
                     "bc9c75",
                     "canvas",
                 )
+    hang()
     faces.extend(faces[street_only:cutoff])
     del faces[street_only:cutoff]
     for section in sections + buildings:
@@ -298,6 +299,9 @@ def main():
     line = tram_path(TRACK, RAILS, PROMENADE)
     if line:
         raise SystemExit(f"The tram line is not clear: {line}")
+    stairs = climb()
+    if stairs:
+        raise SystemExit("\n".join(["Nobody gets up here without trouble:", *stairs]))
     pack(lids, int(sys.argv[1]) if len(sys.argv) > 1 else 48)
 
 

@@ -237,6 +237,7 @@
       ...["xbox", "sony"].map((f) => part(f === "xbox" ? "Xbox" : "PlayStation", `pad(0, "${f}", "A")`, line((f === "xbox" ? ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "L3", "R3", "", "", "", ""] : ["", "", "", "", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", "", "", "", ""]).map((n, i) => box("", { key: i }, k.pad(i, f, n)))), box("overflow-x-auto", {}, k.gamepad({ family: f, chosen: () => 0 })))),
       part("Mouse", `mouse("left")`, line(k.mouse("left"), k.mouse("right"), k.mouse("wheel"))),
       part("Prompt", `prompt({ cap: key("E"), label, note })`, line(k.prompt({ cap: k.key("E"), label: "Board the tram", note: "12 s" }), k.prompt({ cap: k.pad(2, "xbox", "X"), label: "Lift to the Gallery" }))),
+      part("Wheel", `wheel({ options: [{ value, label, icon, on, disabled }], at, onPick })`, k.wheel({ at: 1, options: [["20", "Automatic", "rounds"], ["stock", "Open stock", "stock"], ["look", "Inspect", "eye"], ["away", "Put away", "close"], ["1", "Single", "round"]].map(([value, label, icon]) => ({ value, label, icon, on: hold("wheel", "20").value === value, disabled: value === "look" })), onPick: (v) => (S.wheel = v) })),
     ],
   };
   const GROUPS = { Foundations: ["Colour", "Type", "Spacing", "Radius", "Depth", "Motion", "Layout", "Icons"], Controls: ["Buttons", "Inputs", "Select", "Autocomplete", "Menus", "Choices", "Slider", "Tabs"], Display: ["Slots", "Lists", "Cards", "Table", "Progress", "Dialogs", "Feedback", "Controls"] };

@@ -129,6 +129,169 @@ def survey(x=-0.19, y=-1.65, z=0):
     return lost, orphans, reached
 
 
+def looker(through=()):
+    """Look at the city: a function that casts rays, the way every face points,
+    and what it is made of. Rays pass `through` some textures."""
+    faces = np.zeros((len(mesh.faces), 20), np.float32)
+    faces[:, :12] = np.array([f[:4] for f in mesh.faces], np.float32).reshape(-1, 12)
+    quad = faces[:, :12].reshape(-1, 4, 3)
+    normal = np.cross(quad[:, 1] - quad[:, 0], quad[:, 3] - quad[:, 0])
+    normal /= np.linalg.norm(normal, axis=1)[:, None] + 1e-9
+    names = {i: name for name, i in mesh.textures.items()}
+    solid = np.array([names[f[5]] not in through for f in mesh.faces])
+    faces, index = faces[solid], np.flatnonzero(solid)
+
+    def cast(start, way):
+        """The first face along each ray, and how much of the way it is off."""
+        rays = np.concatenate(np.broadcast_arrays(start, way), 1).astype(np.float32)
+        ids, far = np.full(len(rays), -1, np.int32), np.zeros(len(rays), np.float32)
+        mesh.baker().cast(len(faces), mesh.ptr(faces), len(rays), mesh.ptr(rays), 1, mesh.ptr(ids), mesh.ptr(far))
+        return np.where(ids < 0, -1, index[ids]), far
+
+    return cast, normal, lambda i: names[mesh.faces[i][5]]
+
+
+def hang(most=2.5, far_out=0.45):
+    """Hang every cloth where it can move. What is behind a banner decides how far
+    out its rod stands, and what juts out further below how long it is. Washing
+    ends above whatever is under the line. What finds no room is left off. Each
+    cloth then knows how far it can blow to either side, in metres."""
+    cast, _, _ = looker(through=("foliage",))
+    wires, cloths = np.array(mesh.wires, float), np.array(mesh.cloths, float)
+    wire = wires[cloths[:, 0].astype(int)]
+    a, b, sag, drop = wire[:, :3], wire[:, 3:6], wire[:, 6], cloths[:, 3].copy()
+    along = (b - a) / np.linalg.norm(b - a, axis=1)[:, None]
+    side = np.stack([-along[:, 1], along[:, 0], 0 * sag], -1)
+    side /= np.linalg.norm(side, axis=1)[:, None]
+    printed, n = cloths[:, 7] >= 0, len(cloths)
+
+    def spot(u, down, k=slice(None)):
+        """Points of a cloth in still air: across it from 0 to 1, and metres below its line."""
+        t = cloths[k, 1, None] + (cloths[k, 2] - cloths[k, 1])[:, None] * u
+        p = a[k, None] + (b - a)[k, None] * t[..., None]
+        p[..., 2] -= 4 * sag[k, None] * t * (1 - t) + down
+        return p
+
+    def rays(start, way, shape):
+        ids, far = cast(start.reshape(-1, 3), np.broadcast_to(way, start.shape).reshape(-1, 3))
+        return np.where(ids < 0, np.inf, far).reshape(shape)
+
+    u = np.linspace(0.02, 0.98, 9)
+    v = np.linspace(0, 1, 25)
+    grid = (n, len(u), len(v))
+    U, V = [g.ravel() for g in np.meshgrid(u, v, indexing="ij")]
+    # Banners: what stands out of the wall, seen from the street. `side` is the way to the wall.
+    k = np.flatnonzero(printed)
+    down = np.linspace(0, 1.02, 30)
+    W, D = [g.ravel() for g in np.meshgrid(np.linspace(-0.05, 1.05, 13), down, indexing="ij")]
+    start = spot(W, D * drop[k, None] - 0.04, k) - 0.9 * side[k, None]
+    relief = 0.9 - 1.5 * rays(start, 1.5 * side[k, None], (len(k), 13, len(down))).min(1)
+    keep = np.ones(n, bool)
+    for i, rows in zip(k, relief):
+        high = np.flatnonzero(rows > far_out)
+        end = high[0] if len(high) else len(rows)
+        if len(high):
+            drop[i] = max(0, down[end] * drop[i] - 0.25)
+        if drop[i] < 0.6 * cloths[i, 3]:
+            keep[i] = False
+            continue
+        out = max(0, rows[:end].max() + 0.1)
+        mesh.pull(mesh.rods[i], [round(float(x), 4) for x in -side[i] * out])
+        a[i] -= side[i] * out
+        b[i] -= side[i] * out
+        mesh.wires[int(cloths[i, 0])][:6] = [float(x) for x in (*a[i], *b[i])]
+    # Washing: down the cloth, and across it.
+    k = np.flatnonzero(~printed)
+    length = drop[k]
+    first = spot(u, 0.05 + 0 * u, k)
+    fall = np.stack([0 * length, 0 * length, -length], -1)
+    under = (0.05 + rays(first, fall[:, None], (len(k), len(u))) * length[:, None]).min(1)
+    rows = 0.05 + v * (length[:, None] - 0.05)
+    left, right = spot(0 * v, rows, k), spot(0 * v + 1, rows, k)
+    across = np.isfinite(rays(left, right - left, (len(k), len(v))))
+    beside = np.where(across.any(1), np.take_along_axis(rows, across.argmax(1)[:, None], 1)[:, 0], np.inf)
+    drop[k] = np.minimum(length, np.minimum(under, beside) - 0.06)
+    keep[k] = drop[k] > 0.35
+    # How far is it to either side?
+    start = spot(U, 0.06 + (drop[:, None] - 0.06) * V)
+    room = np.stack([rays(start, s * most * side[:, None], grid).min((1, 2)) for s in (1, -1)], -1)
+    room = most * np.minimum(room, 1)
+    keep &= room.min(1) > 0.04
+    for c, d, r in zip(mesh.cloths, drop, room):
+        c[3] = float(d)
+        c[9:] = [float(x) for x in r]
+    short = int((keep & (drop < cloths[:, 3] - 1e-6)).sum())
+    print(f"{keep.sum()} cloths, {short} of them shorter than they were to be, {n - keep.sum()} left off")
+    mesh.cloths[:] = [c for c, k in zip(mesh.cloths, keep) if k]
+
+
+def climb():
+    """Go up every stair in the body of a walker. Lists beams, rails and bay
+    windows that stand across most of it, steps one can see through, and floors
+    that begin before the stair below them has ended, which flicker."""
+    cast, normal, what = looker()
+
+    def at(p, along, side):
+        """A point of a stair, in metres from its foot and in halves of its width."""
+        ring, length = p[0], reach(p)
+        t = along / length if p[8] > p[7] else 1 - along / length
+        z = p[7] + (p[8] - p[7]) * np.clip(t, 0, 1)
+        if ring:
+            a, r = p[3] + p[4] * t, (p[1] + p[2]) / 2 + side * (p[2] - p[1]) / 2
+            return np.stack([mesh.CENTER[0] - r * np.sin(a), mesh.CENTER[1] + r * np.cos(a), z], -1)
+        u, v = side * p[5], (2 * t - 1) * p[6]
+        return np.stack([p[1] + p[3] * u - p[4] * v, p[2] + p[4] * u + p[3] * v, z], -1)
+
+    def reach(p):
+        return p[4] * (p[1] + p[2]) / 2 if p[0] else 2 * p[6]
+
+    stairs = [p for p in mesh.paths if abs(p[7] - p[8]) > 0.3]
+    places = [f"the stair at {at(p, reach(p) / 2, 0.0).round(1).tolist()}" for p in stairs]
+
+    def rows(steps, more=0):
+        """Seven abreast on every stair at once: whose, how far up, and where."""
+        whose, far, spot, next_ = [], [], [], []
+        for k, p in enumerate(stairs):
+            along, side = [a.ravel() for a in np.meshgrid(steps(reach(p)), np.linspace(-0.9, 0.9, 7), indexing="ij")]
+            whose.append(np.full(len(along), k))
+            far.append(along)
+            spot.append(at(p, along, side))
+            next_.append(at(p, along + more, side))
+        return [np.concatenate(a) for a in (whose, far, spot, next_)]
+
+    wrong = []
+    # A head and a body pass everywhere.
+    whose, far, here, _ = rows(lambda length: np.arange(0.06, length, 0.12))
+    around = [(0.16, 0), (-0.16, 0), (0, 0.16), (0, -0.16)]
+    start = [here + [0, 0, 1.72]] + [here + [0, 0, h] for h in (0.55, 0.95, 1.3, 1.6) for _ in around]
+    way = [[0, 0, -1.32]] + [[dx, dy, 0] for _ in range(4) for dx, dy in around]
+    ids = cast(np.concatenate(start), np.repeat(way, len(here), 0))[0].reshape(len(way), -1)
+    hit, met = (ids >= 0).any(0), ids.max(0)
+    shut = np.repeat(hit.reshape(-1, 7).mean(1) > 0.5, 7)
+    for k in np.unique(whose[shut]):
+        here_ = shut & (whose == k)
+        wrong.append(f"{places[k]}: {' and '.join(sorted({what(i) for i in met[here_ & hit]}))} across it, {far[here_][0]:.1f} m from its foot")
+    # A climber looks at the next steps, and sees no face from behind.
+    whose, far, here, then = rows(lambda length: np.arange(0, length - 1.3, 0.11), 1.3)
+    eyes = here + [0, 0, 1]
+    way = (then + [0, 0, 0.02] - eyes) * 1.6
+    ids = cast(eyes, way)[0]
+    for k in np.unique(whose[(ids >= 0) & ((normal[ids] * way).sum(1) > 0)]):
+        wrong.append(f"{places[k]}: steps seen from behind")
+    # A floor begins where the stair to it ends. Two faces in the very same place
+    # show when one ray comes from above and one from below.
+    edge = np.arange(-0.5, 0.5, 0.03)
+    whose, far, here, _ = rows(lambda length: np.concatenate([edge, length + edge]))
+    (top, a), (low, b) = [cast(here + [0, 0, s * 0.3], [[0, 0, -s * 0.6]]) for s in (1, -1)]
+    both = (top >= 0) & (low >= 0) & (top != low) & (abs(0.6 - 0.6 * (a + b)) < 0.004)
+    both &= (normal[top, 2] > 0.9) & (normal[low, 2] > 0.9)
+    for k in np.flatnonzero(np.bincount(whose[both], minlength=len(stairs)) > 20):
+        i = np.flatnonzero(both & (whose == k))[0]
+        wrong.append(f"{places[k]}: two floors in one place, {what(top[i])} and {what(low[i])}")
+    print(len(stairs), "stairs", "with something wrong" if wrong else "clear, each with its steps and its landings")
+    return wrong
+
+
 def tram_path(track, rails, floor_):
     """Sweep the outline of the train round its ring. Lists what stands in the
     way, and where a rail is missing under the wheels."""

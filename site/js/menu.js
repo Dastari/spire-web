@@ -3,7 +3,7 @@
 const DEFAULTS = {
   quality: "auto", resolution: 0, fog: 2, shadows: 2, shafts: 2, reflections: 2, detail: 1,
   noir: 0.5, bloom: 1, flare: 1,
-  light: 1, grain: 1, view: 1, cap: 0, rate: false,
+  light: 1, grain: 1, view: 1, soft: true, cap: 0, rate: false,
   music: 0.65, effects: 0.8, muted: false,
   mouse: 1, capture: true, stick: 1, invert: false, deadzone: 0.16, distance: 5.2,
   alwaysRun: false, ring: true, hints: true, rumble: true, route: true,
@@ -68,6 +68,7 @@ function createMenu({ settings, input, apply, game }) {
     hands = "keys", // which controls the page shows
     pads = null, // the controller that was there last
     waiting = null, // the action that is getting a new key
+    given = null, // the button that has just done its work
     words = ""; // what is looked up in the directory
 
   // ------------------------------------------------------------------ rows
@@ -144,7 +145,7 @@ function createMenu({ settings, input, apply, game }) {
       link("The whole city", () => look(game.overview)),
     ],
     Developer: () => [
-      group(...["Poses", "Rig", "Views"].map((name) => link(name, () => show(name), { autofocus: name === "Poses" })), link("Components", () => (close(), game.components()))),
+      group(...["Poses", "Rig", "Views", "Performance"].map((name) => link(name, () => show(name), { autofocus: name === "Poses" })), link("Components", () => (close(), game.components()))),
       heading("Ammunition"),
       flip("Physicalised ammo", "physical"),
       link("Refill", game.refill),
@@ -158,6 +159,33 @@ function createMenu({ settings, input, apply, game }) {
       flip("Show frame rate", "rate"),
       restore(["physical", "air", "wet", "speed", "rate", "skeleton", "feet", "head", "hands"]),
     ],
+    Performance: () => {
+      const rec = game.recorder(), r = rec?.result, s = r?.summary, ms = (v) => (v === null || v === undefined ? "–" : v.toFixed(1) + " ms"), row = (label, value) => line(label, text(value, "text-bone-2 tabular"));
+      const give = (name, done, run) => kit.button({ label: given === name ? done : name, variant: "flat", cls: "flex-1", onPress: async () => ((given = await run().then(() => name, () => null)), ui.update(), setTimeout(() => ((given = null), ui.update()), 2000)) });
+      return [
+        box("px-3 pt-3 pb-2", { key: "record" }, kit.button({ label: rec?.closing ? "One moment" : "Record 10 seconds", variant: "solid", block: true, autofocus: true, disabled: !rec || rec.closing, onPress: game.record })),
+        r && [
+          heading("Frames"),
+          box("mx-3 mb-3 h-[84] bg-ink-1 rounded-md overflow-hidden", { key: "chart", draw(P, x, y, w, h, look) {
+            const n = Math.min(r.gaps.length, Math.floor(w / 2)), top = Math.min(200, Math.max(40, s.gap.most)), red = look.paint("error-4"), calm = look.paint("bone-3");
+            for (let i = 0; i < n; i++) {
+              const v = Math.max(...r.gaps.slice(Math.floor((i * r.gaps.length) / n), Math.max(Math.floor(((i + 1) * r.gaps.length) / n), Math.floor((i * r.gaps.length) / n) + 1))), high = Math.max(1, Math.min(1, v / top) * (h - 4));
+              P.box(x + (i * w) / n, y + h - high, Math.max(1, w / n - 1), high, v > 50 ? red : calm);
+            }
+          } }),
+          row("Frames per second", String(s["pictures a second"])), row("Median", ms(s.gap.half)), row("99%", ms(s.gap["99%"])), row("Slowest", ms(s.gap.most)),
+          heading("Per frame"),
+          row("Processor", ms(s.processor.half)), row("Graphics card", ms(s.card?.half)), row("Draws", String(Math.round(s.draws.half))), row("Triangles", Math.round(s.triangles.half).toLocaleString("en")),
+          box("flex gap-3 px-3 pt-5", { key: "give" },
+            give("Save", "Saved", async () => {
+              const a = document.createElement("a"), url = URL.createObjectURL(new Blob([rec.text()], { type: "application/json" }));
+              Object.assign(a, { href: url, download: `spire-performance-${r.made.slice(0, 19).replace(/[:T]/g, "-")}.json` }).click();
+              setTimeout(() => URL.revokeObjectURL(url), 5000);
+            }),
+            give("Copy summary", "Copied", () => navigator.clipboard.writeText(rec.text(true)))),
+        ],
+      ];
+    },
     Rig: () => [
       pick("Skeleton", "skeleton", [["", "Off"], ["body", "Body"], ["clips", "Clips"]]),
       flip("Feet on the floor", "feet"),
@@ -171,7 +199,13 @@ function createMenu({ settings, input, apply, game }) {
         toggle("Crouch", !!me.crouch, (v) => (me.crouch = v)),
         toggle("March", !!me.formal, (v) => (me.formal = v)),
         gun && toggle("Gun drawn", gun.drawn, gun.draw),
-        gun?.drawn && [toggle("Both hands", gun.both, () => gun.play("hold")), toggle("Stock", gun.stock, () => gun.play("stock"))],
+        gun?.drawn && toggle("Stock open", gun.stock, () => gun.play("stock")),
+        gun && [
+          heading("Aiming"),
+          toggle("Aim, one hand", gun.posing?.hands === "one", (v) => gun.pose(v ? "one" : null)),
+          toggle("Aim, stock open", gun.posing?.hands === "two", (v) => gun.pose(v ? "two" : null)),
+          gun.posing && choice("Height", [[-0.7, "Down"], [0, "Level"], [0.6, "Up"]], gun.posing.pitch, (v) => gun.pose(gun.posing.hands, v)),
+        ],
         ...Object.entries(MOVES).map(([name, moves]) => [
           heading(name),
           box("grid grid-cols-2 gap-x-1", { key: name }, Object.entries(moves).map(([label, steps]) => link(label, () => game.play(steps), { on: steps.includes(me.playing) }))),
@@ -192,11 +226,12 @@ function createMenu({ settings, input, apply, game }) {
       slider("Lamp glow", "bloom", 0, 2, 0.05, percent),
       slider("Lens streaks", "flare", 0, 2, 0.05, percent),
       slider("Film grain", "grain", 0, 2, 0.05, percent),
+      flip("Soft character edges", "soft"),
       pick("Field of view", "view", [[0.85, "Narrow"], [1, "Normal"], [1.15, "Wide"], [1.3, "Very wide"]]),
       heading("Frames"),
       pick("Frame limit", "cap", [[0, "None"], [0.5, "Half"], [60, "60"], [30, "30"]]),
       document.fullscreenEnabled && toggle("Fullscreen", !!document.fullscreenElement, game.fullscreen),
-      restore(["quality", "resolution", "fog", "shadows", "shafts", "reflections", "detail", "light", "noir", "bloom", "flare", "grain", "view", "cap"]),
+      restore(["quality", "resolution", "fog", "shadows", "shafts", "reflections", "detail", "light", "noir", "bloom", "flare", "grain", "soft", "view", "cap"]),
     ],
     Sound: () => [
       toggle("Sound", !settings.muted, (v) => change({ muted: !v })),
@@ -256,7 +291,7 @@ function createMenu({ settings, input, apply, game }) {
       ];
     },
     Credits: () =>
-      [["Music", ["Last Register"]], ["Animation", ["Universal Animation Library", "Quaternius", "CC0"]], ["Footsteps", ["Vrymaa", "alec_mackay", "SpliceSound", "Freesound, CC0"]], ["Gun", ["Still North Media", "Freesound, CC0"]]].map(([name, lines]) => [
+      [["Music", ["Last Register"]], ["Animation", ["Universal Animation Library", "Quaternius", "CC0"]], ["Footsteps", ["Vrymaa", "alec_mackay", "SpliceSound", "sturmankin", "Breezy2000uk", "IENBA", "Freesound, CC0"]], ["Gun", ["Still North Media", "Freesound, CC0"]]].map(([name, lines]) => [
         heading(name), box("px-3 gap-1", { key: name }, lines.map((l, i) => text(l, i ? "text-bone-2" : ""))),
       ]),
   };
@@ -302,7 +337,7 @@ function createMenu({ settings, input, apply, game }) {
   return {
     view,
     open(name = "Lowtown") {
-      const over = { Poses: "Developer", Rig: "Developer", Views: "Developer" }[name];
+      const over = { Poses: "Developer", Rig: "Developer", Views: "Developer", Performance: "Developer" }[name];
       trail = name === "Lowtown" ? [] : over ? [["Lowtown", over], [over, name]] : [["Lowtown", name]];
       show(name, true);
     },

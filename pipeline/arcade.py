@@ -116,16 +116,25 @@ def balustrade_ring(r, z, a0, a1, solid=True, lamps_every=0):
             newel(*p, lamp=True)
 
 
-def flight(x, y, z, w, n=STEPS, tread=TREAD, rise=STOREY / STEPS, face=pale, tex="ashlar", guards="lr", solid=True, lamps_on=False):
+def flight(x, y, z, w, n=STEPS, tread=TREAD, rise=STOREY / STEPS, face=pale, tex="ashlar", guards="lr", solid=True, lamps_on=False, tuck=0):
     """A stair climbing along +Y from (y, z). Treads are level stone with a
-    chromed nosing. It registers itself as walkable."""
+    chromed nosing. It registers itself as walkable. The last `tuck` metres of
+    the top tread dip under the edge of the floor it reaches, where that edge is
+    curved. Everywhere else a floor has to begin where its stair ends."""
     run, height = n * tread, n * rise
     for i in range(n):
         yy, zz = y + i * tread, z + (i + 1) * rise
         l, r = x - w / 2, x + w / 2
         q((l, yy, zz - rise), (r, yy, zz - rise), (r, yy, zz), (l, yy, zz), face, tex)
-        q((l, yy, zz), (r, yy, zz), (r, yy + tread, zz), (l, yy + tread, zz), face, tex, 0, (l, yy, w, tread))
-        box(x, yy + 0.018, zz - 0.022, w - 0.1, 0.05, 0.03, silver, "plate", skip="bu")
+        end = yy + tread - (tuck if i == n - 1 else 0)
+        q((l, yy, zz), (r, yy, zz), (r, end, zz), (l, end, zz), face, tex, 0, (l, yy, w, end - yy))
+        if end < yy + tread:
+            q((l, end, zz - 0.015), (r, end, zz - 0.015), (r, yy + tread, zz - 0.06), (l, yy + tread, zz - 0.06), face, tex, 0, (l, end, w, tuck))
+        box(x, yy + 0.018, zz - 0.018, w - 0.1, 0.05, 0.03, silver, "plate", skip="bu")
+    if not solid:
+        # Somebody may pass beneath.
+        l, r, low, top = x - w / 2, x + w / 2, z - 0.05, z + height - 0.05
+        q((l, y, low), (l, y + run, top), (r, y + run, top), (r, y, low), iron, "iron")
     for s in (-1, 1):
         X = x + s * (w / 2 + 0.11)
         beam((X, y - 0.1, z - 0.02), (X, y + run, z + height - 0.02), 0.22, 0.46, stone, "ashlar")
@@ -385,7 +394,7 @@ def tram_line():
         kerb(r - 0.05, r + 0.05, PROMENADE - 0.05, 0.055, 0, 2 * pi, 144, silver, "chrome")
         sector(r - 0.13, r - 0.05, PROMENADE - 0.012, 0, 2 * pi, 144, dark, "iron")
     kerb(48.42, 48.86, PROMENADE - 0.2, 0.215, 0, 2 * pi, 144, pale, "ashlar")
-    kerb(48.5, 48.62, PROMENADE + 0.004, 0.018, 0, 2 * pi, 144, "d8c27c", "plate")
+    kerb(48.5, 48.62, PROMENADE + 0.004, 0.025, 0, 2 * pi, 144, "d8c27c", "plate")
     kerb(45.2, 45.62, PROMENADE - 0.3, 0.32, 0, 2 * pi, 144, pale, "ashlar")
 
 
@@ -395,7 +404,7 @@ def concourse():
         walk_ring(38.6, 44.75, GROUND)
         # Gutters with cast grates along both sides of the street.
         for r in (39.1, 44.5):
-            kerb(r - 0.14, r + 0.14, GROUND - 0.02, 0.026, 0, 2 * pi, 144, steel, "plate")
+            kerb(r - 0.14, r + 0.14, GROUND - 0.02, 0.034, 0, 2 * pi, 144, steel, "plate")
         w = 2 * 45.3 * sin(pi / 72)
         for i in range(72):
             a = (i + 0.5) * pi / 36
@@ -439,11 +448,19 @@ def arc_flight(r0, r1, a0, a1, z, top, risers, solid=True, underside=False, lamp
         l, k = min(lo, hi), max(lo, hi)
         sector(r0, r1, h, l, k, 1, pale, "ashlar")
         p, c = polar(r0, lo), polar(r1, lo)
-        face = [(*c, h - rise), (*p, h - rise), (*p, h), (*c, h)]
+        # It faces whoever climbs. Under an open stair it is seen from behind too.
+        face = [(*p, h - rise), (*c, h - rise), (*c, h), (*p, h)]
         if da < 0:
             face = [face[1], face[0], face[3], face[2]]
         q(*face, pale, "ashlar")
-        beam((*p, h - 0.012), (*c, h - 0.012), 0.05, 0.03, silver, "plate")
+        if underside:
+            p, c = [polar(r, lo + (hi - lo) * 0.1) for r in (r0, r1)]
+            low = h - rise - (0.13 if j else 0)
+            face = [(*c, low), (*p, low), (*p, h - 0.01), (*c, h - 0.01)]
+            if da < 0:
+                face = [face[1], face[0], face[3], face[2]]
+            q(*face, iron, "iron")
+        beam((*p, h - 0.003), (*c, h - 0.003), 0.05, 0.03, silver, "plate")
         for r, inward in ((r0 - 0.08, True), (r1 + 0.08, False)):
             a, b = polar(r, lo), polar(r, hi)
             beam((*a, h - rise - 0.02), (*b, h - 0.02), 0.16, 0.4, stone, "ashlar")
@@ -489,7 +506,7 @@ def imperial_stair():
         fence_arc(r0 - 0.1, 0.12, a, b, GROUND, STOREY / 2)
         # The blank triangle under the lower flight closes at its foot.
     a = half + 0.004
-    sector(r0 - 0.16, 45.7, PROMENADE, -a, a, 6, "a59f93", "flagstone")
+    sector(r0 - 0.16, 45.7, PROMENADE, -half, half, 6, "a59f93", "flagstone")
     balustrade_ring(r0 - 0.08, PROMENADE, -a, a)
     walk_ring(r0 + 0.24, 46.4, PROMENADE, -a - 0.006, a + 0.006)
     drum(r0 - 0.16, GROUND, STOREY - 0.01, -a, a, 6, soot, "ashlar")
@@ -511,7 +528,7 @@ def promenade():
         tram_line()
         sector(48.86, 52.85, PROMENADE, 0, 2 * pi, 144, "a9a59b", "flagstone", 4)
         sector(52.85, 55.95, PROMENADE, 0, 2 * pi, 144, "8d7a6d", "brick", 3)
-        kerb(52.72, 52.98, PROMENADE - 0.03, 0.035, 0, 2 * pi, 144, "7f7a72", "ashlar")
+        kerb(52.72, 52.98, PROMENADE - 0.03, 0.042, 0, 2 * pi, 144, "7f7a72", "ashlar")
         walk_ring(45.85, 55.1, PROMENADE)
         opening = 2.45 / 45.4
         for a in AXES:
@@ -618,8 +635,8 @@ def grand_stair():
     with group(0, 55.6, PROMENADE):
         walk(-w / 2 + 0.3, -1.2, w / 2 - 0.3, 0.1, 0)
         flight(0, 0, 0, w, 15, lamps_on=True, solid=False)
-        flight(0, 6, 2.55, w, 15, lamps_on=True, solid=False)
-        slab(0, 5.25, 2.55, w + 0.5, 1.54, 0.3)
+        flight(0, 6, 2.55, w, 15, lamps_on=True, solid=False, tuck=0.17)
+        slab(0, 5.25, 2.55, w + 0.5, 1.5, 0.3)
         walk(-w / 2 + 0.3, 4.3, w / 2 - 0.3, 6.2, 2.55)
         for s in (-1, 1):
             # Galleries on both sides overlook the stair and stay level.
@@ -650,7 +667,8 @@ def pylon():
             z = f * STOREY
             # Out along the left, back along the right.
             flight(-2.15, 1.7, z, 1.55, 15, guards="lr", solid=False)
-            slab(0, 7.15, z + 2.55, 6.3, 2.3, 0.34, "plate", steel)
+            slab(0, 7.25, z + 2.55, 6.3, 2.1, 0.34, "plate", steel)
+            slab(0, 6.08, z + 2.55, 2.74, 0.24, 0.34, "plate", steel)
             walk(-2.8, 5.95, 2.8, 8.0, z + 2.55)
             balustrade((-3.05, 8.2, z + 2.57), (3.05, 8.2, z + 2.57))
             for s in (-1, 1):
@@ -658,10 +676,15 @@ def pylon():
             with group(2.15, 6.2, z + 2.55, pi):
                 flight(0, 0, 0, 1.55, 15, guards="lr", solid=False)
             level = z + STOREY
-            slab(0, 0.4, level, 6.3, 2.7, 0.34, "flagstone")
+            slab(0, 0.375, level, 6.3, 2.65, 0.34, "flagstone")
             walk(-2.85, -1.6, 2.85, 1.9, level)
             for s in (-1, 1):
-                balustrade((s * 3.05, -0.9, level), (s * 3.05, 1.7, level), 1)
+                if f:
+                    balustrade((s * 3.05, -0.9, level), (s * 3.05, 1.7, level), 1)
+                else:
+                    # Level with the galleries, so there is a way through.
+                    balustrade((s * 3.05, 1.24, level), (s * 3.05, 1.7, level), 1)
+                    slab(s * 3.275, 0.6, level, 0.25, 1.2, 0.34, "flagstone")
             for s in (-1, 1):
                 box(s * 0.9, 1.7, level + 3.1, 0.24, 0.2, 0.3, amber, "pane", 6)
                 light((s * 0.9, 1.4, level + 3.1), 7, 7)
@@ -772,7 +795,7 @@ def crown_landing():
             balustrade((0, 50.2, z), (0, 53, z), 1)
         with group(0, 0, 0, s * span):
             slab(0, 54.7, z, 2.5, 3.6, 0.3, "plate", "8b8a84")
-            walk(-0.95, 52, 0.95, 55.9, z)
+            walk(-0.95, 52, 0.95, 54.85, z)  # up to the door
             for t in (-1, 1):
                 balustrade((t * 1.25, 53.0, z), (t * 1.25, 56.1, z), 2)
             newel(1.25, 53, z, lamp=True)

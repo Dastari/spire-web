@@ -231,23 +231,26 @@ class Marks {
     return x1 > x0 && y1 > y0 ? [x0, y0, x1 - x0, y1 - y0, px] : null;
   }
   /** After the city's own faces, while only what lies exactly on them passes. */
-  draw(mirror, polished) {
-    if (!this.programs || this.book.left || !this.list.length) return;
+  draw(mirror, polished, rehearsing = false) {
+    if (!this.programs || this.book.left || !(this.list.length || rehearsing)) return;
     const { gl, lent } = this, [w, h] = lent.size;
     this.drawn = 0;
     for (const kind of [0, 1]) {
       let u = null;
+      const begin = () => {
+        u = this.programs[kind].use();
+        lent.inputs(u, mirror, polished);
+        gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.book.sheet); gl.uniform1i(u.scars, 6);
+        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.sheet); gl.uniform1i(u.marks, 7);
+        gl.bindVertexArray(lent.index); gl.enable(gl.SCISSOR_TEST);
+      };
+      // There may be no window in sight to put a mark on. A corner of any face will do.
+      if (rehearsing) { begin(); gl.uniform1i(u.mark, 0); gl.scissor(0, 0, 1, 1); gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, 0); }
       for (const m of this.list) {
         if (m.window !== !!kind) continue;
         const box = this.frame(m.at, m.size + (m.window ? 0.25 : 0), w, h);
         if (!box || box[4] < 1.2) continue;
-        if (!u) {
-          u = this.programs[kind].use();
-          lent.inputs(u, mirror, polished);
-          gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.book.sheet); gl.uniform1i(u.scars, 6);
-          gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.sheet); gl.uniform1i(u.marks, 7);
-          gl.bindVertexArray(lent.index); gl.enable(gl.SCISSOR_TEST);
-        }
+        if (!u) begin();
         gl.uniform1i(u.mark, m.slot);
         gl.scissor(box[0], box[1], box[2], box[3]);
         for (const f of m.faces) gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, f * 24);

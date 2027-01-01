@@ -29,7 +29,8 @@ exports.open = async (options) => {
 };
 /** The title is gone and the city can be seen. */
 exports.entered = (page) =>
-  page.waitForFunction(() => { try { return front.there; } catch { return false; } }, null, { timeout: +process.env.PATIENCE || 60000, polling: 100 });
+  page.waitForFunction(() => { try { return front.there || (front.trouble && "trouble: " + front.trouble); } catch { return false; } }, null, { timeout: +process.env.PATIENCE || 60000, polling: 100 })
+    .then((got) => got.jsonValue()).then((said) => { if (said !== true) throw Error("The page did not start, " + said); });
 /** Hands for an interface that is drawn: it is asked where things are. */
 exports.hands = (page) => {
   const at = (name, role) => page.evaluate(([name, flags, role]) => {

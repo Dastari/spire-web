@@ -1100,7 +1100,7 @@ layout(location=0) in vec4 wireA;
 layout(location=1) in vec4 wireB;
 layout(location=2) in vec4 span;  // from, to, drop, weight
 layout(location=3) in vec4 dye;   // colour, printed column or -1
-layout(location=4) in float seed;
+layout(location=4) in vec3 rest;  // seed, and the room behind and before it
 out vec3 p,normal;
 out vec2 q;
 flat out vec4 paint;
@@ -1108,8 +1108,9 @@ flat out float wide;
 ${view}
 ${breeze}
 vec3 place(vec2 q){
-    float t=sideX.w,u=mix(span.x,span.y,q.x);
-    vec3 top=hang(wireA.xyz,wireB.xyz,wireA.w,u,t,seed);
+    float t=sideX.w,u=mix(span.x,span.y,q.x),seed=rest.x;
+    // A line swings. A rod on a wall does not.
+    vec3 top=wireB.w>0.?hang(wireA.xyz,wireB.xyz,wireA.w,u,t,seed):mix(wireA.xyz,wireB.xyz,u);
     vec3 along=normalize(wireB.xyz-wireA.xyz);
     vec3 side=normalize(vec3(-along.y,along.x,0.)+1e-5);
     float light=1.-span.w*.62,g=gust(top.xy,t);
@@ -1122,7 +1123,9 @@ vec3 place(vec2 q){
     float drop=span.z*v;
     vec3 r=top;
     r.z-=(drop+swag)*cos(min(1.,swing*light*.8));
-    r+=side*(light*span.z*(swing*.55+wave)+fold+wave*.35);
+    // What the wind presses against a wall comes to rest before it.
+    float blow=light*span.z*(swing*.55+wave)+fold+wave*.35,most=max(.02,(blow>0.?rest.y:rest.z)-.03);
+    r+=side*sign(blow)*most*(1.-exp(-abs(blow)/most));
     r+=along*light*.05*v*sin(t*1.3+phase+q.x*4.);
     return r;
 }
@@ -1797,6 +1800,7 @@ const mixFragment = `
 in vec2 uv;
 uniform sampler2D source,air,depths,still;
 uniform vec4 body; // the walker. w: 1 when she is there
+uniform float feather; // 1: soften her outline
 out vec4 pixel;
 ${view}
 float reach(float d){float n=d*2.-1.;return eye.w>0.?(n+1.)*210.:.09/max(1.0004-n,1e-6);}
@@ -1832,7 +1836,8 @@ void main(){
         vec4 hers=vec4(0.),rest=vec4(0.);
         float bare=0.;
         bool own_=her(at,deep);
-        for(int i=-2;i<3;i++)for(int j=-2;j<3;j++){
+        int about=feather>0.?2:0; // without it she keeps every pixel as it was drawn
+        for(int i=-about;i<=about;i++)for(int j=-about;j<=about;j++){
             ivec2 k=at+ivec2(i,j);
             vec4 s=texelFetch(source,k,0),t=vec4(min(s.rgb,vec3(8.)),1.)*exp(-.5*float(i*i+j*j)/(spread*spread));
             if(her(k,deep)){hers+=t;bare+=clamp(1.-s.a,0.,1.)*t.w;}else rest+=t;
@@ -1861,7 +1866,7 @@ void main(){
                 ivec2 k=at+ivec2(r*vec2(cos(t),sin(t)));
                 if(!her(k,deep))wrap+=vec4(min(texelFetch(source,k,0).rgb*a.a+a.rgb,vec3(2.)),1.);
             }
-            front+=wrap.rgb*.1*(wrap.w*.1)*.55;
+            front+=wrap.rgb*.1*(wrap.w*.1)*.55*feather;
             vec3 back=own_&&rest.w>0.?rest.rgb/rest.w*a.a+a.rgb:c;
             c=mix(back,front,cover);
             skin=bare/hers.w*cover;

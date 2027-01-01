@@ -226,9 +226,15 @@ def terraces():
     """Villas, squares and glasshouses around the outer wall."""
     with around(0):
         n = 144
-        kerb(65.7, 66.05, PROMENADE, STOREY + 0.05, 0, 2 * pi, n, "7a4c3c", "brick")
-        sector(66.0, 77.4, GALLERY, 0, 2 * pi, n, "c9bca5", "paving", 3.5)
-        sector(66.3, 67.0, GALLERY + 0.012, 0, 2 * pi, n, "9b958a", "flagstone", 4)
+        # The edge stands a little proud, but not where a grand stair arrives.
+        for a in AXES[::2]:
+            d = 4 * pi / n
+            kerb(65.7, 66.05, PROMENADE, STOREY - 0.08, a - d / 2, a + d / 2, 2, "7a4c3c", "brick")
+            kerb(65.7, 66.05, PROMENADE, STOREY + 0.05, a + d / 2, a + 2 * pi / 3 - d / 2, n // 3 - 2, "7a4c3c", "brick")
+        # Paving with a border of flags let into it, all at one level.
+        sector(66.0, 66.3, GALLERY, 0, 2 * pi, n, "c9bca5", "paving", 3.5)
+        sector(66.3, 67.0, GALLERY, 0, 2 * pi, n, "9b958a", "flagstone", 4)
+        sector(67.0, 77.4, GALLERY, 0, 2 * pi, n, "c9bca5", "paving", 3.5)
         # Yard behind the towers at promenade level.
         sector(55.95, 65.8, PROMENADE, 0, 2 * pi, 96, "7e766b", "setts", 2)
         walk_ring(66.4, 68.9, GALLERY)

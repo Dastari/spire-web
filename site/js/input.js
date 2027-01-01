@@ -12,15 +12,15 @@ const ACTIONS = {
   crouch: ["Crouch", "KeyX", 6, "On foot"],
   march: ["March", "KeyZ", 10, "On foot"],
   interact: ["Board, leave, ride a lift", "KeyE", 2, "On foot"],
-  auto: ["Follow the route by itself", "KeyB", null, "On foot"],
+  auto: ["Follow the route by itself", "KeyJ", null, "On foot"],
   draw: ["Draw or put away", "Digit1", 3, "Weapon"],
   aim: ["Aim", "ShiftRight", 6, "Weapon"],
   fire: ["Fire", "Enter", 7, "Weapon"],
   reload: ["Reload", "KeyR", 2, "Weapon"],
-  mode: ["Safe, single, automatic", "Digit2", null, "Weapon"],
-  stock: ["Fold or open the stock", "Digit3", null, "Weapon"],
-  hold: ["One hand or two", "Digit4", null, "Weapon"],
-  inspect: ["Look at the weapon", "Digit5", null, "Weapon"],
+  mode: ["Single or automatic", "KeyB", 12, "Weapon"],
+  stock: ["Open or fold the stock", "KeyT", 14, "Weapon"],
+  wheel: ["Weapon wheel, held", "Tab", 5, "Weapon"],
+  inspect: ["Look at the weapon", "KeyY", null, "Weapon"],
   turnLeft: ["Turn left", "ArrowLeft", null, "Camera"],
   turnRight: ["Turn right", "ArrowRight", null, "Camera"],
   turnUp: ["Tilt up", "ArrowUp", null, "Camera"],
@@ -36,10 +36,11 @@ const ACTIONS = {
   menu: ["Menu", "Escape", 9, "Interface"],
   character: ["Character", "KeyI", 8, "Interface"],
   directory: ["Directory", "KeyG", null, "Interface"],
-  moves: ["Poses", "KeyT", 12, "Interface"],
+  moves: ["Poses", "KeyP", 12, "Interface"],
   mute: ["Mute", "KeyM", null, "Interface"],
   hud: ["Hide or show the interface", "KeyH", null, "Interface"],
   fullscreen: ["Fullscreen", "KeyF", null, "Interface"],
+  record: ["Record performance", "KeyO", null, "Interface"],
 };
 const PADS = {
   xbox: ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "L3", "R3", "Up", "Down", "Left", "Right", "Guide"],
@@ -84,13 +85,13 @@ function createInput(saved = {}) {
   defaults();
   // The directory gave its button to the character screen.
   if (saved.buttons?.directory === 8 && !("character" in saved.buttons)) delete saved.buttons.directory;
-  for (const name of Object.keys(ACTIONS)) {
-    // An action newer than the stored choices leaves their keys alone.
-    if (saved.keys && !(name in saved.keys) && Object.values(saved.keys).includes(keys[name])) keys[name] = null;
-    if (saved.keys && name in saved.keys) keys[name] = saved.keys[name];
-    if (saved.buttons && !(name in saved.buttons) && Object.values(saved.buttons).includes(buttons[name])) buttons[name] = null;
-    if (saved.buttons && name in saved.buttons) buttons[name] = saved.buttons[name];
-  }
+  for (const [table, own, i] of [[keys, saved.keys, 1], [buttons, saved.buttons, 2]])
+    for (const name of own ? Object.keys(ACTIONS) : []) {
+      // An action newer than the stored choices leaves their keys alone. Two that share one by themselves go on doing so.
+      const taken = (v) => Object.entries(own).some(([other, now]) => now === v && ACTIONS[other]?.[i] !== v);
+      if (name in own) table[name] = own[name];
+      else if (taken(table[name])) table[name] = null;
+    }
   // The menu must stay within reach whatever was stored.
   keys.menu ??= "Escape";
 

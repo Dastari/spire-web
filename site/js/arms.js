@@ -61,10 +61,22 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
   const flat = (v, u) => V.sub(v, V.mul(u, V.dot(v, u)));
 
   // ---------------------------------------------------------------- an arm
+  /** An arm is not raised alone. The collarbone goes up and forward with it, about a
+   * fifth as far, and takes the shoulder blade along. `to`: where the wrist goes. */
+  const SHOULDER = { up: 0.2, ahead: 0.16, from: 0.5 };
+  function follow(t, k, to, on) {
+    const S = rig.spot(joint("upperarm" + t)), way = V.unit(V.sub(to, S)),
+      across = V.sub(rig.spot(joint("clavicle_r")), rig.spot(joint("clavicle_l"))), flat_ = Math.hypot(across[0], across[1]) || 1,
+      front = [-across[1] / flat_, across[0] / flat_, 0],
+      high = Math.max(0, Math.acos(Math.max(-1, Math.min(1, -way[2]))) - SHOULDER.from);
+    rig.spin(joint("clavicle" + t), -k * SHOULDER.up * high * on, front);
+    rig.twist(joint("clavicle" + t), -k * SHOULDER.ahead * Math.max(0, V.dot(way, front)) * on);
+  }
   /** Bring a wrist to a matrix, in her own directions, and close the fingers.
    * `on`: how much of the way from how the arm was animated. */
   function hold(side, wrist, fingers, on, grip = on) {
     const t = side === "left" ? "_l" : "_r", k = side === "left" ? -1 : 1; // which way is out
+    if (!aim?.own) follow(t, k, V.sub(M.at(wrist), off[side]), on);
     const S = rig.spot(joint("upperarm" + t)), E = rig.spot(joint("lowerarm" + t)), H = rig.spot(joint("hand" + t)),
       a = V.len(V.sub(E, S)), b = V.len(V.sub(H, E));
     const was = turned("hand" + t), hand = Q.mix(was, Q.of(wrist), on), to = V.mix(H, V.sub(M.at(wrist), off[side]), on);
@@ -75,6 +87,7 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
       pole = V.unit(flat(V.mix(posed, free, on), u)),
       x = (a * a - b * b + d * d) / (2 * d), h = Math.sqrt(Math.max(0, a * a - x * x)),
       elbow = V.add(S, V.add(V.mul(u, x), V.mul(pole, h))), end = V.add(S, V.mul(u, d));
+    if (k > 0) Object.assign(arm, { reach: a + b, far });
     // Both bones bend about one hinge. At rest the arm points sideways and bends forward.
     const bone = (name, from, dest, half) => {
       const D = V.unit(V.sub(dest, from)), B = V.unit(flat(V.mul(pole, -1), D)), X = V.mul(D, -k),
@@ -135,6 +148,26 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
   }
   const HIP = { out: 0.2, ahead: -0.045, up: 0.02, lean: 0.12, flare: 0.1 }; // metres from the middle of her hips to the middle of the gun
 
+  // One hand on the gun: she stands sideways, that shoulder to what she aims at, so the arm is no beam out of
+  // her middle. Her head turns to it and leans a little to the sights. Radians, metres.
+  // Walking, her chest stands as far sideways as her legs leave it, but never square to it.
+  const SIDEWAYS = { still: 0.85, least: 0.3, lean: 0.16, nod: 0.04, free: 0.1, straight: 0.975, bent: 0.93 };
+  const arm = { reach: 1, far: 1 }; // how long her right arm is, and how far her hand is from her shoulder
+  let sidelong = 0, // how far her chest is turned away from where she aims
+    sights = 0; // how far her head has come to them
+  function sighting(yaw) {
+    // The resting pose stands upright along y and looks along z.
+    const k = sights, at = Q.turn(turned("Head"), [0, 0, 1]), want = yaw - me.yaw,
+      left = want - Math.atan2(at[0], at[1]), by = Math.atan2(Math.sin(left), Math.cos(left)) * k, way = [Math.sin(want), Math.cos(want), 0];
+    rig.twist(joint("neck_01"), by * 0.4);
+    rig.twist(joint("Head"), by * 0.6);
+    rig.spin(joint("neck_01"), SIDEWAYS.lean * 0.4 * k, way);
+    rig.spin(joint("Head"), SIDEWAYS.lean * 0.6 * k, way);
+    rig.spin(joint("Head"), -SIDEWAYS.nod * k, [way[1], -way[0], 0]);
+    // Turned so far, her other hand would hang in her thigh.
+    rig.spin(joint("upperarm_l"), SIDEWAYS.free * k, [Math.sin(me.turn), Math.cos(me.turn), 0]);
+  }
+
   // ---------------------------------------------------------------- each step
   /** Through her own eyes, looking steeply: her body is in the way below, and
    * above her arm runs out. The gun moves on ahead, or comes nearer. */
@@ -172,12 +205,20 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
     }
     h.pace = me.speed < 0.15 ? 0 : me.speed < 2.6 ? 1 : 2;
     h.stride = me.stride;
-    h.hold = lamp ? "one" : h.asked || "one";
+    // One hand holds it. With the stock at her shoulder it takes both.
+    h.hold = !lamp && (h.stock > 0.5 || h.clip?.name.startsWith("stock")) ? "two" : "one";
     // ---- how the gun is held: raised, up for a clip, or hanging
     const up = aim || h.cycle || (h.busy && !h.clip.c.holster);
     loose += ((up ? 0 : 1) - loose) * near(dt, up ? 11 : 6.5);
+    const one = aim && !aim.ready && !aim.own && h.drawn && h.hold === "one", legs = one ? Math.atan2(Math.sin(me.yaw - aim.yaw), Math.cos(me.yaw - aim.yaw)) : 0,
+      side = !one ? 0 : me.speed < 0.2 ? SIDEWAYS.still : Math.max(SIDEWAYS.least - 0.35 * Math.max(0, legs), Math.min(SIDEWAYS.still + 0.1, -legs));
+    sidelong += (side - sidelong) * near(dt, 7);
+    sights += ((one ? 1 : 0) - sights) * near(dt, 7);
+    if (aim && sights > 0.004) sighting(aim.yaw);
     const eyes = rig.spot(joint("Head"));
-    const want_ = [eyes[0] * 0.5, eyes[1] + 0.085, eyes[2] + 0.075 + off.eyes];
+    // Her eyes are ahead of that joint, on the side she looks to.
+    const way = aim ? aim.yaw - me.yaw : 0;
+    const want_ = [eyes[0] * mix(0.5, 1, sights) + Math.sin(way) * 0.085, eyes[1] + Math.cos(way) * 0.085, eyes[2] + 0.075 + off.eyes];
     lens = lens.map((v, i) => mix(v, want_[i], near(dt, i === 2 ? 9 : 14)));
     const eye = aim?.own ? clear(aim.own(), aim) : M.point(house, lens), facing = aim ? aim.yaw : me.yaw + (me.turn || 0);
     now = gun.step(dt, {
@@ -189,6 +230,12 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
     arms.right = me.parts.hands ? now.right.on : 0;
     arms.left = me.parts.hands ? now.left.on : 0;
     if (arms.right > 0.001) hold("right", M.mul(home, now.right.wrist), now.right.fingers, now.right.on);
+    // Her arm is stretched out, and while she walks a little bent, to take up her steps.
+    const out_ = STREET["one aim"];
+    if (one && now.right.on > 0.9 && !busy) {
+      const all = arm.reach * (me.speed < 0.2 ? SIDEWAYS.straight : SIDEWAYS.bent);
+      out_.at[0] = Math.max(out_.least, Math.min(out_.least + 0.3, out_.at[0] + (all - arm.far) * near(dt, 4)));
+    }
     if (arms.left > 0.001) hold("left", M.mul(home, now.left.wrist), now.left.fingers, now.left.on);
     kick *= Math.exp(-dt * 11);
     climb *= Math.exp(-dt * 5);
@@ -281,7 +328,11 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
   }
 
   return {
-    arms,
+    arms, shoulder: SHOULDER, sideways: SIDEWAYS,
+    /** How far her chest is turned to the left of where she aims, in radians. */
+    /** One hand holds it out. */
+    get single() { return sights > 0.3; },
+    get sidelong() { return sidelong; },
     get gun() { return gun; },
     /** There is one, and she has it with her. */
     get ready() { return !!gun && owned; },
@@ -304,6 +355,9 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
       return (loading ||= WEAPONS.Carried.load(draw.gl, "").then((g) => {
         gun = g;
         FILLS.street = { at: g.gun.moves.filling.at, turn: g.gun.moves.filling.turn };
+        // With that shoulder forward the hand gets further out.
+        const { at: [out, ...at], turn } = g.gun.moves.stances["one aim"];
+        STREET["one aim"] = { at: [out + 0.1, ...at], turn, least: out };
         stances = Object.fromEntries(Object.keys(STREET).map((k) => [k, g.gun.moves.stances[k]]));
         // One of them is in the chamber.
         const { size = 20, rounds = size } = ammo().inside || {};
@@ -336,12 +390,16 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
     /** Raise it that way, or let it sink again with nothing. */
     raise(way) { aim = way; },
     trigger(on) { trigger = on; },
-    play(name) {
+    play(name, more) {
       if (name === "reload") return this.reload();
       if (!this.drawn || filling) return false;
-      if (name === "hold") return !lamp && !!(gun.gun.asked = gun.gun.asked === "two" ? "one" : "two");
-      return gun.gun.play(name);
+      const g = gun.gun;
+      if (name === "mode") return g.play("selector", { to: g.setting === "20" ? "1" : "20" });
+      // Her other hand has to be free to open it.
+      return !(name === "stock" && lamp && g.stock < 0.5) && g.play(name, more);
     },
+    /** How it is held and set, for those who show it. */
+    get handling() { return gun && { stock: gun.gun.stock > 0.5, setting: gun.gun.setting }; },
     /** The next magazine. Where magazines count and none in her pockets has more
      * than the one in the gun, she fills those from the box, one after another.
      * Once more: enough. */

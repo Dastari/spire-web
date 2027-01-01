@@ -377,10 +377,14 @@ def column_decks():
                 newel(*polar(10.62, x + s * 0.15), level, lamp=True)
         balustrade_ring(7.95, level, 0, 2 * pi, False)
         for i in range(24):
-            with group(0, 0, level, (i + 0.5) * pi / 12):
-                beam((0, 10.5, -0.45), (0, 3.0, -3.4), 0.2, 0.24, steel)
+            a = (i + 0.5) * pi / 12
+            # Under an opening a bracket carries the inner walk only, so the
+            # stair that comes up there has its headroom.
+            open_ = any((a - lo + 0.1) % (2 * pi) < hi - lo + 0.13 for lo, hi in holes)
+            with group(0, 0, level, a):
+                beam((0, 9.14 if open_ else 10.5, -0.45), (0, 3.0, -3.4), 0.2, 0.24, steel)
                 if i % 4 == 0:
-                    box(0, 9.0, -0.47, 0.3, 0.9, 0.06, "e6e2ac", "pane", 4)
+                    box(0, 8.7 if open_ else 9.0, -0.47, 0.3, 0.9, 0.06, "e6e2ac", "pane", 4)
                     light((0, 9.0, -0.7), 6, 7, size=0.4)
         for x in lifts:
             with group(0, 0, level, x):

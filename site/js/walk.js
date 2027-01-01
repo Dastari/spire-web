@@ -264,7 +264,7 @@ function orbit(dt) {
   districtView.yaw += dt * (1.42 * (held("turnRight") - held("turnLeft")) + 2.4 * settings.stick * look.x);
   const lean = dt * (0.8 * (held("turnUp") - held("turnDown")) - 1.3 * settings.stick * look.y * upright());
   if (lean) districtView.pitch = tilt(districtView.pitch + lean);
-  const rate = held("further") - held("closer");
+  const rate = wheel ? 0 : held("further") - held("closer");
   if (rate) magnify(Math.exp(dt * rate));
   takeAim(dt);
   const moved = move(dt, districtView.yaw);
@@ -411,11 +411,13 @@ function move(dt, yaw) {
     const front = facing();
     if (front !== null && !me.airborne) {
       // Her front stays with the gun. Her legs go where she goes, or backwards.
-      let legs = front;
+      let legs = front - (arms?.sidelong || 0) * 0.75;
       if (v > 0.2) {
         const off = angle(Math.atan2(me.vx, me.vy) - front);
-        me.back = Math.abs(off) > (me.back ? 1.45 : 1.85);
-        legs += clamp(me.back ? angle(off + Math.PI) : off, -1.25, 1.25);
+        // Sideways to the gun, she steps to her right backwards and to her left ahead, so she keeps her stance.
+        const from = !arms?.single ? [1.45, 1.85] : off > 0 ? [0.95, 1.2] : [1.75, 2];
+        me.back = Math.abs(off) > from[me.back ? 0 : 1];
+        legs = front + clamp(me.back ? angle(off + Math.PI) : off, -1.25, 1.25);
       } else me.back = false;
       me.yaw += angle(legs - me.yaw) * (1 - Math.exp(-dt * 11));
     } else {
@@ -441,7 +443,8 @@ function move(dt, yaw) {
   me.look = character.open ? character.facing : overhead || riding || flying ? undefined : yaw;
   me.lamp = lampInHand;
   const front = facing(), own = front !== null && ownEyes();
-  me.turn = front === null ? 0 : clamp(angle(front - me.yaw), -1.4, 1.4);
+  // Her chest follows the gun, or stands sideways to it.
+  me.turn = front === null ? 0 : clamp(angle(front - (arms?.sidelong || 0) - me.yaw), -1.4, 1.4);
   me.raised = !!arms?.aiming;
   me.lean = me.raised ? sight.pitch : own ? state.pitch * (arms?.drawn ? 1 : 0.6) : 0;
   me.update(dt);
@@ -539,7 +542,7 @@ function update(dt) {
   const { held, look } = input,
     turn = 1.9 * (held("turnRight") - held("turnLeft")) + 2.7 * settings.stick * look.x,
     lean = 1.1 * (held("turnUp") - held("turnDown")) - 1.6 * settings.stick * look.y * upright(),
-    away = held("further") - held("closer");
+    away = wheel ? 0 : held("further") - held("closer");
   if (turn) swing = null;
   if (swing !== null) {
     const left = angle(swing - state.yaw),
@@ -565,6 +568,15 @@ const sight = { yaw: 0, pitch: 0, ready: false, own: null };
  * trigger raises it, and then the left button or the right trigger fires. */
 function takeAim(dt) {
   if (!arms) return;
+  if (posing && !busy && !riding && !journey?.auto) {
+    // A pose to look at from all sides: she keeps her front while the camera goes round her.
+    if (!arms.drawn) arms.draw(true);
+    if (me.speed > 0.2) posing.yaw = state.yaw;
+    Object.assign(sight, { yaw: posing.yaw, pitch: posing.pitch, ready: false, own: null });
+    arms.raise(sight);
+    arms.trigger(false);
+    return;
+  }
   const able = (arms.drawn || arms.filling) && !flying && !riding && !busy && !me.busy() && !journey?.auto && !character.open && !input.steering(),
     key = input.down.has(input.keys.fire), // this one raises it too
     up = able && (mouseAim || mouseFire || thumbFire || key || !!input.held("aim")),
@@ -595,6 +607,14 @@ function takeAim(dt) {
   arms.trigger(up && (mouseFire || thumbFire || key || !!input.held("fire")));
 }
 const aimed = { yaw: 0, pitch: 0 };
+/** From the Developer menu: she holds the gun up, with one hand or both, at a height. */
+let posing = null;
+function pose(hands, pitch = posing?.pitch ?? 0) {
+  if (!arms?.ready) return;
+  if (hands && !arms.gun.gun.clip) arms.gun.gun.stock = +(hands === "two");
+  posing = hands ? { hands, pitch, yaw: posing?.yaw ?? me.yaw } : null;
+  ui.update();
+}
 /** Her eyes in the street. Looking down she bends over, so they are ahead of her
  * body and not in it, and looking up they lie back. The gun asks once she has
  * taken her step, or it would lag behind the picture by a frame. */
@@ -605,8 +625,9 @@ function eyesNow() {
   return [me.x + s * ahead, me.y + c * ahead, z - (riding ? 0 : 0.12 * (1 - Math.cos(state.pitch)))];
 }
 let thumbFire = false;
-/** What her hands have to do with: the gun and a lamp. */
+/** What her hands have to do with: the gun and a lamp. And what her steps sound like. */
 function carries(worn) {
+  sound.wear(worn.shoes ? STOCK.things[worn.shoes][3].sole : "bare");
   arms?.carry(worn.main === "skorpion" || worn.side === "skorpion", worn.off === "lamp");
 }
 
@@ -1001,7 +1022,7 @@ async function fullscreen(on = !document.fullscreenElement) {
 }
 const free = () => !riding && !busy;
 // Her own actions rest while the free camera is out. Their keys fly it.
-const GROUNDED = new Set(["jump", "roll", "crouch", "march", "interact", "eyes", "levelUp", "levelDown", "draw", "reload", "mode", "stock", "hold", "inspect"]);
+const GROUNDED = new Set(["jump", "roll", "crouch", "march", "interact", "eyes", "levelUp", "levelDown", "draw", "reload", "mode", "stock", "wheel", "inspect"]);
 // Buttons of a controller that do something else while the gun is out.
 const lent = (name, to) => input.device === "pad" && arms?.drawn && input.buttons[name] !== null && input.buttons[name] === input.buttons[to];
 const PRESSED = {
@@ -1013,9 +1034,9 @@ const PRESSED = {
   auto: () => walkRoute(),
   draw: () => free() && arms?.draw(),
   reload: () => !(offered && lent("reload", "interact")) && arms?.play("reload"),
-  mode: () => arms?.play("selector"),
-  stock: () => arms?.play("stock"),
-  hold: () => arms?.play("hold"),
+  mode: () => arms?.play("mode"),
+  stock: () => !(overhead && lent("stock", "levelDown")) && arms?.play("stock"),
+  wheel: () => openWheel(),
   inspect: () => arms?.play("inspect"),
   view: () => (flying ? land() : switchCamera()),
   free: () => (flying ? land() : takeOff()),
@@ -1028,10 +1049,11 @@ const PRESSED = {
   levelDown: () => overhead && showLevel((level ?? LEVELS.length) - 1),
   menu: () => performance.now() - escaped > 250 && (character?.open ? character.close() : menu.toggle()),
   directory: () => (character?.close(), menu.toggle("Directory")),
-  moves: () => (character?.close(), menu.toggle("Poses")),
+  moves: () => lent("moves", "mode") || (character?.close(), menu.toggle("Poses")),
   mute: () => menu.change({ muted: !settings.muted }),
   hud: () => ((bare = !bare), ui.update()),
   fullscreen: () => fullscreen(),
+  record: () => record(),
 };
 input.press = (name) => {
   sound.start();
@@ -1042,7 +1064,7 @@ input.changed = () => {
   menu.refresh();
 };
 /** Put changed settings to work and keep them. */
-const PICTURE = ["resolution", "fog", "shadows", "shafts", "reflections", "detail", "noir", "bloom", "flare", "light", "grain", "view", "ring", "skeleton"];
+const PICTURE = ["resolution", "fog", "shadows", "shafts", "reflections", "detail", "noir", "bloom", "flare", "light", "grain", "view", "soft", "ring", "skeleton"];
 function apply(changes) {
   const seen = PICTURE.filter((k) => k in changes);
   if (seen.length) drawing?.set(Object.fromEntries(seen.map((k) => [k, settings[k]])));
@@ -1070,8 +1092,10 @@ addEventListener("blur", () => {
 // So does a finger. Shift or the middle button pans the overhead view. Two
 // fingers zoom.
 let still = true; // no drag yet, so it may be a click
+/** Out in the city, with no page in the way. */
+const roaming = () => front.there && !!me && !input.steering() && !character?.open && !guideShown;
 const captured = createCapture(canvas, {
-  wanted: () => settings.capture && input.device !== "touch" && front.there && !!me && !input.steering() && !character?.open && !guideShown,
+  wanted: () => settings.capture && input.device !== "touch" && roaming(),
   lost: () => ((escaped = performance.now()), menu.open()),
 });
 let escaped = -9e9; // when Escape freed the mouse. The same key must not close the menu again
@@ -1103,10 +1127,56 @@ function lookBy(dx, dy, { steers = true, pans = false } = {}) {
   state.pitch = nod(state.pitch - up * rate);
 }
 const walking = () => ["forward", "back", "left", "right"].some(input.held);
+// ------------------------------------------------------------- the wheel
+/** All there is to do with the gun, in a ring. It stays as long as its key is held: a mouse or
+ * a stick points, letting go chooses. A finger opens it at the read-out and taps. */
+let wheel = null; // { x, y: which way it is pointed, at: the choice, finger }
+const wheelOf = ({ setting, stock }, drawn) => {
+  const fire = (to, label, icon) => ({ value: to, label, icon, on: drawn && setting === to, disabled: !drawn, run: () => setting === to || arms.play("selector", { to }) }),
+    act = (value, label, look, run = () => arms.play(value)) => ({ value, label, ...look, disabled: !drawn, run });
+  return [
+    fire("20", "Automatic", "rounds"),
+    act("stock", stock ? "Fold stock" : "Open stock", { icon: "stock" }),
+    act("inspect", "Inspect", { icon: "eye" }),
+    { ...act("draw", drawn ? "Put away" : "Draw", { mark: "skorpion" }, PRESSED.draw), disabled: false },
+    fire("1", "Single", "round"),
+  ];
+};
+function openWheel(finger = false) {
+  // Without the gun in her hand that button of a controller moves the camera.
+  if (wheel || !arms?.ready || riding || character?.open || (input.device === "pad" && !arms.drawn)) return;
+  wheel = { x: 0, y: 0, at: null, finger };
+  ui.update();
+}
+function shutWheel(choose) {
+  const choice = choose && wheel?.at !== null && wheelOf(arms.handling, arms.drawn)[wheel.at];
+  wheel = null;
+  ui.update();
+  if (choice && !choice.disabled) choice.run();
+}
+/** Near the middle nothing is chosen. */
+function pointWheel(x, y, far = Math.hypot(x, y)) {
+  const n = wheelOf(arms.handling, arms.drawn).length, k = Math.min(1, 110 / (far || 1)), at = far < 36 ? null : Math.round((Math.atan2(x, -y) / (2 * Math.PI) + 1) * n) % n;
+  Object.assign(wheel, { x: x * k, y: y * k });
+  if (at !== wheel.at) (wheel.at = at), ui.update();
+}
+/** Every picture while it is open. */
+function turnWheel() {
+  const { look } = input;
+  if (!arms?.ready || flying || riding || menu.page() || input.steering()) return shutWheel(false);
+  if (Math.hypot(look.x, look.y) > 0.5) pointWheel(look.x * 100, look.y * 100);
+  look.x = look.y = 0;
+  if (!wheel.finger && !input.held("wheel")) shutWheel(true);
+}
+addEventListener("blur", () => wheel && shutWheel(false));
 canvas.onpointerup = (e) => captured.on && pressing(e);
 canvas.onpointerdown = (e) => {
   if (e.pointerType === "touch") input.touch();
   swing = null;
+  if (wheel) {
+    stale = true; // this click chooses and fires nothing
+    return shutWheel(e.pointerType !== "touch");
+  }
   if (captured.on) return pressing(e);
   if (e.button === 1) e.preventDefault();
   touches.set(e.pointerId, e);
@@ -1114,9 +1184,23 @@ canvas.onpointerdown = (e) => {
   still = true;
   pressing(e);
   canvas.setPointerCapture(e.pointerId);
-  if (e.pointerType === "mouse") canvas.classList.add("held");
 };
+/** A hand that turns the view hides its pointer. The drag may end unseen, when the mouse is captured
+ * or a page opens, so this is looked at every picture and never left standing. */
+function minding() {
+  captured.mind();
+  if (captured.on && drag?.pointerType === "mouse") {
+    touches.delete(drag.pointerId);
+    drag = null;
+    still = false;
+  }
+  canvas.classList.toggle("held", drag?.pointerType === "mouse" && !captured.on && roaming());
+}
 canvas.onpointermove = (e) => {
+  if (wheel && e.pointerType === "mouse") {
+    pressing(e);
+    return captured.on ? pointWheel(wheel.x + e.movementX, wheel.y + e.movementY) : pointWheel(e.clientX - innerWidth / 2, e.clientY - innerHeight / 2);
+  }
   if (captured.on && e.pointerType !== "touch") {
     pressing(e);
     // Some browsers now and then report a leap that nobody made.
@@ -1126,6 +1210,11 @@ canvas.onpointermove = (e) => {
   }
   const old = touches.get(e.pointerId);
   if (!old) return;
+  if (e.pointerType === "mouse" && !e.buttons) {
+    touches.delete(e.pointerId);
+    drag = null;
+    return;
+  }
   touches.set(e.pointerId, e);
   pressing(e);
   const dx = e.clientX - old.clientX,
@@ -1157,7 +1246,6 @@ canvas.onlostpointercapture = (e) => {
   touches.delete(e.pointerId);
   drag = null;
   mouseAim = mouseFire = false;
-  canvas.classList.remove("held");
   // A click beside the drawer shuts it. A drag only turns the view.
   if (still) menu.close();
 };
@@ -1195,20 +1283,22 @@ const triggerPad = {
   end: () => (thumbFire = false),
 };
 /** What the gun has to show for itself: the rounds in it and in her pockets, how it is set, and while she aims where. */
-const SETTINGS = { 0: "Safe", 1: "Single", 20: "Automatic" };
+const SETTINGS = { 1: "Single", 20: "Automatic" };
 // Through her own eyes the dot is there as long as the gun is out.
-const gunState = () => (arms?.ready ? (arms.drawn || arms.filling ? [...arms.rounds, settings.physical, !overhead && !flying && (arms.aiming || ownEyes())].join() : "worn") : "");
+const gunState = () => (arms?.ready ? (arms.drawn || arms.filling ? [...arms.rounds, arms.handling.stock, settings.physical, settings.hints, input.device, !overhead && !flying && (arms.aiming || ownEyes())].join() : "worn") : "");
 let gunShown = "";
 function gunHud(touch, gun = arms) {
   if (!gun?.ready || riding || flying) return null;
-  const { drawn, filling } = gun, [rounds, size, setting, spare] = gun.rounds, { kind } = character.ammo, round = "rounded-full bg-black/30 text-shadow";
+  const { drawn, filling } = gun, [rounds, size, setting, spare] = gun.rounds, { stock } = gun.handling, { kind } = character.ammo, keys = drawn && !touch && settings.hints,
+    way = (name, label, on) => box(cx("flex items-center gap-1.5", on && "text-bone-4"), { key: name }, capOf(input, name), text(label)), round = "rounded-full bg-black/30 text-shadow";
   return [
     gunState().endsWith("true") && box("absolute inset-0 items-center justify-center", { key: "sight" }, box("size-[7] rounded-full bg-bone-4/90 border border-black/60")),
-    (drawn || filling) && box("absolute right-6 flex items-center gap-5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds" },
+    (drawn || filling) && box("absolute right-6 flex items-center gap-5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds", ...(touch && drawn && { role: "button", label: "Weapon", skip: true, onPress: () => openWheel(true) }) },
       box("w-[104] h-[58] text-bone-4", { draw: (P, x, y, w, h, look) => P.mark(size ? "skorpion" + size : "skorpion", x, y - (w - h) / 2, w, look.color) }),
       box("items-end gap-0.5 min-w-[70]", {},
         box("flex items-baseline gap-1.5", {}, text(String(rounds), cx("text-3xl font-medium leading-none tabular", !rounds && "text-error-4")), text("/ " + spare, "text-sm text-bone-2 tabular")),
-        box("flex gap-2 text-xs text-bone-2", {}, kind && text(kind.name, "text-bone-4"), text(SETTINGS[setting] ?? "")))),
+        box("flex gap-2 text-xs text-bone-2", {}, kind && text(kind.name, "text-bone-4"), !keys && text(SETTINGS[setting] ?? "")),
+        keys && box("flex items-center gap-4 pt-1.5 text-sm text-bone-2", { key: "ways" }, way("mode", SETTINGS[setting] ?? ""), way("stock", stock ? "Fold stock" : "Open stock")))),
     touch && drawn && box("absolute right-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/30 items-center justify-center", { key: "fire", role: "button", label: "Fire", skip: true, drag: triggerPad },
       box("size-[34] rounded-full bg-bone-3/45")),
     touch && drawn && box("absolute right-[134] bottom-6", { key: "reload" }, kit.button({ icon: "refresh", name: "Reload", variant: "ghost", size: "lg", skip: true, cls: round, onPress: () => PRESSED.reload() })),
@@ -1216,23 +1306,65 @@ function gunHud(touch, gun = arms) {
   ];
 }
 /** Every figure the gun can show, each where it will stand. Drawn for the first time a letter takes its time. */
-const gunLetters = () => Array.from({ length: 21 }, (_, i) => box("absolute inset-0", { key: "rehearsal" + i }, gunHud(false, { ready: true, drawn: true, rounds: [i, i % 2 ? 10 : 20, [0, 1, 20][i % 3], (i % 10) * 11 || 10] })));
+const gunLetters = () => [
+  ...Array.from({ length: 21 }, (_, i) => box("absolute inset-0", { key: "rehearsal" + i }, gunHud(false, { ready: true, drawn: true, handling: { stock: i % 2 > 0 }, rounds: [i, i % 2 ? 10 : 20, [1, 20][i % 2], (i % 10) * 11 || 10] }))),
+  ...[true, false].map((on) => box("absolute inset-0", { key: "rehearsal wheel" + on }, kit.wheel({ options: wheelOf({ setting: "20", stock: on }, on) }))),
+];
 /** A way into the menu and, where there is something to board or ride, one
  * line about it. */
 function hud() {
-  if (bare || character?.open || guideShown) return null;
+  if (character?.open || guideShown) return null;
+  const ring = wheel && !menu.page() && box("absolute inset-0 items-center justify-center", { key: "wheel" }, kit.wheel({ options: wheelOf(arms.handling, arms.drawn), at: wheel.at, size: Math.min(380, innerHeight - 32, innerWidth - 32), onPick(value) {
+    wheel.at = wheelOf(arms.handling, arms.drawn).findIndex((o) => o.value === value);
+    shutWheel(true);
+  } }));
+  if (bare) return ring;
   const { text: does, note, does: name } = offering || {};
   return box("absolute inset-0", {},
-    box("absolute left-4 top-4", { key: "menu" }, kit.button({ icon: "menu", name: "Menu", variant: "ghost", size: "lg", skip: true, cls: "bg-black/30 text-shadow", onPress: () => menu.open() })),
+    // Where there is no pointer, a button to click is of no use: it says what to press. A finger gets a button.
+    input.device === "touch" ? box("absolute left-4 top-4", { key: "menu" }, kit.button({ icon: "menu", name: "Menu", variant: "ghost", size: "lg", skip: true, cls: "bg-black/30 text-shadow", onPress: () => menu.open() }))
+      : !menu.page() && box("absolute left-4 top-3", { key: "menu" }, kit.prompt({ cap: capOf(input, "menu"), label: "Menu", skip: true, cls: "text-sm text-bone-3", onPress: () => menu.open() })),
+    recorder?.on && box("absolute right-5 top-10 flex items-center gap-2 text-sm text-shadow", { key: "recording" }, box("size-[10] rounded-full bg-red-4"), text(String(recorder.left), "tabular")),
     settings.rate && text(rate, "absolute right-5 top-5 text-xs text-bone-2 tabular text-shadow", { key: "rate" }),
     offering && box("absolute inset-x-0 bottom-[10%] items-center touch:bottom-[24%]", { key: "prompt" },
       kit.prompt({ cap: does && input.device !== "touch" ? capOf(input, name) : null, label: does, note, skip: true, cls: "bg-black/45 pr-4 rounded-lg", onPress: offered ? () => offered?.() : undefined })),
     !menu.page() && gunHud(input.device === "touch"),
+    ring,
     input.device === "touch" && !menu.page() && box("absolute left-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/20", {
       key: "stick", role: "stick", label: "Walk", skip: true, drag: thumb,
       draw: (P, x, y, w, h, look) => P.box(x + 28 + strafe * 31, y + 28 - advance * 31, 40, 40, look.paint("bone-3/45"), { r: 20 }),
     }));
 }
+// ------------------------------------------------------------- recording
+let recorder = null;
+/** Ten seconds from now, out in the city. Again: enough. The page with what came of it opens by itself. */
+function record() {
+  if (!recorder || recorder.closing) return;
+  if (recorder.on) return void recorder.stop();
+  menu.close();
+  character?.close?.();
+  // The menu slides out first. It is not what is looked at.
+  setTimeout(() => recorder.start(), 400);
+}
+const recorderOf = (gl) => createRecorder(gl, {
+  facts() {
+    const card = gl.getExtension("WEBGL_debug_renderer_info"), { width, height, quality } = drawing.info();
+    return {
+      version: front.version, made: new Date().toISOString(), browser: navigator.userAgent, threads: navigator.hardwareConcurrency ?? null, memory: navigator.deviceMemory ?? null,
+      card: gl.getParameter(card ? card.UNMASKED_RENDERER_WEBGL : gl.RENDERER), extensions: gl.getSupportedExtensions().filter((e) => /timer|parallel|compressed|aniso|multi_draw|float/.test(e)), lean: window.lean || 0,
+      screen: [innerWidth, innerHeight, devicePixelRatio], display: +display.ms.toFixed(2), picture: [width, height], quality, settings: { ...settings }, loaded: Object.fromEntries(Object.entries(front.ends).map(([k, v]) => [k, Math.round(v)])),
+    };
+  },
+  state: () => ({
+    place: [me.x, me.y, me.z].map((v) => +v.toFixed(1)), way: +state.yaw.toFixed(2), speed: +me.speed.toFixed(1), view: character.open ? "character" : flying ? "free" : overhead ? "overhead" : riding ? "tram" : ownEyes() ? "eyes" : "street",
+    quality: drawing.info().quality, gun: !!arms?.drawn, page: menu.page(), broken: damage ? damage.props.list.filter((p) => p.opened).length : null, dark: damage ? damage.relight.lamps.filter((l) => l.out).length : null, marks: damage ? damage.marksOf.list.length : null,
+  }),
+  changed() {
+    if (recorder?.result && !recorder.shown) (recorder.shown = true), menu.open("Performance");
+    if (recorder?.on) recorder.shown = false;
+    ui.update();
+  },
+});
 // The pages that show every component. They are fetched when first asked for.
 let guideShown = false;
 async function showGuide() {
@@ -1328,6 +1460,7 @@ function heard(name) {
 }
 /** The gun, and what it does to the street. */
 function gunHeard(name, more, at) {
+  if (!name.startsWith("begins") && !name.startsWith("ends")) recorder?.note("gun " + name);
   if (!flying && overhead && districtView.ortho > 32) return;
   if (name === "lands") cityNav.stand(me.x, me.y, me.ground, 0.3);
   sound.event("gun", { name, more, at, surface: name === "lands" ? cityNav.ground() : null });
@@ -1359,7 +1492,9 @@ const menu = createMenu({
       reset();
     },
     me: () => me,
-    gun: () => (arms?.ready ? { drawn: arms.drawn, both: arms.gun.gun.hold === "two", stock: arms.gun.gun.stock > 0.5, draw: (on) => arms.draw(on), play: (name) => arms.play(name) } : null),
+    gun: () => (arms?.ready ? { drawn: arms.drawn, stock: arms.gun.gun.stock > 0.5, draw: (on) => (on || pose(null), arms.draw(on)), play: (name) => arms.play(name), posing, pose } : null),
+    recorder: () => recorder,
+    record,
     refill: () => (character?.ammo.fill(), ui.update()),
     mend: () => damage?.reset(),
     character: () => character?.show(),
@@ -1411,6 +1546,7 @@ createRenderer(canvas)
     showcase = createShowcase({ gl: draw.gl, input, arms, her: draw.sable, there: () => character.open });
     character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp, wears: carries, loaded: () => arms.gun?.gun.loaded, physical: () => settings.physical, showcase });
     draw.standing = (x, y, z) => cityNav.stand(x, y, z, 0.7) !== null;
+    recorder = recorderOf(draw.gl);
     apply(settings);
     reset();
     switchCamera();
@@ -1436,17 +1572,26 @@ createRenderer(canvas)
       }));
       await made.ready;
       draw.damage((damage = made));
-      if (front.there) made.on((name, more, at) => sound.event("damage", { name, more, at }));
+      if (front.there) made.on((name, more, at) => (recorder.note("breakables " + name), sound.event("damage", { name, more, at })));
     }
     function show(now) {
+      recorder.begin(now);
+      recorder.end(!picture(now));
+    }
+    /** Draws one, unless it is too early for it. */
+    function picture(now) {
       // 0.5: every second picture of the display. Work that takes a little longer than one
       // of them then comes evenly, and not one picture early and the next one late.
       const half = settings.cap === 0.5, least = half ? display.ms * 2 : settings.cap ? 1000 / settings.cap : 0;
-      if (now - last < least - (half ? display.ms / 2 : 3)) return;
+      if (now - last < least - (half ? display.ms / 2 : 3)) return false;
+      const { span } = recorder;
+      span("input");
       input.poll();
-      captured.mind();
+      if (wheel) turnWheel();
+      minding();
       const delta = clamp((now - last) / 1000, 0.001, 0.1) * settings.speed;
       lag += (now - last) * (1 - settings.speed);
+      span("moving");
       if (flying) fly(delta);
       else if (overhead) orbit(delta);
       else update(delta);
@@ -1457,6 +1602,7 @@ createRenderer(canvas)
       v.tram = cityNav.tram(t).angle;
       v.lifts = [0, 1, 2, 3].map((i) => cityNav.lift(i, t));
       v.hands = clockHands();
+      span("her");
       v.figure = me.pose(!facing && !flying && !overhead && state.boom < 0.75);
       draw.portrait(facing);
       // From close by she is drawn in full.
@@ -1484,14 +1630,19 @@ createRenderer(canvas)
       }
       if (v.figure) v.figure.ring = facing || flying || riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
       if (!showcase.tick(delta)) {
+        span("breakables");
         damage?.step(delta, { x: me.x, y: me.y, z: me.ground, vx: (me.x - trod[0]) / delta, vy: (me.y - trod[1]) / delta });
+        span("city");
         draw(v, t);
       }
       trod = [me.x, me.y];
       if (gunShown !== (gunShown = gunState())) ui.update();
+      span("interface");
       ui.frame(now);
       if (!showcase.shown) draw.pace(now - last, Math.max(16.7, least));
+      span("sound");
       listen(delta, v, t);
+      span("preparing");
       warm(delta);
       last = now;
       counted[1]++;
@@ -1503,6 +1654,7 @@ createRenderer(canvas)
         counted = [now, 0];
         menu.tick();
       }
+      return true;
     }
     // All of it is made behind the title: Sable, the gun, what can break and
     // the fine surfaces. The title draws itself meanwhile and tells how far it is.
@@ -1520,7 +1672,7 @@ createRenderer(canvas)
       held = arms.loading,
       herself = draw.herself.then(() => front.step("her", 0.6)).then(draw.programs).then(() => front.step("her", 1));
     // Whoever has to wait too long starts with her stand-in, and what is missing comes later.
-    await Promise.race([Promise.all([herself, loose, held]), soon(60000)]);
+    const made = await Promise.race([Promise.all([herself, loose, held]), soon(60000)]);
     // How long the fine surfaces take is a matter of the connection, and nothing has to stop for them.
     await Promise.race([fine, soon(5000)]);
     draw.whole = Promise.all([fine, loose]);
@@ -1537,9 +1689,11 @@ createRenderer(canvas)
     for (let k = 0; k < STEPS; k++) {
       front.behind = k ? null : gunLetters;
       if (k === 2) {
+        draw.rehearse(true);
         damage?.rehearse([me.x, me.y, me.ground + 1]);
         arms.rehearse(true);
       }
+      if (k === 4) draw.rehearse(false);
       if (k === 6) {
         damage?.reset();
         arms.rehearse(false);
@@ -1553,11 +1707,11 @@ createRenderer(canvas)
       await draw.finished();
     }
     waiting = false;
-    damage?.on((name, more, at) => sound.event("damage", { name, more, at }));
+    damage?.on((name, more, at) => (recorder.note("breakables " + name), sound.event("damage", { name, more, at })));
     last = performance.now();
     counted = [last, 0];
     frame(last);
-    front.enter();
+    front.enter(!!made && whole);
     setTimeout(cityNav.prepare, 400);
   })
   .catch((e) => {

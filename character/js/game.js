@@ -184,6 +184,9 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
     programs() {
       return (made ||= aside({ light: false, later: null, edit: null }, async () => { for (const make of later.splice(0)) { make(); await settings.easy(); } await ready(gl); }));
     },
+    /** Draws her with the programs of the full level, and the street's pictures. For a picture or two behind a title:
+     * many drivers finish a program only when it first draws, and that can take seconds. */
+    rehearse(on) { if (wanted === "full" || later.length) return; D = on ? WHOLE : street; if (!on) view.release(); },
     /** Makes the full level ready while the game goes on. Ask early; asked again it gives the same promise. */
     prepare() {
       return (full ||= Promise.resolve(made).then(() => aside({ light: false, later: null, edit: null }, async () => {

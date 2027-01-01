@@ -58,6 +58,16 @@ const tap = () => {
   await page.keyboard.up("w");
   await page.keyboard.up("Shift");
   check("running is louder than standing", steps.db > still.db + 1, `${still.db.toFixed(1)} and ${steps.db.toFixed(1)} dB`);
+  // Without her shoes on the same stones.
+  await get(() => { character.change("shoes", null); jump(5); });
+  await wait(1200);
+  await page.keyboard.down("w");
+  await page.keyboard.down("Shift");
+  await wait(500);
+  const bare = await level(2000);
+  await page.keyboard.up("w");
+  await page.keyboard.up("Shift");
+  check("barefoot is quieter than in shoes", bare.db < steps.db - 1, `${bare.db.toFixed(1)} and ${steps.db.toFixed(1)} dB`);
   await get(() => sound.set({ effects: 0, music: 0.65 }));
   await wait(2500);
   const music = await level(4000);

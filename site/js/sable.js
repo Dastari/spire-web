@@ -2709,19 +2709,31 @@ async function weaveTiles(gl, S = 512) {
   const T = 32, k = S / T, t = texture(gl, gl.RGBA8, S, S, { depth: WEAVES.length, levels: Math.log2(S) + 1, min: gl.LINEAR_MIPMAP_LINEAR, wrap: gl.REPEAT }), h = new Float32Array(S * S), tone = new Float32Array(S * S), out = new Uint8Array(S * S * 4);
   const rnd = (a, b = 0) => { const x = Math.sin(a * 127.1 + b * 311.7 + 7.3) * 43758.5453; return x - Math.floor(x); }, m = (a, b) => ((a % b) + b) % b;
   const over = { twill: (i, j) => m(i + j, 4) < 2, plain: (i, j) => m(i + j, 2) < 1, drill: (i, j) => m(i + j, 4) < 3, satin: (i, j) => m(j * 3 + i, 8) !== 0 };
-  const seeds = Array.from({ length: T * T }, (_, i) => [rnd(i, 1), rnd(i, 2), rnd(i, 3)]);
+  // Each crossing uses one of k samples along the other thread.
+  // Keep the intermediate values as doubles, as in the direct calculation.
+  const warp = Array.from({ length: T }, (_, i) => rnd(i, 11)),
+    weft = Array.from({ length: T }, (_, j) => rnd(j, 23)),
+    round = Array.from({ length: k }, (_, a) => Math.sqrt(Math.max(0, 1 - ((a / k - 0.5) / 0.52) ** 2))),
+    curl = Float64Array.from({ length: S * k }, (_, n) => 0.05 * Math.cos(6.283 * (Math.floor(n / k) / k + (n % k) / k * 1.5)));
   for (const [layer, w] of WEAVES.entries()) {
+    const f = over[w], up = new Float64Array(S * T), side = new Float64Array(S * T);
+    if (f) for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) {
+      const c = f(i, j) ? 1 : 0;
+      for (let a = 0; a < k; a++) {
+        const d = a < k / 2 ? -1 : 1, z = (Math.abs(a / k - 0.5) * 2) ** 3 * 0.5, at = (j * T + i) * k + a;
+        up[at] = c * (1 - z) + (f(i, m(j + d, T)) ? z : 0);
+        side[at] = 1 - (c * (1 - z) + (f(m(i + d, T), j) ? z : 0));
+      }
+    }
     for (let y = 0; y < S; y++) { if (y % 16 === 0) await settings.easy(); for (let x = 0; x < S; x++) {
       const u = x / k, v = y / k, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j; let H = 0.5, C = 1;
       if (w === "knit") { // fine jersey: columns of small loops, each lying in the one below
         const m2 = Math.abs(a - 0.5) * 2; H = 0.06;
         for (let q = -1; q < 2; q++) { const t = b + q; if (t < -0.3 || t > 1.3) continue; const c = 0.12 + 0.62 * t, d = (m2 - c) / 0.34, lift = 0.62 + 0.38 * Math.sin(Math.min(1, Math.max(0, (t + 0.3) / 1.6)) * Math.PI), z = Math.sqrt(Math.max(0, 1 - d * d)) * lift * (0.94 + 0.06 * Math.cos(6.283 * (t * 3 + m2 * 2))); if (z > H) { H = z; C = 0.84 + 0.22 * rnd(i, m(j + q, T)); } }
       } else if (w !== "none") {
-        const f = over[w], near = (p, q, s) => { const c0 = f(p, q) ? 1 : 0, o = s < 0.5 ? -1 : 1; return c0; void o; };
-        // A thread rises where it lies over its neighbour and dives between.
-        const along = (p, q, s, warp) => { const c0 = near(p, q, s), n0 = warp ? (f(p, m(q + (s < 0.5 ? -1 : 1), T)) ? 1 : 0) : (f(m(p + (s < 0.5 ? -1 : 1), T), q) ? 1 : 0), e = Math.abs(s - 0.5) * 2, z = e ** 3 * 0.5; return c0 * (1 - z) + n0 * z; };
-        const round = (s, wide) => Math.sqrt(Math.max(0, 1 - ((s - 0.5) / wide) ** 2)), ra = rnd(i, 11), rb = rnd(j, 23), up = along(i, j, b, true), side = 1 - along(i, j, a, false);
-        const tw = (p, q) => 0.05 * Math.cos(6.283 * (p * 1.0 + q * 1.5)), h1 = up * 0.55 + round(a, 0.52) * 0.40 + tw(v, a) + ra * 0.05, h2 = side * 0.55 + round(b, 0.52) * 0.40 + tw(u, b) + rb * 0.05;
+        const ax = x % k, by = y % k, at = (j * T + i) * k, ra = warp[i], rb = weft[j],
+          h1 = up[at + by] * 0.55 + round[ax] * 0.40 + curl[y * k + ax] + ra * 0.05,
+          h2 = side[at + ax] * 0.55 + round[by] * 0.40 + curl[x * k + by] + rb * 0.05;
         H = Math.max(h1, h2); C = h1 > h2 ? 0.90 + 0.28 * ra : 0.74 + 0.28 * rb;
       }
       h[y * S + x] = Math.min(1, Math.max(0, H)); tone[y * S + x] = C;
@@ -4293,7 +4305,8 @@ async function createView(canvas, body, biology, character, gameBase, options = 
     const { id } = game.rig, rig = game.rig, still = s.still ?? 1, left = [-Math.cos(turn_), Math.sin(turn_), 0], front = [Math.sin(turn_), Math.cos(turn_), 0];
     for (const [t, k] of [["_l", 1], ["_r", -1]]) {
       const c = id["clavicle" + t], a = id["upperarm" + t], b = id["lowerarm" + t], h = id["hand" + t]; if (c === undefined) return;
-      const drop = character.now.shoulders || 0; if (drop) { const g = s.relax?.held?.[k > 0 ? "left" : "right"] || 0, w = rig.world, arm = g > 0 ? family(a) : [], as = arm.map((i) => w.slice(i * 12, i * 12 + 12)), H = rig.spot(h), S = rig.spot(c), A = rig.spot(a), v = sub(A, S), l = Math.hypot(...v), flat = Math.hypot(v[0], v[1]) || 1, up = Math.asin(v[2] / l) - drop, to = [(v[0] / flat) * Math.cos(up) * l, (v[1] / flat) * Math.cos(up) * l, Math.sin(up) * l]; swing(c, v, to); const by = sub(rig.spot(a), A); if (g < 1) reachFor(a, b, h, sub(add(H, by), rig.spot(h)), 0); if (g > 0) carry(arm, as, by, g); }
+      // A shoulder that bears a raised arm is not let down.
+      const U = sub(rig.spot(b), rig.spot(a)), high = Math.min(1, Math.max(0, (Math.acos(-U[2] / Math.hypot(...U)) - 0.5) / 0.9)), drop = (character.now.shoulders || 0) * (1 - high * high * (3 - 2 * high)); if (Math.abs(drop) > 1e-4) { const g = s.relax?.held?.[k > 0 ? "left" : "right"] || 0, w = rig.world, arm = g > 0 ? family(a) : [], as = arm.map((i) => w.slice(i * 12, i * 12 + 12)), H = rig.spot(h), S = rig.spot(c), A = rig.spot(a), v = sub(A, S), l = Math.hypot(...v), flat = Math.hypot(v[0], v[1]) || 1, up = Math.asin(v[2] / l) - drop, to = [(v[0] / flat) * Math.cos(up) * l, (v[1] / flat) * Math.cos(up) * l, Math.sin(up) * l]; swing(c, v, to); const by = sub(rig.spot(a), A); if (g < 1) reachFor(a, b, h, sub(add(H, by), rig.spot(h)), 0); if (g > 0) carry(arm, as, by, g); }
       const m = s.arms?.[k > 0 ? "left" : "right"]; if (m) reachFor(a, b, h, add(add(scale(left, m[0] * still), front, m[1] * still), [0, 0, 1], m[2] * still), m[3] * still); // to her left, ahead, up, and how far the elbow swings
       if (s.relax) hang(t, k, s.relax, left, front);
       const g = s.hands?.[k > 0 ? "left" : "right"]; if (g) { // turn of the wrist about her left, ahead and up; then the curl of the fingers
@@ -4777,6 +4790,9 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
     programs() {
       return (made ||= aside({ light: false, later: null, edit: null }, async () => { for (const make of later.splice(0)) { make(); await settings.easy(); } await ready(gl); }));
     },
+    /** Draws her with the programs of the full level, and the street's pictures. For a picture or two behind a title:
+     * many drivers finish a program only when it first draws, and that can take seconds. */
+    rehearse(on) { if (wanted === "full" || later.length) return; D = on ? WHOLE : street; if (!on) view.release(); },
     /** Makes the full level ready while the game goes on. Ask early; asked again it gives the same promise. */
     prepare() {
       return (full ||= Promise.resolve(made).then(() => aside({ light: false, later: null, edit: null }, async () => {
