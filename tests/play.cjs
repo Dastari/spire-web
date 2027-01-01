@@ -1,6 +1,6 @@
 // Plays the page the way a visitor would: keys, mouse, menu, controller, touch.
-// node tests/play.cjs [keys|mouse|eyes|close|camera|menu|character|show|gun|triggers|pad|touch|hide|load ...]   all of them by default
-const { open, entered, hands, check, done } = require("./browser.cjs");
+// node tests/play.cjs [keys|mouse|eyes|close|camera|menu|character|show|gun|triggers|pad|touch|hide|title|phone|death|load ...]   all of them by default
+const { launch, open, entered, hands, check, done } = require("./browser.cjs");
 const shots = process.env.OUT;
 /** A controller that is not there. tap(button) presses it for a moment. */
 const fake = () => {
@@ -25,6 +25,9 @@ const settled = async (page) => {
   await page.waitForFunction(() => arms?.gun && drawing.prepared, null, { timeout: 180000, polling: 100 });
   await page.waitForTimeout(700);
 };
+
+/** As long as the gun and the breakables need where nothing finer is made ready. */
+const settledOn = (page) => page.evaluate(() => drawing.whole).then(() => page.waitForFunction(() => arms?.gun, null, { timeout: 60000, polling: 100 }));
 
 const parts = {
   /** Houses and decks leave when they cover the player, and only then. */
@@ -196,10 +199,14 @@ const parts = {
     await get(() => ((airspeed = 40), (flight.pitch = 1.5)));
     await page.keyboard.down("Shift");
     await page.keyboard.down("w");
-    await wait(1500);
+    // A slow machine draws few pictures, and she flies no more than a step in each.
+    const there = (f) => page.waitForFunction(f, null, { timeout: 15000, polling: 100 }).catch(() => {});
+    await there(() => flight.z > 50);
+    await wait(600);
     const top = await get(() => flight.z);
     await get(() => (flight.pitch = 0));
-    await wait(2500);
+    await there(() => Math.hypot(flight.x - 7.85, flight.y - 11.55) > 75);
+    await wait(600);
     await page.keyboard.up("w");
     await page.keyboard.up("Shift");
     const edge = await get(() => Math.hypot(flight.x - 7.85, flight.y - 11.55));
@@ -253,6 +260,91 @@ const parts = {
     check("no lamp flashes fast", lamps[0] <= 1.5 && lamps[1] > 0.5, `at most ${lamps[0]} in a second, ${lamps[1].toFixed(1)} a minute`);
     check("camera: no errors", !errors.length, errors.join(" | "));
     await browser.close();
+  },
+  /** The title: a bar that tells the truth, a fade, and nothing left to make after it. */
+  async title() {
+    const { browser, page, errors } = await launch({
+      prepare: () => {
+        window.seen = { bar: [], words: "", faded: 0, late: [], stops: [] };
+        const link = WebGL2RenderingContext.prototype.linkProgram;
+        WebGL2RenderingContext.prototype.linkProgram = function (p) {
+          try {
+            if (front.there) seen.late.push(Error().stack.split("\n").slice(2, 4).join(" "));
+          } catch {}
+          return link.call(this, p);
+        };
+        let last = performance.now();
+        requestAnimationFrame(function look(now) {
+          requestAnimationFrame(look);
+          try {
+            if (front.there) now - last > 250 && seen.stops.push(Math.round(now - last));
+            else {
+              if (front.part !== seen.bar.at(-1)) seen.bar.push(front.part);
+              if (front.part > 0.2 && front.part < 0.6) seen.words = [ui.words()].flat().join(" ").replace(/\s+/g, " ").trim();
+              if (front.full) seen.faded ||= now;
+            }
+            if (front.there) seen.there ||= now;
+          } catch {}
+          last = now;
+        });
+      },
+    });
+    await page.goto(process.env.URL || "http://localhost:8000/");
+    await entered(page);
+    const crates = await page.evaluate(() => damage.look.there && !damage.book.left);
+    await page.waitForTimeout(12000);
+    const { bar, words, faded, there, late, stops } = await page.evaluate(() => seen),
+      come = await page.evaluate(() => front.come());
+    check("the title names the game and its version", /^spire of arcana technical demo \d+\.\d+\.\d+$/i.test(words), words);
+    check("the bar fills in many small steps and never goes back", bar.length > 25 && bar.every((b, i) => !i || b > bar[i - 1]), `${bar.length} steps, the largest ${Math.max(...bar.map((b, i) => b - (bar[i - 1] ?? 0))).toFixed(2)}`);
+    check("it is full when the title goes", bar.at(-1) > 0.995, bar.at(-1).toFixed(3));
+    check("it counts on as many programs as there are", Math.abs(come.linked / come.expected - 1) < 0.06, `${come.linked} of ${come.expected}`);
+    check("the words fade before the city shows", there - faded > 600, `${Math.round(there - faded)} ms`);
+    check("no program is made after the title", !late.length, late.join(" "));
+    check("nothing stands still for long after it", stops.length < 4, `longer than 250 ms: ${stops.join(", ") || "none"}`);
+    check("crates and barrels are there from the start", crates, `${crates}`);
+    check("no errors on the way in", !errors.length && !(await page.evaluate(() => canvas.getContext("webgl2").getError())), errors.join(" | "));
+    await browser.close();
+  },
+  /** A telephone gets smaller pictures. */
+  async phone() {
+    const asked = [];
+    const { browser, page, errors } = await open({
+      viewport: { width: 844, height: 390 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true,
+      before: (page) => page.on("request", (r) => asked.push(new URL(r.url()).pathname)),
+    });
+    await settledOn(page);
+    const pictures = asked.filter((a) => /\/(surface-|arms-.*webp|sable-body)/.test(a));
+    check("every large picture comes at half the width", pictures.length === 28 && pictures.every((a) => a.includes("/small/")), `${pictures.length}, ${pictures.filter((a) => !a.includes("/small/"))}`);
+    check("what it can do without stays away", !asked.some((a) => a.includes("heading")));
+    check("she and her gun are there", await page.evaluate(() => !!drawing.sable() && !!arms.gun));
+    await page.waitForTimeout(1500);
+    if (shots) await page.screenshot({ path: shots + "/phone.png" });
+    check("telephone: no errors", !errors.length && !(await page.evaluate(() => canvas.getContext("webgl2").getError())), errors.join(" | "));
+    await browser.close();
+  },
+  /** A page that died for want of memory comes back with less, and stops when that is no use. */
+  async death() {
+    const died = (n) => `if (!sessionStorage.getItem("spire.runs")) sessionStorage.setItem("spire.runs", JSON.stringify({ open: true, died: Array(${n}).fill(Date.now() - 20000) }))`;
+    await Promise.all([
+      (async () => {
+        const { browser, page, errors } = await open({ prepare: died(1) });
+        check("after two it does without her finer self", await page.evaluate(() => lean === 2 && !drawing.sable() && !!me));
+        check("and has its crates", await page.evaluate(() => damage.look.there && !damage.book.left));
+        await page.reload();
+        check("whoever leaves and returns did not die", await page.evaluate(() => JSON.parse(sessionStorage.getItem("spire.runs")).died.length === 2));
+        check("lean: no errors", !errors.length, errors.join(" | "));
+        await browser.close();
+      })(),
+      (async () => {
+        const { browser, page } = await launch({ prepare: died(2) });
+        await page.goto(process.env.URL || "http://localhost:8000/");
+        const said = await page.waitForFunction(() => { try { return front.trouble; } catch { return ""; } }, null, { timeout: 30000, polling: 100 }).then((h) => h.jsonValue());
+        check("after three it says so", /memory/.test(said), said);
+        check("and the next visit starts afresh", await page.evaluate(() => !JSON.parse(sessionStorage.getItem("spire.runs")).died.length));
+        await browser.close();
+      })(),
+    ]);
   },
   async load() {
     // Every file fails once. The city must still be whole.
@@ -1010,8 +1102,7 @@ const parts = {
     await page.keyboard.press("1");
     check("1 puts it away", await until(() => !arms.gun.gun.drawn && !arms.drawn && heardGun.includes("in holster")));
     await get(() => carries({}));
-    await wait(200);
-    check("taken off it is gone", await get(() => !arms.ready && !arms.shown && !document.hidden));
+    check("taken off it is gone", await until(() => !arms.ready && !arms.shown && !document.hidden));
     check("gun: no errors", !errors.length, errors.join(" | "));
     await browser.close();
   },
@@ -1112,10 +1203,9 @@ const parts = {
         const left = await get(() => arms.rounds[0]);
         check("the right one fires", left < 20, left + " left");
         await hold(6, false);
-        await wait(300);
         await get(() => tap(2));
-        await page.waitForFunction(() => arms.rounds[0] === 21 && !arms.gun.gun.clip, null, { timeout: 8000 }).catch(() => {});
-        check("X changes the magazine", await get(() => arms.rounds[0] === 21));
+        await page.waitForFunction(() => arms.rounds[0] === 21 && !arms.gun.gun.clip, null, { timeout: 25000 }).catch(() => {});
+        check("X changes the magazine, even while the bolt is moving", await get(() => arms.rounds[0] === 21), await get(() => `${arms.rounds.join()} ${arms.gun.gun.clip?.name || ""}`));
         await get(() => tap(3));
         await wait(1200);
         await get(() => tap(6));

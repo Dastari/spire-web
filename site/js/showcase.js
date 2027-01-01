@@ -8,7 +8,7 @@
 //                  acts: [{ label, onPress, … }] buttons, the first one is the main one,
 //                  others: [{ id, …properties of a slot }] }
 function createShowcase({ gl, input, arms, her, there }) {
-  const small = matchMedia("(pointer: coarse)").matches,
+  const small = lean > 0,
     ROUNDS = 16, // pictures that make up one when nothing moves
     TURN = 0.0085, // radians for a point of the page
     REST = { yaw: 0, pitch: 0 };

@@ -202,7 +202,7 @@ class Arms {
     a.metal = program(gl, GLSL.shape, metal(room)); a.cast = program(gl, GLSL.shape, GLSL.shadow); a.whole = program(gl, GLSL.outline, GLSL.shadow);
     a.fine = a.makeFine(); a.day = a.makeDay(); a.sheets = {};
     a.build(gun); a.buildHands(hands);
-    ["gun", "ammo"].forEach((s, i) => { const [c, f, h] = pictures.slice(i * 3, i * 3 + 3), k = a.info.sheets[s]; a.sheets[s] = { colour: a.picture(c), surface: a.picture(f), relief: a.relief(h, k.scale), scale: k.scale, size: k.size }; });
+    ["gun", "ammo"].forEach((s, i) => { const [c, f, h] = pictures.slice(i * 3, i * 3 + 3), k = a.info.sheets[s], less = h.width / k.size; /* telephones get half the width */ k.size *= less; k.scale *= less; a.sheets[s] = { colour: a.picture(c), surface: a.picture(f), relief: a.relief(h, k.scale), scale: k.scale, size: k.size }; });
     a.level = 0; return a;
   }
 

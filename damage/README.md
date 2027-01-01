@@ -47,9 +47,10 @@ damage.push(at, impulse, radius);                       // a shove, in kg m/s
 damage.blast(at, strength, reach);                      // tried in the lab, nothing in the game uses it
 damage.dark(at, radius);                                // lamps out without a shot
 damage.reset();                                         // everything as it was
+damage.rehearse(from);                                  // a hole, a broken crate, dust and sparks for pictures nobody sees, so every program is finished. Then reset
 ```
 
-`create` takes `seed`, `small` (a phone: 40 marks, no relief, fewer chips), `props` and `marks` too.
+`create` takes `together` (make all programs at once, behind the title), `seed`, `small` (a phone: 40 marks, no relief, fewer chips), `props` and `marks` too.
 The same seed and the same shots end the same way to the last digit.
 
 The programs for the graphics card are made one after another, with a pause for the picture after each.

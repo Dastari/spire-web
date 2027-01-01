@@ -674,7 +674,9 @@ const PICTURES = (() => {
     fetch(files) {
       for (const key in files) {
         const [, name] = key.match(/^item-(.+)\.webp$/) || [];
-        if (name) files[key].then((blob) => this.add(name, blob)).catch(() => {}); // then its drawing stays
+        // In the single file they are text.
+        const file = async () => (typeof files[key] === "string" ? new Blob([Uint8Array.from(atob(files[key]), (c) => c.charCodeAt(0))], { type: "image/webp" }) : files[key]);
+        if (name) file().then((blob) => this.add(name, blob)).catch(() => {}); // then its drawing stays
       }
     },
     async add(name, blob) {

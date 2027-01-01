@@ -35,6 +35,9 @@ def refresh():
     plan["first"] = [k for first in FIRST for k in files if k == first or (first[-1] == "-" and k.startswith(first))]
     plan["sizes"] = {n: (output / n).stat().st_size for n in names}
     plan["stamps"] = {n: hashlib.sha256((output / n).read_bytes()).hexdigest()[:10] for n in names}
+    # The same at half the width, for telephones. See small.py.
+    small = [f for n in names if (f := output / "small" / n).exists()]
+    plan["small"] = {f.name: [f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()[:10]] for f in small}
     plan.pop("bytes", None)
     path.write_text(json.dumps(plan, separators=(",", ":")), encoding="utf8")
     first = sum(plan["sizes"].get(files[k], 0) for k in plan["first"])

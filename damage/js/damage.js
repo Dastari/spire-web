@@ -18,7 +18,7 @@ const DAMAGE = {
 };
 
 class Damage {
-  constructor(draw, { seed = 1, small = draw.city.small, props = DAMAGE.props || [], nav = null, marks = small ? 40 : 96 } = {}) {
+  constructor(draw, { seed = 1, small = draw.city.small, props = DAMAGE.props || [], nav = null, marks = small ? 40 : 96, together = false } = {}) {
     const lent = draw.city, gl = draw.gl;
     Object.assign(this, { draw, lent, gl, small, nav, time: 0, late: 0, moves: 0, awake: 0, hear: [], chance: new Chance(seed), seed });
     this.city = new City(lent);
@@ -35,7 +35,7 @@ class Damage {
     this.look = new Things(gl, this.city, lent, this.props, small);
     this.relight.things = this.look;
     this.sides = new Map();
-    const shaders = new Shaders(gl);
+    const shaders = new Shaders(gl, together);
     /** Resolves when everything can be drawn. Until then shots are heard but not seen. */
     this.ready = (async () => { await Promise.all([this.book.start(shaders), this.bits.start(shaders)]); await Promise.all([this.marksOf.start(shaders, this.book), this.look.start(shaders, this.book), this.relight.start(shaders), this.lamps.prepare()]); this.stir(0.2); })();
   }
@@ -159,6 +159,7 @@ class Damage {
   }
   /** A thing that has left its place lets light in where it stood. One a frame. */
   opened() {
+    if (this.rehearsing) return;
     for (const p of this.props.list) {
       if (p.opened || (!p.broken && p.pieces[0]?.body.asleep && !p.pieces[0].body.shoved)) continue;
       let most = null; const count = new Map();
@@ -244,7 +245,27 @@ class Damage {
     this.bits.step(dt);
     this.look.send();
   }
-  reset() { this.marksOf.clear(); this.bits.clear(); this.panes.clear(); for (const p of this.props.list) if (p.opened) this.clear(p, false); this.look.unload(); this.props.reset(); this.lamps.reset(); this.moves = 0.3; const back = this.relight.reset(); this.chance.seed(this.seed); this.stir(0.2); return back; }
+  /** Many drivers finish a program only when it first draws. So behind the title, in pictures nobody sees, there is a mark, a
+   * broken crate, dust, sparks and a ring on the water for a moment. `reset` takes it all back. from: somewhere above a floor. */
+  rehearse(from) {
+    this.rehearsing = true;
+    const down = [0, 0, -1], hit = this.city.trace(from, down, 30);
+    if (hit) {
+      Object.assign(hit, material(this.city, hit.face, hit.normal, hit.s, hit.t));
+      this.marksOf.add(hit, down);
+      for (const on of ["stone", "iron", "glass"]) this.fly({ ...hit, on }, down);
+      this.bits.ripple(V.add(hit.at, [0, 0, 0.02]), 1);
+    }
+    const far = (p) => V.len(V.sub(p.at, from)), p = [...this.props.list].sort((a, b) => far(a) - far(b))[0];
+    for (const way of p ? [[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]] : []) {
+      const hole = this.props.trace(V.mad(V.add(p.at, [0, 0, p.size[2] * 0.4]), way, -1.5), way, 3);
+      if (!hole) continue;
+      this.props.shoot(hole, way, 1);
+      break;
+    }
+    this.stir(1);
+  }
+  reset() { this.rehearsing = false; this.marksOf.clear(); this.bits.clear(); this.panes.clear(); for (const p of this.props.list) if (p.opened) this.clear(p, false); this.look.unload(); this.props.reset(); this.lamps.reset(); this.moves = 0.3; const back = this.relight.reset(); this.chance.seed(this.seed); this.stir(0.2); return back; }
 
   // ---- called by the renderer
   /** A lamp has just gone out: the haze in the air is taken anew. */

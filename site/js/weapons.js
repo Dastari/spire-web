@@ -288,7 +288,7 @@ class Arms {
     a.metal = program(gl, GLSL.shape, metal(room)); a.cast = program(gl, GLSL.shape, GLSL.shadow); a.whole = program(gl, GLSL.outline, GLSL.shadow);
     a.fine = a.makeFine(); a.day = a.makeDay(); a.sheets = {};
     a.build(gun); a.buildHands(hands);
-    ["gun", "ammo"].forEach((s, i) => { const [c, f, h] = pictures.slice(i * 3, i * 3 + 3), k = a.info.sheets[s]; a.sheets[s] = { colour: a.picture(c), surface: a.picture(f), relief: a.relief(h, k.scale), scale: k.scale, size: k.size }; });
+    ["gun", "ammo"].forEach((s, i) => { const [c, f, h] = pictures.slice(i * 3, i * 3 + 3), k = a.info.sheets[s], less = h.width / k.size; /* telephones get half the width */ k.size *= less; k.scale *= less; a.sheets[s] = { colour: a.picture(c), surface: a.picture(f), relief: a.relief(h, k.scale), scale: k.scale, size: k.size }; });
     a.level = 0; return a;
   }
 
@@ -810,7 +810,7 @@ class Carried {
       if (who && who !== s.who) { s.old = s.who && this.share[side] > 0.05 ? s.now : null; s.who = who; s.turn = 1; } s.turn = Math.max(0, (s.turn || 0) - dt / 0.25);
       let now = s.who === "fill" ? (fill?.on ? { at: fill.at, fingers: fill.fingers } : s.now) : { at: M.all(back, m, h.at), fingers: h.fingers }; if (s.old && s.turn > 0) { const k = smooth(1 - s.turn); now = { at: M.mix(s.old.at, now.at, k), fingers: mixFingers(s.old.fingers, now.fingers, k) }; }
       s.now = now; return { wrist: M.all(Carried.STREET, this.held, now.at), fingers: now.fingers, on: smooth(this.share[side]) };
-    }; this.peak = lit; // a flash is shorter than a picture, and each one is seen
+    }; this.peak = Math.max(lit, this.trial || 0); // a flash is shorter than a picture, and each one is seen
     this.flash = lit > 0.01 ? { at: V.mad(M.at(m), V.unit(M.way(m, [1, 0, 0])), 0.05), hue: [2.6 * lit, 1.35 * lit, 0.5 * lit], reach: 4.5 } : null;
     return { right: hand("right"), left: hand("left"), ...this.end(), flash: this.flash && { at: Carried.out(this.flash.at), hue: this.flash.hue.map((v) => v / Math.PI), reach: this.flash.reach }, pose: p };
   }
@@ -851,6 +851,9 @@ class Carried {
     const gl = this.gl, v = this.view(block), l = level ?? (v.tall > 420 ? 0 : v.tall > 110 ? 1 : 2); this.level = l; gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     this.arms.begin({ ...v, close: l ? 0 : 1 }); for (const [p, at, n] of this.list(l)) this.arms.draw(p, at, n); gl.disable(gl.CULL_FACE); gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0);
   }
+
+  // Flash and smoke for some pictures that nobody sees, so that their programs are finished before the first shot.
+  rehearse(on) { this.trial = on ? 0.01 : 0; this.smoke.list.length = 0; if (on) this.smoke.puff([...M.at(this.at || this.held)], [0, 0, 0], 0.01, 0.05, 30, 0); }
 
   // Flash and smoke, after everything solid.
   haze({ block }) {

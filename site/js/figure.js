@@ -27,8 +27,8 @@ async function loadFigure(blob) {
   );
   const stream = take(Int16Array, words);
   mesh.index = take(Uint16Array, plan.indices);
-  mesh.atlas = await Promise.all(plan.atlas.map((length) => createImageBitmap(
-    new Blob([take(Uint8Array, length)], { type: "image/webp" }), { colorSpaceConversion: "none" })));
+  const pictures = plan.atlas.map((length) => take(Uint8Array, length));
+  mesh.atlas = () => Promise.all(pictures.map((p) => createImageBitmap(new Blob([p], { type: "image/webp" }), { colorSpaceConversion: "none" })));
 
   const J = plan.joints.length,
     parent = plan.parents,

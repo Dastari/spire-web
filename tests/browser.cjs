@@ -10,7 +10,8 @@ exports.launch = async ({ prepare, before, items, capture, ...options } = {}) =>
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, ...options }),
     errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  // When the machine's own network changes the page asks again.
+  page.on("console", (m) => m.type() === "error" && !m.text().includes("ERR_NETWORK_CHANGED") && errors.push(m.text()));
   if (process.env.PATIENCE) page.setDefaultNavigationTimeout(+process.env.PATIENCE);
   if (prepare) await page.addInitScript(prepare);
   // Most checks drag. A captured mouse is for those that ask for it.

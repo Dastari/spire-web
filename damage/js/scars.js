@@ -285,8 +285,9 @@ vec2 leaning(vec3 p,vec3 N,vec3 T,vec3 B,float light,vec2 tilt){
  * Some drivers link in the same thread that draws, and answer nothing meanwhile: not even COMPLETION_STATUS
  * tells the truth there. A fence behind the link is passed when it is really done, and asking for it never waits. */
 class Shaders {
-  constructor(gl) { this.gl = gl; this.turn = Promise.resolve(); }
-  make(...a) { const made = this.turn.then(() => this.one(...a)); this.turn = made.then(() => this.pause(50), () => {}); return made; }
+  /** together: nobody looks at the picture yet, so all are started at once. */
+  constructor(gl, together = false) { this.gl = gl; this.together = together; this.quick = gl.getExtension("KHR_parallel_shader_compile"); this.turn = Promise.resolve(); }
+  make(...a) { if (this.together) return this.one(...a); const made = this.turn.then(() => this.one(...a)); this.turn = made.then(() => this.pause(50), () => {}); return made; }
   pause(ms) { return new Promise((ok) => setTimeout(ok, ms)); }
   async one(vs, fs, defines = "") {
     const gl = this.gl, p = gl.createProgram(), parts = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, text]) => {
@@ -298,6 +299,7 @@ class Shaders {
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
     for (let i = 0; i < 1000 && !gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED; i++) await this.pause(12);
     gl.deleteSync(fence);
+    if (this.quick) for (let i = 0; i < 2000 && !gl.isContextLost() && !gl.getProgramParameter(p, this.quick.COMPLETION_STATUS_KHR); i++) await this.pause(12);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(parts.map((s) => gl.getShaderInfoLog(s)).join("\n") + gl.getProgramInfoLog(p));
     const u = {};
     for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n.replace("[0]", "")] = gl.getUniformLocation(p, n); }
@@ -323,7 +325,7 @@ class ScarBook {
     this.buffer = gl.createFramebuffer(); this.blank = gl.createVertexArray();
   }
   static layer(row, kind) { return row * SCAR_KINDS + kind; }
-  async start(shaders) { const all = []; for (let i = 0; i < SCAR_ROWS; i++) all.push(await shaders.make(screenful, scarMaker, `#define ROW ${i}\n`)); this.programs = all; }
+  async start(shaders) { this.programs = await Promise.all(Array.from({ length: SCAR_ROWS }, (_, i) => shaders.make(screenful, scarMaker, `#define ROW ${i}\n`))); }
   /** Leaves the framebuffer, program and vertex array changed. */
   some(n) {
     if (!this.left || !this.programs) return !this.left;

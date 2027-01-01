@@ -28,13 +28,13 @@ code = {
     for name in names + ["ui/guide"]
 }
 # The title first, then the city, so there is something to see meanwhile.
-title, rest = names[:7], names[7:-1] + ["ui/guide", names[-1]]
+title, rest = names[:8], names[8:-1] + ["ui/guide", names[-1]]
 fonts = {
     w: "data:font/woff2;base64," + base64.b64encode((site / f"fonts/lowtown-{w}.woff2").read_bytes()).decode()
     for w in (400, 500, 700)
 }
 data = (
-    "<script>\nwindow.surfaces = "
+    "<script>\nwindow.lean = 0;\nwindow.surfaces = "
     + json.dumps(surfaces, separators=(",", ":"))
     + ";\nwindow.district = "
     + json.dumps(district, separators=(",", ":"))

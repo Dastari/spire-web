@@ -15,6 +15,7 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
     want = false, // it should be in her hand
     aim = null, // where she faces with it: { yaw, pitch, ready: not raised yet, own: tells where her eyes are, when we look through them }
     trigger = false,
+    next = false, // asked to reload while the bolt was on its way: as soon as it is home
     pulled = false,
     raised = 0, // seconds since she raised it
     loose = 1, // 1: it hangs in her hand, 0: she holds it up
@@ -163,8 +164,12 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
     raised = h.aim && !busy ? raised + dt : 0;
     Object.assign(h.moves.stances, aim?.own ? stances : STREET);
     Object.assign(h.moves.filling, aim?.own ? FILLS.own : FILLS.street);
-    const pull = trigger && raised > 0.16;
+    const pull = trigger && raised > 0.16 && !next;
     if (pull !== pulled) (pulled = pull) ? h.press() : h.release();
+    if (next && !h.cycle) {
+      next = false;
+      if (h.drawn && better()) h.play("reload");
+    }
     h.pace = me.speed < 0.15 ? 0 : me.speed < 2.6 ? 1 : 2;
     h.stride = me.stride;
     h.hold = lamp ? "one" : h.asked || "one";
@@ -280,6 +285,8 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
     get gun() { return gun; },
     /** There is one, and she has it with her. */
     get ready() { return !!gun && owned; },
+    /** Settles when the gun is here, if she has one. */
+    get loading() { return loading || Promise.resolve(false); },
     get drawn() { return !!gun && owned && want; },
     get aiming() { return !!aim && !aim.ready && this.drawn; },
     /** The way her front has to face, if the gun asks for one. */
@@ -307,6 +314,8 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
         return true;
       }).catch((e) => (console.warn("The gun could not be drawn:", e), false)));
     },
+    /** Flash and smoke, in pictures nobody sees. */
+    rehearse: (on) => gun?.rehearse(on),
     /** What she has: the gun, and a lamp in her other hand. */
     carry(has, withLamp) {
       owned = has;
@@ -321,6 +330,7 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
       if (!this.ready) return;
       if (filling) stop();
       want = on;
+      next = false;
       if (!on) trigger = false;
     },
     /** Raise it that way, or let it sink again with nothing. */
@@ -339,7 +349,7 @@ function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null 
       if (!this.ready) return false;
       const was = filling;
       if (was) stop();
-      if (this.drawn && better()) return gun.gun.drawn ? gun.gun.play("reload") : true;
+      if (this.drawn && better()) return gun.gun.drawn ? gun.gun.play("reload") || (next = !!gun.gun.cycle) : true;
       const short = !was && ammo().short;
       return !!short && this.fill(short, true);
     },

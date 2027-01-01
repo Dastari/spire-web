@@ -1426,6 +1426,18 @@ createRenderer(canvas)
       called = now;
       show(now);
     }
+    /** Crates, barrels, lamps and panes that break. */
+    async function breakables(draw) {
+      if (typeof DAMAGE === "undefined") return;
+      const made = DAMAGE.create(draw, { nav: cityNav, together: !front.there });
+      cityNav.loose(made.props.list.map(({ kind, at: [x, y, z], size: [w, d, h] }, i) => {
+        const yaw = DAMAGE.props[i][4], k = kind === "barrel" ? 0.44 : 0.5;
+        return [x, y, Math.cos(yaw), Math.sin(yaw), w * k, d * k, z, z + h];
+      }));
+      await made.ready;
+      draw.damage((damage = made));
+      if (front.there) made.on((name, more, at) => sound.event("damage", { name, more, at }));
+    }
     function show(now) {
       // 0.5: every second picture of the display. Work that takes a little longer than one
       // of them then comes evenly, and not one picture early and the next one late.
@@ -1492,33 +1504,60 @@ createRenderer(canvas)
         menu.tick();
       }
     }
-    // Drivers finish their programs when they are first used. That happens
-    // behind the title, so the first steps do not stutter.
+    // All of it is made behind the title: Sable, the gun, what can break and
+    // the fine surfaces. The title draws itself meanwhile and tells how far it is.
     await front.ready;
+    const soon = (ms) => new Promise((ok) => setTimeout(ok, ms)),
+      failed = (e) => console.error(e);
+    let waiting = true;
+    (function tend() {
+      if (!waiting) return;
+      draw.chore();
+      setTimeout(tend, 8);
+    })();
+    const fine = draw.enrich((part) => front.step("detail", part)).catch(failed).then(() => (whole = true)),
+      loose = breakables(draw).catch(failed),
+      held = arms.loading,
+      herself = draw.herself.then(() => front.step("her", 0.6)).then(draw.programs).then(() => front.step("her", 1));
+    // Whoever has to wait too long starts with her stand-in, and what is missing comes later.
+    await Promise.race([Promise.all([herself, loose, held]), soon(60000)]);
+    // How long the fine surfaces take is a matter of the connection, and nothing has to stop for them.
+    await Promise.race([fine, soon(5000)]);
+    draw.whole = Promise.all([fine, loose]);
+    showcase.warm();
+    // Many drivers finish a program only when it first draws something. So
+    // everything there is gets drawn once, in pictures that lie under the title.
     front.hand();
-    // She comes in behind the title too. Whoever has to wait too long for her starts with her stand-in.
-    await Promise.race([draw.herself, new Promise((ok) => setTimeout(ok, 20000))]);
-    for (let k = 0; k < 8; k++) {
+    // Crates and barrels are drawn once the pictures of every kind of bullet hole are made.
+    while (damage?.book.left && damage.book.programs) {
+      damage.book.some(6);
+      await draw.finished();
+    }
+    const STEPS = 10;
+    for (let k = 0; k < STEPS; k++) {
       front.behind = k ? null : gunLetters;
-      ui.update();
+      if (k === 2) {
+        damage?.rehearse([me.x, me.y, me.ground + 1]);
+        arms.rehearse(true);
+      }
+      if (k === 6) {
+        damage?.reset();
+        arms.rehearse(false);
+      }
+      damage?.step(0.016);
+      front.step("street", (k + 1) / STEPS);
+      // A phone makes fewer programs than the bar counts on.
+      front.step("programs", (k + 1) / STEPS);
+      front.level();
       show(last + 16);
       await draw.finished();
     }
+    waiting = false;
+    damage?.on((name, more, at) => sound.event("damage", { name, more, at }));
     last = performance.now();
     counted = [last, 0];
     frame(last);
     front.enter();
-    draw.whole = draw.enrich().catch((e) => console.error(e)).then(() => {
-      whole = true;
-      if (typeof DAMAGE === "undefined") return;
-      const made = DAMAGE.create(draw, { nav: cityNav });
-      cityNav.loose(made.props.list.map(({ kind, at: [x, y, z], size: [w, d, h] }, i) => {
-        const yaw = DAMAGE.props[i][4], k = kind === "barrel" ? 0.44 : 0.5;
-        return [x, y, Math.cos(yaw), Math.sin(yaw), w * k, d * k, z, z + h];
-      }));
-      made.on((name, more, at) => sound.event("damage", { name, more, at }));
-      return made.ready.then(() => draw.damage((damage = made)));
-    });
     setTimeout(cityNav.prepare, 400);
   })
   .catch((e) => {

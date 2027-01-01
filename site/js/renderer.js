@@ -9,7 +9,7 @@ async function createRenderer(canvas, report = () => {}) {
   });
   if (!gl)
     throw Error(
-      "WebGL 2 is required. Enable hardware acceleration to enter Lowtown.",
+      "WebGL 2 is required. Enable hardware acceleration to play.",
     );
   thrifty(gl);
   if (!gl.getExtension("EXT_color_buffer_float"))
@@ -189,7 +189,7 @@ async function createRenderer(canvas, report = () => {}) {
     load(district.preview),
   ]);
   // Surfaces start as thumbnails in the lower mip levels.
-  const TILE = 1024,
+  const TILE = lean ? 512 : 1024,
     SMALL = preview.width,
     LAYERS = surfaces.length,
     COARSE = Math.log2(TILE / SMALL);
@@ -253,11 +253,12 @@ async function createRenderer(canvas, report = () => {}) {
    * The detail that was not waited for, a little every frame. It arrives as
    * two stacked grey images for the light, and one picture a surface.
    */
-  let lean = null;
+  let fine = null;
   const chores = [];
-  async function enrich() {
+  async function enrich(tell = () => {}) {
     const frame = () => new Promise((ok) => chores.push(ok)),
       plain = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
+    let laid = 0;
     const tiles = surfaces.map(async ([, source], i) => {
       const blob = await source;
       // Three pictures are decoded at a time.
@@ -268,6 +269,7 @@ async function createRenderer(canvas, report = () => {}) {
       gl.bindTexture(ARRAY, maps);
       paste(img, 0, i);
       img.close();
+      tell(++laid / (LAYERS + 14));
     });
     await Promise.all(tiles);
     await frame();
@@ -276,12 +278,12 @@ async function createRenderer(canvas, report = () => {}) {
     gl.texParameteri(ARRAY, gl.TEXTURE_BASE_LEVEL, 0);
     gl.generateMipmap(ARRAY);
     refresh();
-    lean = async () => {
+    fine = async () => {
     const sheet = await load(district.heading),
       w = sheet.width,
       h = sheet.height / 2,
       STRIP = 256,
-      fine = texture();
+      exact = texture();
     gl.texStorage2D(TEX, 1, gl.RG8, w, h);
     for (let y = 0; y < h; y += STRIP) {
       const rows = Math.min(STRIP, h - y),
@@ -291,7 +293,7 @@ async function createRenderer(canvas, report = () => {}) {
       const parts = halves.map((half) => temporary(half, gl.R8, gl.RED));
       gl.bindVertexArray(blank);
       gl.disable(gl.DEPTH_TEST);
-      onto(fine, w, h);
+      onto(exact, w, h);
       gl.viewport(0, y, w, rows);
       const u = programs.heading();
       unit = 0;
@@ -301,14 +303,15 @@ async function createRenderer(canvas, report = () => {}) {
       screen();
       parts.forEach((t) => gl.deleteTexture(t));
       halves.forEach((half) => half.close());
+      tell(++laid / (LAYERS + 14));
     }
     sheet.close();
     gl.deleteTexture(heading);
-    heading = fine;
+    heading = exact;
     heading.fine = true;
     refresh();
     };
-    await lean();
+    if (district.heading) await fine();
   }
   const fluence = texture(VOLUME);
   gl.texStorage3D(VOLUME, 1, gl.RGBA16F, 128, 128, 40);
@@ -760,9 +763,9 @@ async function createRenderer(canvas, report = () => {}) {
   let sable = null, wearing = "";
   const bones = {};
   const sky = {}; // the air round her
-  const small = matchMedia("(pointer: coarse)").matches; // telephones have little memory for pictures
-  const herself = !rig || typeof SABLE === "undefined" ? Promise.resolve(false) : SABLE.createHeroine(gl, {
-    base: "", rig, lamplight, detail: small ? "low" : "medium", // for the street. See draw.portrait for close up
+  const small = lean > 0; // little memory for pictures, see boot.js
+  const herself = !rig || typeof SABLE === "undefined" || lean > 1 ? Promise.resolve(false) : SABLE.createHeroine(gl, {
+    base: "", rig, lamplight, lean, detail: small ? "low" : "medium", // for the street. See draw.portrait for close up
     airlight: `precision highp sampler3D;\nconst vec2 CENTER=vec2(7.85,11.55);\n${airlight}`,
     load: async (name) => new Blob([decode(await district["sable-" + name.split("/").pop()])]).arrayBuffer(),
   }).then((her) => (her?.weather(sky), !!(sable = her))).catch((e) => (console.warn("Sable could not be drawn:", e), false));
@@ -1036,7 +1039,7 @@ async function createRenderer(canvas, report = () => {}) {
   };
   let width = 0,
     height = 0,
-    quality = 1,
+    quality = lean ? 0.75 : 1, // a telephone's points are too small to miss a few
     stale = true, // the targets no longer fit the window
     sitting = null; // on the character screen: what to go back to, and how much had to be given up
   const FULL = 4200000; // pixels, enough for a street
@@ -1054,7 +1057,7 @@ async function createRenderer(canvas, report = () => {}) {
     // Changing the size of a canvas blanks it, so only the window does that.
     if (canvas.width !== full[0] || canvas.height !== full[1]) [canvas.width, canvas.height] = full;
     // Close up she gets every pixel of the window, and more samples than that where there is room.
-    if (sitting) quality = Math.max(1, Math.min(1.4, Math.sqrt(FULL / (full[0] * full[1])))) * sitting.share;
+    if (sitting) quality = (lean ? 1 : Math.max(1, Math.min(1.4, Math.sqrt(FULL / (full[0] * full[1]))))) * sitting.share;
     [width, height] = full.map((k) => Math.max(2, Math.round(k * quality)));
     for (const t of Object.values(targets)) {
       t.textures?.forEach((x) => gl.deleteTexture(x));
@@ -1994,7 +1997,7 @@ async function createRenderer(canvas, report = () => {}) {
   addEventListener("resize", () => (stale = true));
   canvas.addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
-    location.reload();
+    window.restart ? restart() : location.reload();
   });
   const LOW = [-1.94, 3.16, 8.26, 13.36, 18.46];
 
@@ -2456,7 +2459,7 @@ async function createRenderer(canvas, report = () => {}) {
   };
   /** Lower the resolution when frames run late. A size that proved too much is
    * not tried again for a while, so the picture never hunts up and down. */
-  let ceiling = 1,
+  let ceiling = quality,
     late = 0,
     early = 0,
     rested = 0;
@@ -2476,7 +2479,7 @@ async function createRenderer(canvas, report = () => {}) {
     if (frames < 120 || options.resolution) return;
     late = slow > budget * 1.5 ? late + 1 : 0;
     early = slow < budget * 1.05 ? early + 1 : 0;
-    if (++rested > 7200) ceiling = 1;
+    if (++rested > 7200) ceiling = lean ? 0.75 : 1;
     let to = quality;
     if (late > 40 && quality > 0.5) {
       ceiling = Math.min(ceiling, quality * 0.95);
@@ -2519,6 +2522,7 @@ async function createRenderer(canvas, report = () => {}) {
     if (!small && !sitting) sable?.detail(on ? "full" : "street").catch((e) => console.warn("Not in full:", e));
   };
   /** Make ready what she needs close up: some seconds of work with short waits in it. */
+  draw.programs = () => herself.then(() => !small && sable?.programs()).catch((e) => console.warn("Not in full:", e));
   draw.prepare = () => !small && sable?.prepare().catch((e) => console.warn("Not in full:", e)).then(() => (draw.prepared = true));
   draw.set = (changes) => {
     Object.assign(options, changes);
@@ -2546,7 +2550,7 @@ async function createRenderer(canvas, report = () => {}) {
       gl.bindTexture(TEX, lightmap);
       gl.texSubImage2D(TEX, 0, 0, 0, gl.RGB, gl.UNSIGNED_BYTE, img);
       img.close();
-      await lean?.();
+      if (district.heading) await fine?.();
       refresh();
     },
   };
@@ -2565,6 +2569,12 @@ async function createRenderer(canvas, report = () => {}) {
   draw.blocks = still.filter((b) => b.kind);
   /** Call once the first picture is up. Settles when every detail is in. */
   draw.enrich = enrich;
+  /** One piece of that work. Each picture does one by itself. Behind the title there are none. */
+  draw.chore = () => {
+    if (!chores.length) return false;
+    chores.shift()();
+    return true;
+  };
   draw.wall = wall;
   /** Settles when the graphics card has really finished what it was given. */
   draw.finished = () =>

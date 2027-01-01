@@ -660,14 +660,25 @@ function createDrape(rig) {
 function heroineGPU(gl, rig) {
   const drape = createDrape(rig),
     T = gl.TEXTURE_2D;
-  const textures = rig.mesh.atlas.map((bitmap) => {
+  const textures = [0, 1].map(() => {
     const tex = gl.createTexture();
     gl.bindTexture(T, tex);
-    gl.texImage2D(T, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, bitmap);
-    gl.generateMipmap(T);
-    gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(T, 0, gl.RGB8, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([90, 90, 90]));
     return tex;
   });
+  // She only stands in for the real one, so her pictures come when she is first needed.
+  let dressed = false;
+  async function dress() {
+    dressed = true;
+    (await rig.mesh.atlas()).forEach((bitmap, i) => {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(T, textures[i]);
+      gl.texImage2D(T, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, bitmap);
+      gl.generateMipmap(T);
+      gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      bitmap.close();
+    });
+  }
   const fabric = gl.createTexture();
   gl.bindTexture(T, fabric);
   gl.texStorage2D(T, 1, gl.RGBA32F, 32, 42);
@@ -683,6 +694,7 @@ function heroineGPU(gl, rig) {
     bind(u, bind) {
       gl.uniform1i(u.cloth, 11);
       if (u.dye) {
+        if (!dressed) dress().catch((e) => console.warn("Her stand-in stays plain:", e));
         bind(u.dye, textures[0]);
         bind(u.weave, textures[1]);
       }
