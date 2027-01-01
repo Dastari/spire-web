@@ -16,7 +16,6 @@ async function createRenderer(canvas, report = () => {}) {
     throw Error("This graphics driver cannot draw to high range textures.");
   const multi = gl.getExtension("WEBGL_multi_draw"),
     aniso = gl.getExtension("EXT_texture_filter_anisotropic");
-  gl.getExtension("KHR_parallel_shader_compile");
   const TEX = gl.TEXTURE_2D,
     ARRAY = gl.TEXTURE_2D_ARRAY,
     CUBE = gl.TEXTURE_CUBE_MAP,
@@ -111,6 +110,16 @@ async function createRenderer(canvas, report = () => {}) {
     heading: program(screenVertex, headingFragment),
   };
   for (const [name, made] of Object.entries(programs)) made.program.label = name; // for recordings
+  const small = lean > 0; // little memory for pictures, see boot.js
+  // Direct3D builds a program once more for the pictures it is drawn into, when there are several of them, and the
+  // whole page waits for it. For some that takes seconds. There each of them gets a frame buffer of its own as well, so
+  // that what can break may fill them one after the other, with programs that were built beside the others. And what
+  // really has to fill them all at once draws something early, while other things still load.
+  const card = gl.getExtension("WEBGL_debug_renderer_info"),
+    apart = typeof lab !== "undefined" && "apart" in lab ? lab.apart : /Direct3D/.test(card ? gl.getParameter(card.UNMASKED_RENDERER_WEBGL) : "");
+  if (typeof DAMAGE !== "undefined") DAMAGE.begin(gl, apart);
+  if (district.figure && typeof SABLE !== "undefined" && lean <= 1) SABLE.begin(gl, { soon: !small, touch: apart && touch });
+  if (apart) for (const made of [programs.solid, programs.windows]) touch(gl, made.program);
 
   // ---------------------------------------------------------------- textures
   function texture(kind = TEX, filter = gl.LINEAR, wrap = gl.CLAMP_TO_EDGE) {
@@ -214,6 +223,11 @@ async function createRenderer(canvas, report = () => {}) {
   const atlas = [lightSheet.width, lightSheet.height];
   const lightmap = texture();
   gl.texImage2D(TEX, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, lightSheet);
+  // Asking about a program waits until it is built, and the page with it. So first they get their time.
+  const quick = gl.getExtension("KHR_parallel_shader_compile");
+  if (quick)
+    while (!gl.isContextLost() && Object.values(programs).some(({ program }) => !gl.getProgramParameter(program, quick.COMPLETION_STATUS_KHR)))
+      await new Promise((ok) => setTimeout(ok, 10));
   pending.splice(0).forEach((check) => check());
 
   const scratch = gl.createFramebuffer(),
@@ -766,9 +780,8 @@ async function createRenderer(canvas, report = () => {}) {
   let sable = null, wearing = "";
   const bones = {};
   const sky = {}; // the air round her
-  const small = lean > 0; // little memory for pictures, see boot.js
   const herself = !rig || typeof SABLE === "undefined" || lean > 1 ? Promise.resolve(false) : SABLE.createHeroine(gl, {
-    base: "", rig, lamplight, lean, detail: small ? "low" : "medium", // for the street. See draw.portrait for close up
+    base: "", rig, lamplight, lean, soon: !small, detail: small ? "low" : "medium", // for the street. See draw.portrait for close up
     airlight: `precision highp sampler3D;\nconst vec2 CENTER=vec2(7.85,11.55);\n${airlight}`,
     load: async (name) => new Blob([decode(await district["sable-" + name.split("/").pop()])]).arrayBuffer(),
   }).then((her) => (her?.weather(sky), !!(sable = her))).catch((e) => (console.warn("Sable could not be drawn:", e), false));
@@ -1015,10 +1028,10 @@ async function createRenderer(canvas, report = () => {}) {
   const HDR = gl.RGBA16F,
     DEPTH = gl.DEPTH_COMPONENT24;
   const targets = {};
-  function target(name, divide, formats, { depth, mips, filter } = {}) {
-    targets[name] = { divide, formats, depth, mips, filter };
+  function target(name, divide, formats, { depth, mips, filter, apart } = {}) {
+    targets[name] = { divide, formats, depth, mips, filter, apart };
   }
-  target("scene", 1, [HDR, gl.RGBA8, gl.RGBA8, gl.R8], { depth: true, filter: gl.NEAREST });
+  target("scene", 1, [HDR, gl.RGBA8, gl.RGBA8, gl.R8], { depth: true, filter: gl.NEAREST, apart });
   target("historyA", 1, [HDR]);
   target("historyB", 1, [HDR]);
   target("frame", 1, [HDR], { depth: true });
@@ -1069,6 +1082,7 @@ async function createRenderer(canvas, report = () => {}) {
           ? gl.deleteRenderbuffer(t.depths)
           : gl.deleteTexture(t.depths);
       if (t.buffer) gl.deleteFramebuffer(t.buffer);
+      t.parts?.forEach((f) => gl.deleteFramebuffer(f));
       t.w = Math.max(1, Math.ceil(width / t.divide));
       t.h = Math.max(1, Math.ceil(height / t.divide));
       t.buffer = gl.createFramebuffer();
@@ -1118,6 +1132,13 @@ async function createRenderer(canvas, report = () => {}) {
       }
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
+      t.parts = !t.apart ? null : t.textures.map((x) => {
+        const f = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, TEX, x, 0);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, TEX, t.depths, 0);
+        return f;
+      });
     }
     settled = -1;
     lastKey = "";
@@ -2551,7 +2572,7 @@ async function createRenderer(canvas, report = () => {}) {
   draw.city = {
     data: mesh.data, sheet: faceSheet, index: city, count, units: district.units, batches, solid, cell: CELL, grid: [GX, GX, GZ], ranges: mesh.ranges,
     slots, shades, burners, held, fluence, probe, maps, atlas, props, metal, block, options, hero: () => hero, cellOf,
-    get lightmap() { return lightmap; }, get heading() { return heading; }, get depths() { return targets.scene.depths; }, get size() { return [width, height]; }, get quality() { return quality; },
+    get lightmap() { return lightmap; }, get heading() { return heading; }, get depths() { return targets.scene.depths; }, apart, get scene() { return targets.scene; }, get size() { return [width, height]; }, get quality() { return quality; },
     /** Everything a lit surface asks for. Units from 6 to 11 are free after it. */
     inputs(u, mirror, polished) { surfaceInputs(u, mirror, polished, true); }, sharpAt, sharpHue, nowhere,
     shadeSide, trust, develop, refresh, lampGrid, lights: district.lights, small, fine: () => !!heading.fine,
@@ -2608,6 +2629,77 @@ async function createRenderer(canvas, report = () => {}) {
 /** Leaves out every call that would set what is set already. That is a third of
  * all calls of a picture, and each has to be packed, sent and unpacked again.
  * A uniform keeps its value in its program, so its location remembers the last one. */
+/** Draws one triangle that nobody sees into four pictures, as soon as the program is built, so that the driver builds
+ * it for them too. Nothing is changed for whoever draws next. */
+async function touch(gl, p) {
+  const quick = gl.getExtension("KHR_parallel_shader_compile"), INTS = [gl.INT, gl.INT_VEC2, gl.INT_VEC3, gl.INT_VEC4], COUNTS = [gl.UNSIGNED_INT, gl.UNSIGNED_INT_VEC2, gl.UNSIGNED_INT_VEC3, gl.UNSIGNED_INT_VEC4];
+  while (quick && !gl.isContextLost() && !gl.getProgramParameter(p, quick.COMPLETION_STATUS_KHR)) await new Promise((ok) => setTimeout(ok, 20));
+  // After the title it would stop the game: then it waits for its own first picture.
+  if (gl.isContextLost() || (typeof front !== "undefined" && front.there) || !gl.getProgramParameter(p, gl.LINK_STATUS)) return;
+  const was = [gl.CURRENT_PROGRAM, gl.VERTEX_ARRAY_BINDING, gl.DRAW_FRAMEBUFFER_BINDING, gl.READ_FRAMEBUFFER_BINDING, gl.RENDERBUFFER_BINDING, gl.UNIFORM_BUFFER_BINDING].map((k) => gl.getParameter(k));
+  const undo = [], spare = gl.createBuffer(), blank = gl.createVertexArray(), into = gl.createFramebuffer(), kinds = new Map();
+  gl.useProgram(p);
+  gl.bindVertexArray(blank);
+  // Samplers of two kinds may not share a unit, and a picture of another kind may not hang there.
+  const unit = gl.getParameter(gl.ACTIVE_TEXTURE), HANG = [[gl.TEXTURE_2D, gl.TEXTURE_BINDING_2D], [gl.TEXTURE_2D_ARRAY, gl.TEXTURE_BINDING_2D_ARRAY], [gl.TEXTURE_3D, gl.TEXTURE_BINDING_3D], [gl.TEXTURE_CUBE_MAP, gl.TEXTURE_BINDING_CUBE_MAP]];
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+    const { type, name, size } = gl.getActiveUniform(p, i);
+    if (!((type >= 0x8b5e && type <= 0x8b62) || (type >= 0x8dc1 && type <= 0x8dd7))) continue;
+    const at = gl.getUniformLocation(p, name), had = size > 1 ? null : gl.getUniform(p, at);
+    if (!kinds.has(type)) {
+      const k = kinds.size;
+      kinds.set(type, k);
+      gl.activeTexture(gl.TEXTURE0 + k);
+      const held = gl.getParameter(gl.SAMPLER_BINDING);
+      if (held) gl.bindSampler(k, null), undo.push(() => gl.bindSampler(k, held));
+      for (const [target, ask] of HANG) {
+        const t = gl.getParameter(ask);
+        if (t) gl.bindTexture(target, null), undo.push(() => (gl.activeTexture(gl.TEXTURE0 + k), gl.bindTexture(target, t)));
+      }
+    }
+    gl.uniform1iv(at, new Int32Array(size).fill(kinds.get(type)));
+    undo.push(() => gl.uniform1iv(at, had === null ? new Int32Array(size) : [had]));
+  }
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORM_BLOCKS); i++) {
+    const at = gl.getActiveUniformBlockParameter(p, i, gl.UNIFORM_BLOCK_BINDING);
+    if (gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, at)) continue;
+    gl.bindBuffer(gl.UNIFORM_BUFFER, spare);
+    gl.bufferData(gl.UNIFORM_BUFFER, 4096, gl.STATIC_DRAW);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, at, spare);
+    undo.push(() => gl.bindBufferBase(gl.UNIFORM_BUFFER, at, null));
+  }
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES); i++) {
+    const { type, name } = gl.getActiveAttrib(p, i), at = gl.getAttribLocation(p, name);
+    if (at < 0) continue;
+    if (INTS.includes(type)) gl.vertexAttribI4i(at, 0, 0, 0, 0);
+    else if (COUNTS.includes(type)) gl.vertexAttribI4ui(at, 0, 0, 0, 0);
+    else continue;
+    undo.push(() => gl.vertexAttrib4f(at, 0, 0, 0, 1));
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, into);
+  const paints = [0, 1, 2, 3].map((i) => {
+    const r = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, r);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 4, 4);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.RENDERBUFFER, r);
+    return r;
+  });
+  gl.drawBuffers(paints.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  for (const f of undo) f();
+  gl.activeTexture(unit);
+  gl.useProgram(was[0]);
+  gl.bindVertexArray(was[1]);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, was[2]);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, was[3]);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, was[4]);
+  gl.bindBuffer(gl.UNIFORM_BUFFER, was[5]);
+  for (const r of paints) gl.deleteRenderbuffer(r);
+  gl.deleteFramebuffer(into);
+  gl.deleteVertexArray(blank);
+  gl.deleteBuffer(spare);
+  gl.flush();
+}
 function thrifty(gl) {
   if (gl.thrifty) return;
   gl.thrifty = true;

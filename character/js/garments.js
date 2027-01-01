@@ -72,6 +72,8 @@ const FACE = `
 in vec2 uv; layout(location=0) out vec4 o; uniform highp sampler2D places; uniform vec4 region; uniform int closed;
 vec4 at(int x,int y){int w=int(region.z),h=int(region.w); if(closed==1)x=((x%(w-1))+w-1)%(w-1); else x=clamp(x,0,w-1); y=clamp(y,0,h-1); return texelFetch(places,ivec2(region.xy)+ivec2(x,y),0);}
 void main(){ivec2 i=ivec2(gl_FragCoord.xy)-ivec2(region.xy); vec3 U=at(i.x+1,i.y).xyz-at(i.x-1,i.y).xyz,V=at(i.x,i.y+1).xyz-at(i.x,i.y-1).xyz; o=vec4(normalize(cross(V,U)),at(i.x,i.y).w);}`;
+/** The programs of the cloth, as [vertex, fragment], see skinPrograms in bake.js. */
+export const clothPrograms = () => [[PIECE, clothFragment]];
 export async function createGarments(gl, body, url, art) {
   const [raw, svg] = await settings.pause(Promise.all([unpack(url), text(art)])),
     size = new DataView(raw).getUint32(0, true), plan = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, size))), a = {};

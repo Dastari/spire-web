@@ -6,7 +6,7 @@ import { climate } from "./climate.js";
 import { ENGRAVED } from "./ageing.js";
 import { LIP_POINTS, MOUTH } from "./sculpt.js";
 import { HANDS, handJoints } from "./hands.js";
-import { settings, program, ready, bind, texture, target, SCREEN, screen } from "./gl.js";
+import { settings, program, ready, made, bind, texture, target, SCREEN, screen } from "./gl.js";
 import { traceFlows } from "./flow.js";
 import { REGIONS, FRECKLED, FRECKLE_REGIONS } from "./regions.js";
 export const NOISE = `
@@ -18,13 +18,11 @@ vec3 rnd(ivec3 c,int salt){return vec3(pcg(uvec3(c+ivec3(4096))+uint(salt)*uvec3
 float value(vec3 p,int salt){
     ivec3 i=ivec3(floor(p)); vec3 f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
     float r=0.;
-    for(int k=0;k<8;k++){ivec3 o=ivec3(k&1,(k>>1)&1,k>>2); vec3 w=mix(1.-f,f,vec3(o)); r+=w.x*w.y*w.z*rnd(i+o,salt).x;}
+    for(int k=0;k<8+none;k++){ivec3 o=ivec3(k&1,(k>>1)&1,k>>2); vec3 w=mix(1.-f,f,vec3(o)); r+=w.x*w.y*w.z*rnd(i+o,salt).x;}
     return r;
 }
-float fbm(vec3 p,int salt,int n){float a=.5,r=0.,s=0.;for(int i=0;i<n;i++){r+=a*value(p,salt+i);s+=a;a*=.5;p=p*2.03+7.1;}return r/s;}
+float fbm(vec3 p,int salt,int n){float a=.5,r=0.,s=0.;for(int i=0;i<n+none;i++){r+=a*value(p,salt+i);s+=a;a*=.5;p=p*2.03+7.1;}return r/s;}
 `;
-/** The same for the programs that paint her skin's pictures: built in a third of the time. Not for what is drawn in every picture, where a loop costs more than it saves. */
-const NOISE_ = NOISE.replace("k<8;", "k<8+none;").replace("i<n;", "i<n+none;");
 const VERTEX = `
 layout(location=0) in vec3 rest; layout(location=1) in vec3 restN; layout(location=2) in vec2 at;
 uniform vec3 nudge;
@@ -374,18 +372,27 @@ export async function skinPictures(gl, body) {
   }
   body.images = {}; return pictures;
 }
-export async function createBake(gl, body, fine, pictures) {
+// What few people have. With noughts in their place the programs that paint the skin are built in half the time. Whoever has one of these gets the programs with all of them.
+const RARE = ["moles", "bumps", "sunspots", "melasma", "vitiligo", "blemishes", "scars", "tan_", "mud", "mudwet", "soot"], rare = (v) => RARE.some((n) => n !== "mudwet" && v[n === "tan_" ? "tan" : n] > 0),
+  spare = (text) => RARE.map((n) => `const float ${n}=0.;\n`).join("") + text.replace(/uniform float ([\w, ]+);/g, (_, list) => ((list = list.split(",").filter((n) => !RARE.includes(n.trim()))), list.length ? `uniform float ${list};` : ""));
+// The four pictures of its colours. One program could paint them all at once, but Chrome on Windows builds such a one a second time, when it first draws, and everything stands still for half a minute.
+const PARTS = [0, 1, 2], PAINTS = ["a", "b", "c", "paint"], only = (text, name) => PAINTS.reduce((s, n, i) => s.replace(`layout(location=${i}) out vec4 ${n};`, n === name ? `layout(location=0) out vec4 ${n};` : `vec4 ${n};`), text);
+// Her head has no fingers and her arms have no lips: one program for the heights of each.
+const skinText = (all, what) => (all ? (t) => t : spare)(typeof what === "number" ? NOISE + INPUT.replace("uniform int part", `const int part=${what}`) + HEIGHT + STATE + ENGRAVED + "uniform vec3 foreA,foreB;\n" + MOUTH + HANDS + SCAR + HEIGHT_MAIN
+  : NOISE + INPUT + STATE + ENGRAVED + "uniform vec3 foreA,foreB;\n" + MOUTH + HANDS + REGIONS + FRECKLED + SCAR + only(MARKS, what));
+/** The programs for this person's skin, as [vertex, fragment], for game.js to start before anything is loaded. */
+export const skinPrograms = (who) => [...PARTS, ...PAINTS].map((k) => [VERTEX, skinText(rare(who), k)]);
+export async function createBake(gl, body, fine, pictures, who = {}) {
   const sizes = (fine) => Object.fromEntries(Object.entries({ head: [4096, 2048], arms: fine < 1 ? [2048, 2048] : [4096, 2048], body: [2048, 1024] }).map(([k, v]) => [k, v.map((n) => n * fine)])),
-    order = ["head", "body", "arms"], // number of each layer in the pictures
-    defines = "";
+    order = ["head", "body", "arms"]; // number of each layer in the pictures
   const joints = handJoints(body);
-  const heightP = program(gl, VERTEX, NOISE_ + INPUT + HEIGHT + STATE + ENGRAVED + "uniform vec3 foreA,foreB;\n" + MOUTH + HANDS + SCAR + HEIGHT_MAIN, defines),
-    rest_ = await settings.breath(), markP = program(gl, VERTEX, NOISE_ + INPUT + STATE + ENGRAVED + "uniform vec3 foreA,foreB;\n" + MOUTH + HANDS + REGIONS + FRECKLED + SCAR + MARKS, defines),
-    pause_ = await settings.breath(), slopeP = program(gl, VERTEX, SLOPE),
+  const skins = new Map(), skin = (all, what) => { const key = all + " " + what; if (!skins.has(key)) skins.set(key, program(gl, VERTEX, skinText(all, what))); return skins.get(key); };
+  for (const k of [...PARTS, ...PAINTS]) { skin(rare(who), k); await settings.breath(); }
+  const slopeP = program(gl, VERTEX, SLOPE),
     flowP = program(gl, FLOW_V, FLOW_F),
-    tileH = program(gl, SCREEN, NOISE_ + TILE_HEIGHT),
+    tileH = program(gl, SCREEN, NOISE + TILE_HEIGHT),
     tileS = program(gl, SCREEN, TILE_SLOPE),
-    hideH = program(gl, SCREEN, NOISE_ + HIDE_HEIGHT),
+    hideH = program(gl, SCREEN, NOISE + HIDE_HEIGHT),
     hideS = program(gl, SCREEN, HIDE_SLOPE);
   await settings.easy();
   const vao = gl.createVertexArray();
@@ -421,7 +428,7 @@ export async function createBake(gl, body, fine, pictures) {
       size: [fineS, stateS],
     });
     m.slopeF = target(gl, [m.slope]);
-    m.stateF = target(gl, [m.a, m.b, m.c, m.paint]);
+    m.paintF = PAINTS.map((n) => target(gl, [m[n]]));
     m.flowF = target(gl, [m.flow]);
     // metres that one whole picture spans, for the repeating tile
     let real = 0, flat = 0;
@@ -546,17 +553,19 @@ export async function createBake(gl, body, fine, pictures) {
   /** Finer or coarser pictures: painted beside the old ones, then put in their place at one stroke. */
   async function grow(who, fine, breath) {
     if (fine === now.fine) return; const next = { fine, maps: {}, scratch: {} }; await room(next); for (const _ of work(who, next)) await breath();
-    for (const g of order) { const m = maps[g]; for (const k of ["slope", "a", "b", "c", "paint", "flow"]) gl.deleteTexture(m[k]); for (const k of ["slopeF", "stateF", "flowF"]) gl.deleteFramebuffer(m[k]); maps[g] = next.maps[g]; }
+    for (const g of order) { const m = maps[g]; for (const k of ["slope", "a", "b", "c", "paint", "flow"]) gl.deleteTexture(m[k]); for (const f of [m.slopeF, m.flowF, ...m.paintF]) gl.deleteFramebuffer(f); maps[g] = next.maps[g]; }
     rest(now); now.fine = fine;
   }
   /** cut: into how many tiles each picture is divided, one a step, so that no step keeps the card long. */
   function* steps(v, g, set = now, cut = 1) {
+    const all = rare(v), part = order.indexOf(g), heights = skin(all, part), marks = PAINTS.map((n) => skin(all, n));
+    while (![heights, ...marks].every((u) => made(gl, u, cut === 1))) yield;
     const m = set.maps[g], [fineS, stateS] = m.size, wide = cut > 2 ? 2 : 1, tall = cut / wide;
     const tile_ = (S, k) => { gl.viewport(0, 0, S, S); if (cut === 1) return; gl.enable(gl.SCISSOR_TEST); gl.scissor((k % wide) * (S / wide), Math.floor(k / wide) * (S / tall), S / wide, S / tall); };
     for (let k = 0; k < cut; k++) {
       const s = plate(set, fineS); gl.bindFramebuffer(gl.FRAMEBUFFER, s.f); tile_(fineS, k);
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]); gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 1, 0);
-      setup(heightP, g, v, set); draw(heightP, g, fineS); gl.disable(gl.SCISSOR_TEST); yield;
+      setup(heights, g, v, set); draw(heights, g, fineS); gl.disable(gl.SCISSOR_TEST); yield;
     }
     for (let k = 0; k < cut; k++) { // slopes, drawn with the same depth so rims match
       const s = plate(set, fineS); gl.bindFramebuffer(gl.FRAMEBUFFER, m.slopeF); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, s.z, 0); tile_(fineS, k);
@@ -566,16 +575,19 @@ export async function createBake(gl, body, fine, pictures) {
       yield;
     }
     for (let k = 0; k < cut; k++) {
-      m.stateZ ||= plate(set, stateS).z; gl.bindFramebuffer(gl.FRAMEBUFFER, m.stateF); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, m.stateZ, 0); tile_(stateS, k);
-      gl.clearBufferfv(gl.COLOR, 0, [Math.cbrt(v.melanin / 0.7), Math.cbrt(v.blood / 0.3), 0.7, 0.1]);
-      for (const i of [1, 2, 3]) gl.clearBufferfv(gl.COLOR, i, [0, 0, 0, 0]);
-      gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 1, 0);
-      setup(markP, g, v, set); draw(markP, g, stateS); gl.disable(gl.SCISSOR_TEST);
+      m.stateZ ||= plate(set, stateS).z;
+      marks.forEach((u, i) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, m.paintF[i]); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, m.stateZ, 0); tile_(stateS, k);
+        gl.clearBufferfv(gl.COLOR, 0, i ? [0, 0, 0, 0] : [Math.cbrt(v.melanin / 0.7), Math.cbrt(v.blood / 0.3), 0.7, 0.1]); gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 1, 0);
+        setup(u, g, v, set); draw(u, g, stateS); gl.disable(gl.SCISSOR_TEST);
+      });
       if (k === cut - 1) for (const t of [m.a, m.b, m.c, m.paint]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); }
       yield;
     }
   }
   /** Tiles for a game that is being played. */
   const tiles = (set) => (set.fine >= 1 ? 8 : set.fine >= 0.5 ? 4 : 2);
-  return { spread, work, grow, rest, get fine() { return now.fine; }, maps, tile, hide, pictures, run, order };
+  /** Starts on the programs for everybody, so that they are there by the time somebody is changed. */
+  const everybody = () => { for (const k of [...PARTS, ...PAINTS]) skin(true, k); };
+  return { everybody, spread, work, grow, rest, get fine() { return now.fine; }, maps, tile, hide, pictures, run, order };
 }

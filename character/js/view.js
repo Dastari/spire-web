@@ -32,8 +32,9 @@ export async function createView(canvas, body, biology, character, gameBase, opt
     // a breath after every program that takes long to build, or the game would wait for all of them at once
     skinP = both(S.skinVertex, S.skinFragment), b1 = await settings.breath(), eyeP = both(E.eyeVertex, E.eyeFragment), b2 = await settings.breath(), smallP = both(E.smallVertex, E.smallFragment),
     skinM = program(gl, S.skinVertex, `in vec3 home; uniform vec3 cutA,cutB; uniform float cut; void main(){vec3 q=vec3(abs(home.x),home.yz); if(dot(q-cutA,cutB-cutA)/dot(cutB-cutA,cutB-cutA)<cut)discard;}`, MASK),
-    finish = both(SCREEN, S.finish), hair = await createHair(gl, base + "data/hair.gz"), brows = createBrows(gl, body), garments = await createGarments(gl, body, base + "data/apothecary.gz", base + "garments/filigree.svg"), mixed = await mixing(), bake = await createBake(gl, body, options.maps ?? 1, pictures_); // waits for every program
+    finish = both(SCREEN, S.finish), hair = await createHair(gl, base + "data/hair.gz"), brows = createBrows(gl, body), garments = await createGarments(gl, body, base + "data/apothecary.gz", base + "garments/filigree.svg"), mixed = await mixing(), bake = await createBake(gl, body, options.maps ?? 1, pictures_, character.now); // waits for every program
   await settings.easy(); await garments.start(!options.rig); await settings.breath();
+  if (!options.rig) bake.everybody(); // the lab can turn her into anybody
   // ---- buffers
   const vao = gl.createVertexArray(), buffers = {};
   gl.bindVertexArray(vao);
@@ -89,14 +90,15 @@ export async function createView(canvas, body, biology, character, gameBase, opt
     if (sets.has(key)) return sets.get(key);
     if (sets.size > (options.rig ? 0 : 5)) { for (const s of sets.values()) s.drop(); sets.clear(); }
     const formats = full ? [gl.RGBA16F, gl.RGBA16F, gl.RGBA16F, gl.RGBA16F] : [gl.RGBA16F], levels = 7, made = [];
-    const many = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, many);
-    formats.forEach((f, i) => { const r = gl.createRenderbuffer(); made.push(() => gl.deleteRenderbuffer(r)); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, f, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.RENDERBUFFER, r); });
+    const many = gl.createFramebuffer(); let first = null; gl.bindFramebuffer(gl.FRAMEBUFFER, many);
+    formats.forEach((f, i) => { const r = gl.createRenderbuffer(); first ||= r; made.push(() => gl.deleteRenderbuffer(r)); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, f, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.RENDERBUFFER, r); });
     const z = gl.createRenderbuffer(); made.push(() => gl.deleteRenderbuffer(z)); gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z);
     gl.drawBuffers(formats.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+    const one = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, one); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, first); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z);
     if (!settings.trust && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("the drawing buffer cannot be made");
     const flat = formats.map((f, i) => { const deep = full && i > 1, l = deep ? Math.min(levels, Math.floor(Math.log2(Math.max(w, h))) + 1) : 1, t = texture(gl, f, w, h, { levels: l, aniso: 0, min: deep ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST, mag: deep ? gl.LINEAR : gl.NEAREST }), b = target(gl, [t]); made.push(() => { gl.deleteTexture(t); gl.deleteFramebuffer(b); }); return { t, b, deep }; });
     const deepT = full && options.rig ? texture(gl, gl.DEPTH_COMPONENT24, w, h, { min: gl.NEAREST, mag: gl.NEAREST }) : null, deepF = deepT && target(gl, [], deepT); if (deepT) made.push(() => { gl.deleteTexture(deepT); gl.deleteFramebuffer(deepF); });
-    const from = formats.map((_, i) => gl.COLOR_ATTACHMENT0 + i), s = { w, h, many, flat, from, deepT, deepF, drop: () => { made.forEach((d) => d()); gl.deleteFramebuffer(many); } };
+    const from = formats.map((_, i) => gl.COLOR_ATTACHMENT0 + i), s = { w, h, many, one, flat, from, deepT, deepF, drop: () => { made.forEach((d) => d()); gl.deleteFramebuffer(many); gl.deleteFramebuffer(one); } };
     sets.set(key, s);
     return s;
   }
@@ -306,11 +308,11 @@ export async function createView(canvas, body, biology, character, gameBase, opt
     const back = o.furnace ? [1, 1, 1] : o.over ? [0, 0, 0] : light.state.back;
     if (o.forward); else if (o.full) { gl.clearBufferfv(gl.COLOR, 0, [...back, 1]); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 2, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 3, [0, 0, 0, 0]); } else gl.clearBufferfv(gl.COLOR, 0, [...back, 1]);
     if (!o.forward) gl.clearBufferfv(gl.DEPTH, 0, [1]);
-    if (o.model === "current") { const u = game.programs[mode]; gl.useProgram(u.program); lamps(u); game.draw(u, "whole", stand, light.state, false); }
+    if (o.model === "current") { if (o.full) gl.bindFramebuffer(gl.FRAMEBUFFER, s.one); const u = game.programs[mode]; gl.useProgram(u.program); lamps(u); game.draw(u, "whole", stand, light.state, false); }
     else {
-      gl.bindVertexArray(vao);
-      if (!o.hollow) { // hollow: the clothes with nobody in them
-      const u = skinP[mode]; gl.useProgram(u.program); lamps(u); bind(gl, u, "rig", rigT); bind(gl, u, "tile", bake.tile); bind(gl, u, "hide", bake.hide); bind(gl, u, "beneath", garments.beneath); bind(gl, u, "scatter", scatter);
+      // Skin comes first, except in the full picture: there it is the only thing that fills all four, so it is laid round what is there already.
+      const t = smallP[mode], skin = () => {
+      const u = skinP[mode]; gl.bindVertexArray(vao); gl.useProgram(u.program); lamps(u); bind(gl, u, "rig", rigT); bind(gl, u, "tile", bake.tile); bind(gl, u, "hide", bake.hide); bind(gl, u, "beneath", garments.beneath); bind(gl, u, "scatter", scatter);
       bind(gl, u, "skinColour", colourT, gl.TEXTURE_3D); bind(gl, u, "light", bake.pictures.light); bind(gl, u, "form", bake.pictures.form);
       gl.uniform1f(u.lift, 0); stump(u, o); if (u.micro) gl.uniform1f(u.micro, v.pores * 1.1); gl.uniform1f(u.fuzz, v.down); gl.uniform1f(u.hairy, o.hair === "none" ? 0 : 1); gl.uniform1f(u.pallor, air.pallor); gl.uniform1f(u.lipMoist, v.lipMoist); gl.uniform1f(u.cold, air.cold); gl.uniform1f(u.gloss, 0.35 + v.oiliness);
       gl.uniform3fv(u.hairColour, hairC); gl.uniform3fv(u.mudColour, o.mudColour || [0.27, 0.185, 0.12]); gl.uniform1f(u.browAmount, v.brows); gl.uniform1f(u.browPencil, v.makeup.brow); gl.uniform3fv(u.browColour, browC); bind(gl, u, "brows", brows.picture); { const k = v.makeup; gl.uniform3fv(u.cheekColour, k.cheekColour); gl.uniform3fv(u.lipColour, k.lipColour); gl.uniform4f(u.polish, ...k.nailColour, k.nails); gl.uniform3fv(u.shadowColour, k.shadowColour); gl.uniform4f(u.makeupA, k.cheek, k.lip, k.shadow, k.liner); gl.uniform3f(u.makeupB, k.lipShine, k.shimmer, k.powder); }
@@ -320,24 +322,33 @@ export async function createView(canvas, body, biology, character, gameBase, opt
       if (u.nailAt) { gl.uniform3fv(u.nailAt, toes.at); gl.uniform3fv(u.nailWay, toes.way); gl.uniform3fv(u.nailUp, toes.up); gl.uniform2fv(u.nailSize, toes.size); }
       gl.uniform3fv(u.foreA, elbow); gl.uniform3fv(u.foreB, hand); gl.uniform3fv(u.knee, [Math.abs(knee[0]), knee[1], knee[2]]);
       for (const g of covered(o) ? ["head", "arms"] : ["head", "arms", "body"]) { const mp = bake.maps[g]; for (const [n, t] of [["slopes", mp.slope], ["stateA", mp.a], ["stateB", mp.b], ["stateC", mp.c], ["paint", mp.paint]]) bind(gl, u, n, t); gl.uniform1f(u.part, bake.order.indexOf(g)); if (u.span) gl.uniform1f(u.span, mp.span); if (u.cut) gl.uniform1f(u.cut, cutOf(o)); mesh(g); }
-      if (!o.own) { // she does not see her own face and hair
-      const e = eyeP[mode], n = v.eyes, L = irisNumbers(n, "left"), R = irisNumbers(n, "right");
+      }, eyes = () => {
+      gl.bindVertexArray(vao); const e = eyeP[mode], n = v.eyes, L = irisNumbers(n, "left"), R = irisNumbers(n, "right");
       gl.useProgram(e.program); lamps(e); bind(gl, e, "rig", rigT); eyeUniforms(e); gl.uniformMatrix3fv(e.toEye, false, eyeW.to);
       gl.uniform1fv(e.pupil, eyeState.pupil.map((w) => w / 2)); gl.uniform1i(e.eyeSeed, v.seed); gl.uniform4fv(e.iris, [...L.iris, ...R.iris]); gl.uniform4fv(e.ring, [...L.ring, ...R.ring]);
       gl.uniform4fv(e.wedge, [2.2, 0.5, L.iris[0] > 0.3 ? 0.02 : 0.8, n.wedge > 0 ? 1 : 0, 0.6, 0.35, 0.8, 0]); gl.uniform4f(e.white_, n.bloodshot, n.yellowing, Math.max(0, 0.35 - v.age * 0.5), n.ageRing); gl.uniform4f(e.whitePigment, n.specks, n.wetness, n.contrast, n.tired);
       gl.uniform1fv(e.lidUp, lidUp); gl.uniform1fv(e.lidLow, lidLow); mesh("eyes");
-      const t = smallP[mode]; gl.useProgram(t.program); lamps(t); bind(gl, t, "rig", rigT); gl.uniform3fv(t.hairColour, hairC.map((c) => c * 0.7 * (1 - v.makeup.mascara) + 0.003 * v.makeup.mascara)); gl.uniform1f(t.density, Math.min(1, v.lashes * (1 + 0.3 * v.makeup.mascara))); gl.uniform1f(t.damp, n.wetness);
+      gl.useProgram(t.program); lamps(t); bind(gl, t, "rig", rigT); gl.uniform3fv(t.hairColour, hairC.map((c) => c * 0.7 * (1 - v.makeup.mascara) + 0.003 * v.makeup.mascara)); gl.uniform1f(t.density, Math.min(1, v.lashes * (1 + 0.3 * v.makeup.mascara))); gl.uniform1f(t.damp, n.wetness);
       { const c = biology.look({ melanin: v.melanin, blood: v.blood * 1.6, eu: v.eu, carotene: v.carotene }).rgb; gl.uniform3fv(t.corner, c.map((x) => Math.max(0.004, x))); } gl.uniform1i(t.kind, 3); gl.vertexAttribI4ui(3, headBone, 0, 0, 0); gl.vertexAttrib4f(4, 1, 0, 0, 0); gl.vertexAttrib2f(2, 0, 0.5); gl.bindVertexArray(flesh.vao); gl.drawElements(gl.TRIANGLES, flesh.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(vao);
       gl.uniform1i(t.kind, 1); mesh("dark"); gl.uniform1i(t.kind, 0); if (v.lashes > 0) mesh("lashes");
+      }, tears = () => {
+      if (o.full) { gl.bindVertexArray(vao); gl.useProgram(t.program); lamps(t); bind(gl, t, "rig", rigT); }
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.uniform1i(t.kind, 2); if (!o.blend) mesh("tears"); gl.disable(gl.BLEND); gl.depthMask(true); if (o.blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+      }, strands = () => {
+      // The fourth number of a hair says how much of the point it covers, and is not kept: what is there then is hers.
+      if (o.full) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ZERO, gl.ZERO, gl.ZERO); }
       if (v.brows > 0 && o.near) brows.draw(mode, headRows, { colour: browC, grey: v.grey * 0.7, wet, amount: v.brows }, lamps);
       if (o.hair === "new") { const h = v.hair, k = o.hairs ?? (o.full ? 15000 : 3600), t = 0.00078 * Math.sqrt(15000 / k) * h.thick; hair.draw(mode, headRows, { hair: h, colour: hairC, grey: v.grey, wet, small: false, count: k * h.density, thick: t, segments: o.segments || (o.full ? 20 : 11), fill: o.full ? 0.2 : 0.55 }, lamps); }
-      }
-      }
+      if (o.full) gl.disable(gl.BLEND);
+      }, into = (f) => o.full && gl.bindFramebuffer(gl.FRAMEBUFFER, f), nobody = o.hollow, face = !nobody && !o.own; // hollow: the clothes with nobody in them. own: she does not see her own face and hair
+      into(s?.one);
+      if (!nobody && !o.full) skin();
+      if (face) { eyes(); if (!o.full) tears(); strands(); }
       if (o.wear === "costume" || o.wear === "plain") garments.draw(mode, { only: o.wear === "plain" ? "Underwear" : null, level: o.level || 0, thin: o.thin, rig: rigT, soil: [wet, v.mud, v.soot, character.costume.dust], mudColour: o.mudColour }, lamps);
       const d = game.programs[mode]; if (d) { gl.useProgram(d.program); lamps(d); }
       if (o.wear === "dress") game.draw(d, "dress", stand, light.state, true);
       if (o.hair === "game") game.draw(d, "hair", stand, light.state, true);
+      if (!nobody && o.full) { into(s.many); skin(); into(s.one); if (face) tears(); }
     }
     gl.bindVertexArray(null); if (o.forward) return;
     // ---- one picture out of many samples

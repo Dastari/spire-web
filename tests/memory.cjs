@@ -58,7 +58,12 @@ const count = () => {
     await entered(page);
     await page.evaluate(() => drawing.whole);
     if (kind !== "phone") await page.waitForFunction(() => drawing.prepared, null, { timeout: 180000, polling: 200 });
-    await page.waitForTimeout(3000);
+    // What was needed only to make her finer goes back a while later. Measured when nothing has moved much for six seconds.
+    await page.waitForFunction(() => {
+      const g = graphics, t = performance.now();
+      if (!(Math.abs(g.now - g.was) < 8 << 20)) (g.was = g.now), (g.since = t);
+      return t - g.since > 6000;
+    }, null, { timeout: 90000, polling: 250 });
     const { now, most, all } = await page.evaluate(() => {
       const kinds = {};
       for (const { size, what, maker } of graphics.live.values()) {

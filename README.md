@@ -1,4 +1,4 @@
-# Spire of Arcana
+# Spire Arcana
 
 A technical demo: Lowtown, a lower band of the Spire, as a WebGL 2 page. You can
 look down on the whole district or walk it: canal quays, a covered concourse, a
@@ -333,6 +333,13 @@ Everything is made behind the title: programs, figure, gun, breakables. All of i
 drawn there once, since many drivers finish a program only when it first draws. The
 bar shows how far that is. If you add a program, `play.cjs title` tells you when the
 number the bar counts on (`PROGRAMS`) is no longer right.
+
+Chrome and Edge on Windows build a program that draws into several pictures at once a
+second time, one after the other, when it first draws. There each picture has a program
+of its own (`apart` in `renderer.js`), the slowest programs are started before anything
+else, and each draws once into a few points while the rest still loads. Put `+none`, a
+number that is always 0, into the bound of a loop that the compiler should not unroll.
+`APART=1` runs the checks the way Windows draws.
 
 `play.cjs` uses keys, mouse, menu, a pretend controller, touch and a broken
 connection, and looks at what steps out of the camera's way. `ui.cjs` does the

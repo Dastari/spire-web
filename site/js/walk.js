@@ -1293,12 +1293,14 @@ function gunHud(touch, gun = arms) {
     way = (name, label, on) => box(cx("flex items-center gap-1.5", on && "text-bone-4"), { key: name }, capOf(input, name), text(label)), round = "rounded-full bg-black/30 text-shadow";
   return [
     gunState().endsWith("true") && box("absolute inset-0 items-center justify-center", { key: "sight" }, box("size-[7] rounded-full bg-bone-4/90 border border-black/60")),
-    (drawn || filling) && box("absolute right-6 flex items-center gap-5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds", ...(touch && drawn && { role: "button", label: "Weapon", skip: true, onPress: () => openWheel(true) }) },
-      box("w-[104] h-[58] text-bone-4", { draw: (P, x, y, w, h, look) => P.mark(size ? "skorpion" + size : "skorpion", x, y - (w - h) / 2, w, look.color) }),
-      box("items-end gap-0.5 min-w-[70]", {},
-        box("flex items-baseline gap-1.5", {}, text(String(rounds), cx("text-3xl font-medium leading-none tabular", !rounds && "text-error-4")), text("/ " + spare, "text-sm text-bone-2 tabular")),
-        box("flex gap-2 text-xs text-bone-2", {}, kind && text(kind.name, "text-bone-4"), !keys && text(SETTINGS[setting] ?? "")),
-        keys && box("flex items-center gap-4 pt-1.5 text-sm text-bone-2", { key: "ways" }, way("mode", SETTINGS[setting] ?? ""), way("stock", stock ? "Fold stock" : "Open stock")))),
+    // The gun and its rounds stand in a row of their own, so that a longer word below moves neither.
+    (drawn || filling) && box("absolute right-6 items-end gap-1.5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds", ...(touch && drawn && { role: "button", label: "Weapon", skip: true, onPress: () => openWheel(true) }) },
+      box("flex items-center gap-5", { key: "gun" },
+        box("w-[104] h-[58] text-bone-4", { draw: (P, x, y, w, h, look) => P.mark(size ? "skorpion" + size : "skorpion", x, y - (w - h) / 2, w, look.color) }),
+        box("items-end gap-0.5 w-[92]", {},
+          box("flex items-baseline gap-1.5", {}, text(String(rounds), cx("text-3xl font-medium leading-none tabular", !rounds && "text-error-4")), text("/ " + spare, "text-sm text-bone-2 tabular")),
+          box("flex gap-2 text-xs text-bone-2", {}, kind && text(kind.name, "text-bone-4"), !keys && text(SETTINGS[setting] ?? "")))),
+      keys && box("flex items-center gap-4 text-sm text-bone-2", { key: "ways" }, way("mode", SETTINGS[setting] ?? ""), way("stock", stock ? "Fold stock" : "Open stock"))),
     touch && drawn && box("absolute right-6 bottom-6 size-[96] rounded-full border border-bone-3/30 bg-black/30 items-center justify-center", { key: "fire", role: "button", label: "Fire", skip: true, drag: triggerPad },
       box("size-[34] rounded-full bg-bone-3/45")),
     touch && drawn && box("absolute right-[134] bottom-6", { key: "reload" }, kit.button({ icon: "refresh", name: "Reload", variant: "ghost", size: "lg", skip: true, cls: round, onPress: () => PRESSED.reload() })),

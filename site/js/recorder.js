@@ -257,7 +257,7 @@ function createRecorder(gl, { facts, state, changed }) {
     for (let k = 0, t = clock(); k < 2000; k++) { const u = clock(); if (u > t) (step = Math.min(step, u - t)), (t = u); }
     const load = performance.getEntriesByType("resource").filter((e) => e.name.startsWith(location.origin) || e.name.startsWith("file:")).map((e) => ({ file: e.name.split("/").pop().split("?")[0], from: fine(e.startTime, 0), took: fine(e.duration, 0), sent: e.transferSize ?? null, packed: e.encodedBodySize ?? null }));
     return {
-      what: "Spire of Arcana, performance recording", ...facts(), lasted: fine(over, 0), "smallest step of the clock": fine(step, 3),
+      what: "Spire Arcana, performance recording", ...facts(), lasted: fine(over, 0), "smallest step of the clock": fine(step, 3),
       summary: {
         pictures: drawn.length, skipped: n - drawn.length, "pictures a second": fine((drawn.length * 1000) / over, 1), gap: spread(gaps), processor: spread(drawn.map((r) => r[F.ended] - r[F.called])),
         card: card.length ? spread(card) : null, "card answers": { missing: lost, of: left, disjoint },

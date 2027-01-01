@@ -42,20 +42,37 @@ vec2 delve(vec3 V,vec3 N,vec3 T,vec3 B,vec2 tilt,float px,inout vec3 n,inout flo
     bottom*=1.01;
     vec2 slide=-vec2(dot(V,T),dot(V,B))/max(.2,dot(V,N));
     float top=-markLip,dt=(bottom-top)/22.,t=top+dt*grain(),last=top;
-    for(int i=0;i<23;i++){if(ground(slide*t)>=-t||t>=bottom)break;last=t;t+=dt;}
-    t=min(t,bottom);
-    for(int i=0;i<5;i++){float m=.5*(last+t);if(ground(slide*m)>=-m)t=m;else last=m;}
-    vec2 d=slide*t;
-    float g=ground(d),w=wallAt(d),e=max(px*.75,.00042),gx=ground(d+vec2(e,0.))-g,gy=ground(d+vec2(0.,e))-g;
+    // First down the line of sight in even steps, then closer by halves, then the slope, then what stands between here
+    // and the light. One loop for all of it: every further place that asks for the ground costs the driver a second.
+    vec2 d=vec2(0.),run=vec2(0.);
+    vec3 l=vec3(tilt,sqrt(max(.03,1.-dot(tilt,tilt))));
+    float e=max(px*.75,.00042),g=0.,w=0.,gx=0.,gy=0.,rise=0.,dark=0.,j=grain(),m=0.,f=0.;
+    int part=0,n_=0;
+    for(int i=0;i<41+none;i++){
+        if(part==1)m=.5*(last+t);
+        if(part==5)f=(float(n_)+.25+.7*j)/10.;
+        float h=ground(part==0?slide*t:part==1?slide*m:part==2?d:part==3?d+vec2(e,0.):part==4?d+vec2(0.,e):d+run*f);
+        n_++;
+        if(part==0){
+            bool met=h>=-t||t>=bottom;
+            if(!met){last=t;t+=dt;}
+            if(met||n_==23){t=min(t,bottom);part=1;n_=0;}
+        }else if(part==1){
+            if(h>=-m)t=m;else last=m;
+            if(n_==5){d=slide*t;part=2;}
+        }else if(part==2){g=h;part=3;}
+        else if(part==3){gx=h-g;part=4;}
+        else if(part==4){gy=h-g;rise=-g+markLip+.0004;run=l.xy/max(l.z,.16)*rise;part=5;n_=0;}
+        else{
+            dark=max(dark,(h-(g+rise*f))/(.00035+.14*rise*f));
+            if(n_==10)break;
+        }
+    }
+    w=wallAt(d);
     own=smoothstep(.00004,.0005,abs(g-w));
     vec2 slope=clamp(vec2(gx,gy)/e,-2.8,2.8);
     float k=max(own,smoothstep(.12,.5,length(slope-vec2(wallAt(d+vec2(e,0.))-w,wallAt(d+vec2(0.,e))-w)/e)));
     n=normalize(mix(n,normalize(N-T*slope.x-B*slope.y),k));
-    // What stands between here and the light.
-    vec3 l=vec3(tilt,sqrt(max(.03,1.-dot(tilt,tilt))));
-    float rise=-g+markLip+.0004,dark=0.,j=grain();
-    vec2 run=l.xy/max(l.z,.16)*rise;
-    for(int i=0;i<10;i++){float f=(float(i)+.25+.7*j)/10.;dark=max(dark,(ground(d+run*f)-(g+rise*f))/(.00035+.14*rise*f));}
     float shade=1.-clamp(dark,0.,1.)*min(1.,length(tilt)*1.7);
     lit=min(mix(lit,1.,k),shade);
     cavity=mix(cavity,clamp(1.05+.7*(g-markBase[0])/max(markDeep,.001),.32,1.),own);
@@ -128,7 +145,20 @@ const INTO_WINDOW = {
 };
 const insert = (text, parts) => Object.entries(parts).reduce((t, [name, code]) => { const at = `//@mark ${name}\n`; if (!t.includes(at)) throw Error("The city's shader has no place for: " + name); return t.replace(at, () => code + "\n"); }, text);
 
+// The pictures of the city, in the order its shader has them: the light, the colour with how rough it is, the way it faces, how bright the bake is there.
+const PICTURES = ["vec4 pixel", "vec4 gAlbedo", "vec4 gNormal", "float gLight"];
+/** The same shader for one of those pictures. What it works out for the others falls away. */
+const apart = (text, k) => PICTURES.reduce((t, name, i) => {
+  const at = `layout(location=${i}) out ${name};`;
+  if (!t.includes(at)) throw Error("The city's shader has no picture: " + name);
+  return t.replace(at, i === k ? `layout(location=0) out ${name};` : name + ";");
+}, text);
+
 const DEBUG = (typeof lab !== "undefined" && lab.debug) || ""; // GLSL for the last line of the solid shader, for looking at one part alone
+/** The two programs of the marks, on walls and on facades, as [vertex, fragment, defines]. */
+const markTexts = (split) => [insert(solidFragment, INTO_SOLID).replace(/\}\s*$/, DEBUG + "}"), insert(windowFragment, INTO_WINDOW)]
+  // How bright the bake is hardly changes in a hole, so that stays what the wall had.
+  .map((t) => (split ? [0, 1, 2] : [-1]).map((k) => [solidVertex, k < 0 ? t : apart(t, k), "#define MARKS\n"]));
 class Marks {
   constructor(gl, city, lent, most, chance) {
     Object.assign(this, { gl, city, lent, most, chance, list: [], free: Array.from({ length: most }, (_, i) => most - 1 - i), slots: Array(most).fill(null), changed: false, moved: false });
@@ -139,8 +169,8 @@ class Marks {
   }
   async start(shaders, book) {
     this.book = book;
-    const defines = "#define MARKS\n", both = await Promise.all([shaders.make(solidVertex, insert(solidFragment, INTO_SOLID).replace(/\}\s*$/, DEBUG + "}"), defines), shaders.make(solidVertex, insert(windowFragment, INTO_WINDOW), defines)]), gl = this.gl;
-    for (const p of both) { const u = p.use(); gl.uniform4fv(u.surface, this.lent.props); if (u.metals) gl.uniform1fv(u.metals, this.lent.metal); gl.uniform2f(u.atlasSize, ...this.lent.atlas); gl.uniform1f(u.scarSize, book.size); }
+    const gl = this.gl, both = await Promise.all(markTexts(this.lent.apart).map((list) => Promise.all(list.map((t) => shaders.make(...t)))));
+    for (const p of both.flat()) { const u = p.use(); gl.uniform4fv(u.surface, this.lent.props); if (u.metals) gl.uniform1fv(u.metals, this.lent.metal); gl.uniform2f(u.atlasSize, ...this.lent.atlas); gl.uniform1f(u.scarSize, book.size); }
     this.programs = both;
   }
   /** Which picture suits a shot on this material. A shot that hardly touches leaves a groove. */
@@ -235,10 +265,11 @@ class Marks {
     if (!this.programs || this.book.left || !(this.list.length || rehearsing)) return;
     const { gl, lent } = this, [w, h] = lent.size;
     this.drawn = 0;
-    for (const kind of [0, 1]) {
+    for (const kind of [0, 1]) this.programs[kind].forEach((made, i) => {
+      if (lent.apart) gl.bindFramebuffer(gl.FRAMEBUFFER, lent.scene.parts[i]);
       let u = null;
       const begin = () => {
-        u = this.programs[kind].use();
+        u = made.use();
         lent.inputs(u, mirror, polished);
         gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.book.sheet); gl.uniform1i(u.scars, 6);
         gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.sheet); gl.uniform1i(u.marks, 7);
@@ -254,9 +285,10 @@ class Marks {
         gl.uniform1i(u.mark, m.slot);
         gl.scissor(box[0], box[1], box[2], box[3]);
         for (const f of m.faces) gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_INT, f * 24);
-        this.drawn++;
+        if (!i) this.drawn++;
       }
-    }
+    });
+    if (lent.apart) gl.bindFramebuffer(gl.FRAMEBUFFER, lent.scene.buffer);
     gl.disable(gl.SCISSOR_TEST);
   }
 }

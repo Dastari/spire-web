@@ -6,6 +6,8 @@
 //   damage.step(dt, walker);                     // once a frame, before the picture
 const WATER_AT = -2.52, BULLET = { mass: 0.0047, speed: 317 }; // 7.65 mm Browning
 const DAMAGE = {
+  /** Starts the programs that take longest, before the city is there. `split`: as draw.city.apart will be. It may be left out. */
+  begin(gl, split) { for (const t of [...markTexts(split).flat(), ...Object.values(pieceTexts(split)).flatMap((t) => (Array.isArray(t[0]) ? t : [t]))]) Shaders.early.set((t[2] || "") + t[0] + t[1], Shaders.link(gl, t[0], t[1], t[2] || "")); },
   create: (draw, options) => new Damage(draw, options),
   /** Which cut of hits.mp3 an event sounds like: { cut, level, reach, rate }, or null for none. */
   ear(name, more = {}) {
@@ -37,7 +39,7 @@ class Damage {
     this.sides = new Map();
     const shaders = new Shaders(gl, together);
     /** Resolves when everything can be drawn. Until then shots are heard but not seen. */
-    this.ready = (async () => { await Promise.all([this.book.start(shaders), this.bits.start(shaders)]); await Promise.all([this.marksOf.start(shaders, this.book), this.look.start(shaders, this.book), this.relight.start(shaders), this.lamps.prepare()]); this.stir(0.2); })();
+    this.ready = (async () => { const first = Promise.all([this.book.start(shaders), this.bits.start(shaders)]); if (!together) await first; await Promise.all([first, ...[this.marksOf.start(shaders, this.book), this.look.start(shaders, this.book), this.relight.start(shaders), this.lamps.prepare()]]); this.stir(0.2); })();
   }
   on(f) { this.hear.push(f); }
   say(name, more, at) { for (const f of this.hear) f(name, more, at); }

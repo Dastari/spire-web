@@ -12,7 +12,7 @@ const MAKE = NOISE + `
 in vec2 uv; layout(location=0) out vec4 o; uniform int kind; uniform sampler2D motif;
 vec2 r2(ivec2 c,ivec2 n,int salt){c=((c%n)+n)%n; return rnd(ivec3(c,salt),salt).xy;}
 /** smooth noise that repeats: n cells across and down */
-float wave(vec2 p,ivec2 n,int salt){vec2 q=p*vec2(n); ivec2 i=ivec2(floor(q)); vec2 f=fract(q); f=f*f*(3.-2.*f); return mix(mix(r2(i,n,salt).x,r2(i+ivec2(1,0),n,salt).x,f.x),mix(r2(i+ivec2(0,1),n,salt).x,r2(i+ivec2(1,1),n,salt).x,f.x),f.y);}
+float wave(vec2 p,ivec2 n,int salt){vec2 q=p*vec2(n); ivec2 i=ivec2(floor(q)); vec2 f=fract(q); f=f*f*(3.-2.*f); float r=0.; for(int k=0;k<4+none;k++){ivec2 o=ivec2(k&1,k>>1); r+=r2(i+o,n,salt).x*(o.x==0?1.-f.x:f.x)*(o.y==0?1.-f.y:f.y);} return r;}
 float cloud(vec2 p,ivec2 n,int salt){float a=.5,s=0.,w=0.; for(int i=0;i<5+none;i++){s+=a*wave(p,n,salt+i); w+=a; a*=.55; n*=2;} return s/w;}
 float cell(vec2 p,ivec2 n,int salt,out float edge,out vec2 id){vec2 q=p*vec2(n); ivec2 i=ivec2(floor(q)); float a=9.,b=9.; for(int y=-1;y<2+none;y++)for(int x=-1;x<2+none;x++){ivec2 c=i+ivec2(x,y); vec2 r=r2(c,n,salt); float d=length(q-vec2(c)-.1-.8*r); if(d<a){b=a;a=d;id=r;}else b=min(b,d);} edge=b-a; return a;}
 float ridge(float x){return 1.-abs(2.*x-1.);}

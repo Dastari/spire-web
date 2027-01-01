@@ -23,8 +23,15 @@ void skinned(vec3 q,vec3 d,out vec3 p,out vec3 n){
 `;
 export const OUTPUTS = `
 #ifdef FULL
-layout(location=0) out vec4 over; layout(location=1) out vec4 o1; layout(location=2) out vec4 o2; layout(location=3) out vec4 o3; // shine and all that is not skin; what skin keeps; light in it; how far it travels
-void plain(vec3 c){over=vec4(c,1.);o1=vec4(0.,0.,0.,1.);o2=vec4(0.);o3=vec4(0.);}
+// Shine and all that is not skin, and how much of the point is not hers. Many drivers build a program again for the pictures
+// it draws into, if there are several: so only skin fills the other three, and everything else is drawn before it.
+layout(location=0) out vec4 over;
+#ifdef SKIN
+layout(location=1) out vec4 o1; layout(location=2) out vec4 o2; layout(location=3) out vec4 o3; // what skin keeps; light in it; how far it travels
+void plain(vec3 c){over=vec4(c,0.);o1=vec4(0.);o2=vec4(0.);o3=vec4(0.);}
+#else
+void plain(vec3 c){over=vec4(c,0.);}
+#endif
 #else
 layout(location=0) out vec4 pixel;
 void plain(vec3 c){pixel=vec4(c,1.);}
@@ -46,7 +53,7 @@ void main(){
     gl_Position=clip*vec4(p,1.);
 #endif
 }`;
-export const skinFragment = VIEW + OUTPUTS + LAMPS + BROWS + FEET + `
+export const skinFragment = "#define SKIN\n" + VIEW + OUTPUTS + LAMPS + BROWS + FEET + `
 in vec3 p,normal,home,homeN; in vec2 uv; in vec2 flushed; uniform sampler2D beneath; uniform vec3 plug; /* what closes the neck: a place on the skin's picture, or black inside a collar */ uniform vec4 worn; // what lies well under a garment is left out
 uniform sampler2D slopes,stateA,stateB,stateC,paint,light,tile,hide; uniform vec3 cheekColour,lipColour,shadowColour; uniform vec4 makeupA; uniform vec3 makeupB; /* cheek, lip, shadow, liner; lip shine, shimmer, powder */ uniform sampler3D skinColour; /* below its middle the colour, above it how far light travels */
 uniform vec4 polish; /* colour and cover of nail varnish */ uniform float shod; uniform float part,span,micro,fuzz,hairy,lipMoist,pallor,cold,furnace,gloss; uniform vec3 hairColour,mudColour; uniform float browAmount,browPencil; uniform vec3 browColour; uniform vec3 foreA,foreB; uniform float cut; uniform vec4 stump;
@@ -181,7 +188,7 @@ void main(){
     spec=mix(spec,lit*.92,down);
     vec3 keep=A*(1.-E)*(1.-down);
 #ifdef FULL
-    over=vec4(spec,1.); o1=vec4(keep,1.); o2=vec4(lit+through,1.); o3=vec4(D,distance(eye.xyz,p));
+    over=vec4(spec,0.); o1=vec4(keep,0.); o2=vec4(lit+through,1.); o3=vec4(D,distance(eye.xyz,p));
 #else
     pixel=vec4(lit*keep+spec,1.); flesh=1.;
 #endif
@@ -224,7 +231,7 @@ void main(){
 #endif
 #ifdef FULL
     gl_FragDepth=gl_FragCoord.z;
-    if(raw>1.5){ if(c.a<=0.)discard; pixel=vec4(col,min(1.,raw>2.5?l.a:c.a)); 
+    if(raw>1.5){ float hers=1.-o.a; if(hers<=0.)discard; pixel=vec4(col,min(1.,raw>2.5?l.a:hers)); 
         float z=texelFetch(deep,at,0).r; if(z>beyond){ // at an edge some cards mix her depth with nothing's
  for(int i=0;i<9;i++)z=min(z,texelFetch(deep,clamp(at+ivec2(i%3-1,i/3-1),ivec2(0),ivec2(frame.xy)-1),0).r); if(z>beyond)z=frame.w; } gl_FragDepth=z; return; } // over a game's picture: how much of the point is hers
 #endif

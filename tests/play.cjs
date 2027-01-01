@@ -305,7 +305,7 @@ const parts = {
     await page.waitForTimeout(12000);
     const { bar, words, faded, there, late, stops } = await page.evaluate(() => seen),
       come = await page.evaluate(() => front.come());
-    check("the title names the game and its version", /^spire of arcana technical demo \d+\.\d+\.\d+$/i.test(words), words);
+    check("the title names the game and its version", /^spire arcana technical demo \d+\.\d+\.\d+$/i.test(words), words);
     check("the bar fills in many small steps and never goes back", bar.length > 25 && bar.every((b, i) => !i || b > bar[i - 1]), `${bar.length} steps, the largest ${Math.max(...bar.map((b, i) => b - (bar[i - 1] ?? 0))).toFixed(2)}`);
     check("it is full when the title goes", bar.at(-1) > 0.995, bar.at(-1).toFixed(3));
     check("it counts on as many programs as there are", Math.abs(come.linked / come.expected - 1) < 0.06, `${come.linked} of ${come.expected}`);

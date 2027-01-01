@@ -50,7 +50,7 @@ void main(){
     float open=smoothstep(-.03,.34,up-el)*smoothstep(-.04,.16,el-low),shade=.12+.88*open;
     // ---- light
     vec3 N=normalize(normal),nw=normalize(transpose(M)*n); vec3 amb=soft(normalize(nw+vec3(0.,0.,.1)))*shade; vec3 inside_=vec3(0.); float reach[3]; float fr=pow5(1.-max(0.,dot(nw,V)))*.98+.02;
-    for(int i=0;i<3;i++){reach[i]=0.; if(i>=lamps)continue; float g; reach[i]=lampReach(i,p,N,g)*mix(1.,open,.72);}
+    for(int i=0;i<3+none;i++){reach[i]=0.; if(i>=lamps)continue; float g; reach[i]=lampReach(i,p,N,g)*mix(1.,open,.72);}
     // The eye light: a small lamp just over the lens that lights nothing else, as strong as what lights her face.
     vec3 face=soft(V); for(int i=0;i<lamps;i++)face+=lampHue[i]*.32*mix(.35,1.,reach[i]); vec3 obie=face*eyeLight; amb+=obie*mix(.05,.22,open);
     // ---- white of the eye
@@ -59,7 +59,7 @@ void main(){
     float vein=0.; {
         vec3 w=sp*7.+.55*vec3(value(sp*13.,31),value(sp*13.,32),value(sp*13.,33)); vec2 polar=vec2(ang*3.2,lon*4.6);
         float along=lon; // large ones run from the corners toward the iris and thin out
-        for(int i=0;i<4;i++){float f=1.6*pow(1.9,float(i)); vec3 u=vec3(cos(ang)*f*2.4,sin(ang)*f*2.4,lon*f*1.15)+.9*vec3(value(sp*(9.*f),41+i),value(sp*(9.*f),45+i),0.); float r=abs(value(u,51+i+eyeSeed*7+side*13)-.5)*2.; float wd=mix(.040,.075,float(i)/3.)*(.6+shot); float l=smoothstep(wd,wd*.25,r); l*=smoothstep(.36,.62,value(u*.6+3.,61+i))+shot*.35; vein=max(vein,l*(i==0?1.:.75-.12*float(i))*(i<2?1.:smoothstep(.0,.5,shot+.15)));}
+        for(int i=0;i<4+none;i++){float f=1.6*pow(1.9,float(i)); vec3 u=vec3(cos(ang)*f*2.4,sin(ang)*f*2.4,lon*f*1.15)+.9*vec3(value(sp*(9.*f),41+i),value(sp*(9.*f),45+i),0.); float r=abs(value(u,51+i+eyeSeed*7+side*13)-.5)*2.; float wd=mix(.040,.075,float(i)/3.)*(.6+shot); float l=smoothstep(wd,wd*.25,r); l*=smoothstep(.36,.62,value(u*.6+3.,61+i))+shot*.35; vein=max(vein,l*(i==0?1.:.75-.12*float(i))*(i<2?1.:smoothstep(.0,.5,shot+.15)));}
         vein*=smoothstep(rl/RS+.02,rl/RS+.42,lon)*(.30+.70*smoothstep(.0,.8,abs(cos(ang))));
     }
     float wash=shot*(.25+.75*smoothstep(.42,.95,lon))+.10*shot*exp(-sq((lon-asin(rl/RS)-.05)/.07));
@@ -133,7 +133,7 @@ void main(){
         for(int i=0;i<lamps;i++){vec3 H=normalize(lampDir[i]+V); float nl=max(0.,dot(N,lampDir[i])); c+=lampHue[i]*nl*lampReach(i,p,N,g)*glint(.05,max(0.,dot(N,H)),nl,max(.05,dot(N,V)),lampSize[i])*(.02+.98*pow5(1.-max(0.,dot(V,H))));}
         c*=smoothstep(0.,.35,uv.x)*smoothstep(1.,.6,uv.x)*damp;
 #ifdef FULL
-        over=vec4(c,0.);o1=vec4(0.);o2=vec4(0.);o3=vec4(0.);
+        over=vec4(c,0.);
 #else
         pixel=vec4(c,0.);
 #endif

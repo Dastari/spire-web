@@ -227,6 +227,16 @@ layout(location=0) out vec4 light;
 layout(location=1) out vec4 way;
 void main(){light=vec4(texture(lightmap,vLight).rgb,1.);vec2 t=texture(heading,vLight).rg*2.-1.;way=vec4((T*t.x+B*t.y+N*sqrt(max(0.,1.-dot(t,t))))*.5+.5,1.);}`;
 
+const own = (t) => t.replace("${view}", view).replaceAll("${FACES_ROW}", ROW).replaceAll("${FACE_TEXELS}", 7);
+/** The programs of the pieces, as [vertex, fragment, defines]: the full one, in parts where the driver wants that, the lite one, and for depth. */
+function pieceTexts(split) {
+  // Only the reading and carving of CARVE is wanted here, not how marks on walls are gathered.
+  const vertex = own(pieceVertex), delve = "uniform float scarSize;\nvec2 spotAt=vec2(0.),spotTile=vec2(1.);float spotLayer=0.,spotDeep=0.,spotLod=0.,markDeep=0.,markLip=0.,markNear=0.;\n" + CARVE.slice(CARVE.indexOf("float wallAt("));
+  const parts = Object.fromEntries(Object.entries(INTO_PIECE).map(([k, t]) => [k, t.replace("${DELVE}", () => delve).replace("${SCAR_KINDS}", SCAR_KINDS).replaceAll("crumbOr", "tex.a")]));
+  // Two things the shader of the city does not have by itself.
+  const text = insert(solidFragment.replace("precision highp sampler3D;", "precision highp sampler3D;\n#define HAS_GLOW\n"), parts).replace("//@mark head", "").replace(FETCH, () => airGlow() + FETCH);
+  return { full: split ? [0, 1, 2, 3].map((k) => [vertex, apart(text, k)]) : [[vertex, text]], lite: [vertex, text, "#define LITE\n"], depth: [vertex, "void main(){}", "#define DEPTH\n"] };
+}
 class Things {
   constructor(gl, city, lent, props, small) {
     Object.assign(this, { gl, city, lent, props, small, drawn: 0 });
@@ -297,17 +307,12 @@ class Things {
     void lent;
   }
   async start(shaders, book) {
-    const { gl, lent } = this, own = (t) => t.replace("${view}", view).replaceAll("${FACES_ROW}", ROW).replaceAll("${FACE_TEXELS}", 7), vertex = own(pieceVertex);
+    const { gl, lent } = this, texts = pieceTexts(lent.apart);
     this.book = book;
-    // Only the reading and carving of CARVE is wanted here, not how marks on walls are gathered.
-    const delve = "uniform float scarSize;\nvec2 spotAt=vec2(0.),spotTile=vec2(1.);float spotLayer=0.,spotDeep=0.,spotLod=0.,markDeep=0.,markLip=0.,markNear=0.;\n" + CARVE.slice(CARVE.indexOf("float wallAt("));
-    const parts = Object.fromEntries(Object.entries(INTO_PIECE).map(([k, t]) => [k, t.replace("${DELVE}", () => delve).replace("${SCAR_KINDS}", SCAR_KINDS).replaceAll("crumbOr", "tex.a")]));
-    // Two things the shader of the city does not have by itself.
-    const text = insert(solidFragment.replace("precision highp sampler3D;", "precision highp sampler3D;\n#define HAS_GLOW\n"), parts).replace("//@mark head", "").replace(FETCH, () => airGlow() + FETCH);
-    const [full, lite, depth, cells] = await Promise.all([shaders.make(vertex, text), shaders.make(vertex, text, "#define LITE\n"), shaders.make(vertex, "void main(){}", "#define DEPTH\n"), shaders.make(own(cellVertex), cellFragment)]);
+    const [full, lite, depth, cells] = await Promise.all([Promise.all(texts.full.map((t) => shaders.make(...t))), shaders.make(...texts.lite), shaders.make(...texts.depth), shaders.make(own(cellVertex), cellFragment)]);
     Object.assign(this, { full, lite, depth, cells });
     await this.old(() => new Promise((ok) => setTimeout(ok)));
-    for (const p of [full, lite]) { const u = p.use(); gl.uniform4fv(u.surface, lent.props); if (u.metals) gl.uniform1fv(u.metals, lent.metal); if (u.scarSize) gl.uniform1f(u.scarSize, book.size); }
+    for (const p of [...full, lite]) { const u = p.use(); gl.uniform4fv(u.surface, lent.props); if (u.metals) gl.uniform1fv(u.metals, lent.metal); if (u.scarSize) gl.uniform1f(u.scarSize, book.size); }
     this.light();
     this.clear();
     this.there = true;
@@ -385,22 +390,28 @@ class Things {
     const { gl, lent } = this;
     const rows = this.choose(kind !== "full", only);
     if (!rows) return;
-    const u = this[kind].use();
-    if (kind !== "depth") {
-      lent.inputs(u, mirror, polished);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.cell[0]); // its own light in place of the city's
-      const bind = (i, l, t, k = gl.TEXTURE_2D) => { if (!l) return; gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(k, t); gl.uniform1i(l, i); };
-      bind(6, u.scars, this.book.sheet, gl.TEXTURE_2D_ARRAY); bind(8, u.lit, this.cell[1]); bind(9, u.fluence, lent.fluence, gl.TEXTURE_3D);
-    }
-    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.sheet); gl.uniform1i(u.pieces, 7);
+    const begin = (made) => {
+      const u = made.use();
+      if (kind !== "depth") {
+        lent.inputs(u, mirror, polished);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.cell[0]); // its own light in place of the city's
+        const bind = (i, l, t, k = gl.TEXTURE_2D) => { if (!l) return; gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(k, t); gl.uniform1i(l, i); };
+        bind(6, u.scars, this.book.sheet, gl.TEXTURE_2D_ARRAY); bind(8, u.lit, this.cell[1]); bind(9, u.fluence, lent.fluence, gl.TEXTURE_3D);
+      }
+      gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.sheet); gl.uniform1i(u.pieces, 7);
+    };
     gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL);
     const total = rows.reduce((n, r) => n + r.length, 0); let at = 0;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.ids);
     gl.bufferData(gl.ARRAY_BUFFER, total * 2, gl.STREAM_DRAW);
     for (const r of rows) for (const id of r) this.list[at++] = id;
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.list.subarray(0, total));
-    at = 0;
-    rows.forEach((r, i) => { if (!r.length) return; const { vao, n } = this.bars[i]; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.ids); gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_SHORT, 0, at * 2); gl.drawArraysInstanced(gl.TRIANGLES, 0, n, r.length); at += r.length; });
+    const all = () => { at = 0; rows.forEach((r, i) => { if (!r.length) return; const { vao, n } = this.bars[i]; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.ids); gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_SHORT, 0, at * 2); gl.drawArraysInstanced(gl.TRIANGLES, 0, n, r.length); at += r.length; }); };
+    if (kind !== "full") { begin(this[kind]); all(); }
+    else {
+      this.full.forEach((made, i) => { if (lent.apart) gl.bindFramebuffer(gl.FRAMEBUFFER, lent.scene.parts[i]); begin(made); all(); });
+      if (lent.apart) gl.bindFramebuffer(gl.FRAMEBUFFER, lent.scene.buffer);
+    }
     this.drawn = total;
     gl.enable(gl.CULL_FACE);
   }

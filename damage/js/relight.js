@@ -234,24 +234,32 @@ class Relight {
   }
   /** The faces some light can fall on, each with a place in the sheet. Several lists if one sheet is too small. */
   faces(lamps, near = null, own = null) {
-    const { city } = this, d = city.data, s = 1 / city.units, found = [], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    const { city } = this, d = city.data, found = [], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
     for (const l of lamps) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], l.at[k] - l.reach); hi[k] = Math.max(hi[k], l.at[k] + l.reach); }
     if (near) for (let k = 0; k < 3; k++) { lo[k] = Math.max(lo[k], near.at[k] - near.r); hi[k] = Math.min(hi[k], near.at[k] + near.r); }
+    // A city has hundreds of thousands of faces, so they are weighed in its own whole numbers and without a single new array.
+    const U = city.units, lx = (lo[0] - CX) * U, ly = (lo[1] - CY) * U, lz = lo[2] * U, hx = (hi[0] - CX) * U, hy = (hi[1] - CY) * U, hz = hi[2] * U, n_ = lamps.length,
+      spots = new Float64Array(n_ * 4); // place and reach of the lamps, in the same numbers
+    lamps.forEach((l, i) => spots.set([(l.at[0] - CX) * U, (l.at[1] - CY) * U, l.at[2] * U, l.reach * U], i * 4));
     for (const b of city.still) {
       if (b.x - b.ex > hi[0] || b.x + b.ex < lo[0] || b.y - b.ey > hi[1] || b.y + b.ey < lo[1] || b.z - b.ez > hi[2] || b.z + b.ez < lo[2]) continue;
       for (const [from, n] of b.ranges[0]) for (let f = from / 6, e = f + n / 6; f < e; f++) {
-        if (city.gone.has(f)) continue;
-        const o = city.place(f);
-        let out = false, m0 = 0, m1 = 0, m2 = 0, r = 0;
-        for (let k = 0; k < 3 && !out; k++) {
-          const c = k ? (k === 1 ? CY : 0) : CX, a = d[o + k] * s + c, u = d[o + 4 + k] * s, v = d[o + 8 + k] * s, w = u + v + d[o + 12 + k] * s, x = Math.min(0, u, v, w), y = Math.max(0, u, v, w);
-          if (a + x > hi[k] || a + y < lo[k]) out = true;
-          const mid = a + (x + y) / 2; k ? (k === 1 ? (m1 = mid) : (m2 = mid)) : (m0 = mid); r += (y - x) ** 2;
-        }
-        if (out || (d[o + 3] & 63) === 16) continue;
+        const o = Math.floor(f / ROW) * WIDTH + (f % ROW) * FACE;
+        let a = d[o], u = d[o + 4], v = d[o + 8], w = u + v + d[o + 12], x = Math.min(0, u, v, w), y = Math.max(0, u, v, w);
+        if (a + x > hx || a + y < lx) continue;
+        const m0 = a + (x + y) / 2; let r = (y - x) * (y - x);
+        a = d[o + 1]; u = d[o + 5]; v = d[o + 9]; w = u + v + d[o + 13]; x = Math.min(0, u, v, w); y = Math.max(0, u, v, w);
+        if (a + x > hy || a + y < ly) continue;
+        const m1 = a + (x + y) / 2; r += (y - x) * (y - x);
+        a = d[o + 2]; u = d[o + 6]; v = d[o + 10]; w = u + v + d[o + 14]; x = Math.min(0, u, v, w); y = Math.max(0, u, v, w);
+        if (a + x > hz || a + y < lz) continue;
+        const m2 = a + (x + y) / 2; r += (y - x) * (y - x);
+        if ((d[o + 3] & 63) === 16 || city.gone.has(f)) continue;
         r = Math.sqrt(r) / 2;
-        if (!lamps.some((l) => (l.at[0] - m0) ** 2 + (l.at[1] - m1) ** 2 + (l.at[2] - m2) ** 2 < (l.reach + r) ** 2)) continue;
-        found.push([f, d[o + 18] & 65535, d[o + 19] & 65535]);
+        for (let i = 0; i < n_ * 4; i += 4) {
+          const p = spots[i] - m0, q = spots[i + 1] - m1, t = spots[i + 2] - m2, far = spots[i + 3] + r;
+          if (p * p + q * q + t * t < far * far) { found.push([f, d[o + 18] & 65535, d[o + 19] & 65535]); break; }
+        }
       }
     }
     found.sort((a, b) => b[2] - a[2]);
@@ -272,6 +280,9 @@ class Relight {
     gl.uniform1i(u.faces, 5); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, lent.sheet);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.dark); gl.viewport(0, 0, side, side); gl.bindVertexArray(lent.index); gl.uniform1f(u.units, this.city.units);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.clearDepth(1);
+    // The blocks within reach are the same for all six sides.
+    const near = (this.nearby ||= []), { reach } = this, [px, py, pz] = at; near.length = 0;
+    for (const o of this.city.still) { const p = Math.max(0, Math.abs(o.x - px) - o.ex), q = Math.max(0, Math.abs(o.y - py) - o.ey), t = Math.max(0, Math.abs(o.z - pz) - o.ez); if (p * p + q * q + t * t <= reach * reach) near.push(o); }
     CUBE_SIDES.forEach(([z, x, y], i) => {
       if (only && !only(z)) return;
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.cube, 0);
@@ -280,11 +291,10 @@ class Relight {
       for (let k = 0; k < 3; k++) { m[k * 4] = x[k]; m[k * 4 + 1] = y[k]; m[k * 4 + 2] = z[k] * a; m[k * 4 + 3] = z[k]; }
       m[12] = -V.dot(x, at); m[13] = -V.dot(y, at); m[14] = -V.dot(z, at) * a + b; m[15] = -V.dot(z, at);
       gl.uniformMatrix4fv(u.lens, false, m);
-      for (const o of this.city.still) {
-        const d = [o.x - at[0], o.y - at[1], o.z - at[2]], e = [o.ex, o.ey, o.ez], deep = V.dot(d, z), far = Math.hypot(Math.max(0, Math.abs(d[0]) - e[0]), Math.max(0, Math.abs(d[1]) - e[1]), Math.max(0, Math.abs(d[2]) - e[2]));
-        if (far > this.reach) continue;
-        const ez = Math.abs(z[0]) * e[0] + Math.abs(z[1]) * e[1] + Math.abs(z[2]) * e[2], ex = Math.abs(x[0]) * e[0] + Math.abs(x[1]) * e[1] + Math.abs(x[2]) * e[2], ey = Math.abs(y[0]) * e[0] + Math.abs(y[1]) * e[1] + Math.abs(y[2]) * e[2];
-        if (deep + ez < 0 || Math.abs(V.dot(d, x)) - ex > deep + ez || Math.abs(V.dot(d, y)) - ey > deep + ez) continue;
+      const [x0, x1, x2] = x, [y0, y1, y2] = y, [z0, z1, z2] = z;
+      for (const o of near) {
+        const p = o.x - px, q = o.y - py, t = o.z - pz, { ex, ey, ez } = o, edge = p * z0 + q * z1 + t * z2 + Math.abs(z0) * ex + Math.abs(z1) * ey + Math.abs(z2) * ez;
+        if (edge < 0 || Math.abs(p * x0 + q * x1 + t * x2) - (Math.abs(x0) * ex + Math.abs(x1) * ey + Math.abs(x2) * ez) > edge || Math.abs(p * y0 + q * y1 + t * y2) - (Math.abs(y0) * ex + Math.abs(y1) * ey + Math.abs(y2) * ez) > edge) continue;
         for (const [from, n] of o.ranges[0]) if (n) gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, from * 4);
       }
     });

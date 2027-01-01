@@ -1,6 +1,7 @@
 // Opens the page in Chromium for the checks in this folder.
 // PLAYWRIGHT: path of playwright-core, CHROME: a Chromium binary, URL: the page,
 // PATIENCE: milliseconds a busy machine may take to show the city, 60000 without it.
+// APART: draw with one picture for each program, as on Direct3D.
 const { chromium } = require(process.env.PLAYWRIGHT || "playwright-core");
 exports.launch = async ({ prepare, before, items, capture, ...options } = {}) => {
   const browser = await chromium.launch({
@@ -14,6 +15,7 @@ exports.launch = async ({ prepare, before, items, capture, ...options } = {}) =>
   page.on("console", (m) => m.type() === "error" && !m.text().includes("ERR_NETWORK_CHANGED") && errors.push(m.text()));
   if (process.env.PATIENCE) page.setDefaultNavigationTimeout(+process.env.PATIENCE);
   if (prepare) await page.addInitScript(prepare);
+  if (process.env.APART) await page.addInitScript(() => { window.lab = { apart: true }; });
   // Most checks drag. A captured mouse is for those that ask for it.
   if (!capture) await page.addInitScript(() => { if (!localStorage.getItem("lowtown.settings")) localStorage.setItem("lowtown.settings", JSON.stringify({ settings: { capture: false } })); });
   // The game has next to nothing to wear yet, so some checks bring their own.

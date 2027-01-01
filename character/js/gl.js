@@ -4,16 +4,20 @@ precision highp float;
 precision highp int;
 precision highp sampler3D;
 precision highp sampler2DArray;
+#define NONE
 uniform int none; // always 0: a loop up to 27+none is not written out 27 times over, so the program is built in half the time
 float sq(float x){return x*x;}
 `;
 /** For a game that draws her in its own picture: which programs to leave out, what to add to a material, where the camera block is bound. */
-export const settings = { light: false, later: null, edit: null, block: 7, unit: 0, pause: (promise) => promise, breath: async () => {}, easy: async () => {} }; // easy: a breath, but only once this picture's share of the time is used up
-const waiting = new Map(), text_ = (s) => s.replace(/\s+/g, " ").slice(-60);
+export const settings = { light: false, soon: false, early: false, later: null, edit: null, block: 7, unit: 0, pause: (promise) => promise, breath: async () => {}, easy: async () => {} }; // easy: a breath, but only once this picture's share of the time is used up
+const waiting = new Map(), early = new Map(), text_ = (s) => s.replace(/\s+/g, " ").slice(-60);
 /** Starts building a program. Many build side by side; call ready() before use. */
 export function program(gl, vertex, fragment, defines = "", u = {}) {
-  if (settings.light && defines.includes("#define FULL")) { settings.later?.push(() => program(gl, vertex, fragment, defines, u)); return u; } // not needed yet, perhaps never
-  if (settings.edit && !defines.includes("#define MASK")) fragment = settings.edit(fragment);
+  const wait = settings.light && defines.includes("#define FULL"); // not needed yet, perhaps never. soon: but start with it, so that it is built beside the others
+  if (wait && !settings.soon) { settings.later?.push(() => program(gl, vertex, fragment, defines, u)); return u; }
+  if (settings.edit && !wait && !defines.includes("#define MASK")) fragment = settings.edit(fragment);
+  const key = defines + vertex + fragment, done = early.get(key);
+  if (done && !settings.early) { early.delete(key); if (wait) settings.later.push(() => waiting.set(done.u, done.list)); else waiting.set(done.u, done.list); return done.u; }
   const p = gl.createProgram(), list = []; u.program = p;
   for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
     const s = gl.createShader(kind);
@@ -23,7 +27,7 @@ export function program(gl, vertex, fragment, defines = "", u = {}) {
     list.push([s, HEAD + defines + text]);
   }
   gl.linkProgram(p);
-  waiting.set(u, list);
+  if (settings.early) early.set(key, { u, list }); else if (wait) settings.later.push(() => waiting.set(u, list)); else waiting.set(u, list);
   settings.made?.push([p, defines, fragment.slice(-60), u]);
   return u;
 }
@@ -33,6 +37,12 @@ export async function ready(gl) {
   // First everything that has to be asked, then everything that is only told: a question waits for what was told before it.
   const told = []; for (const [u, list] of [...waiting]) { waiting.delete(u); told.push(inspect(gl, u, list)); await settings.easy(); }
   for (const tell of told) { tell(); await settings.easy(); }
+}
+/** Whether a program can be used at once. wait: stop until it can. */
+export function made(gl, u, wait = true) {
+  const list = waiting.get(u); if (!list) return true;
+  const quick = gl.getExtension("KHR_parallel_shader_compile"); if (!wait && quick && !gl.getProgramParameter(u.program, quick.COMPLETION_STATUS_KHR)) return false;
+  waiting.delete(u); inspect(gl, u, list)(); return true;
 }
 function inspect(gl, u, list) {
   const p = u.program;

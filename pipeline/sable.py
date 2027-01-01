@@ -21,7 +21,7 @@ IMPORT = re.compile(r'^import (?:\* as (\w+)|\{([^}]*)\}) from "\./([\w-]+)\.js"
 ENTRY = "game"
 FILES = {"body.gz": "data", "apothecary.gz": "data", "hair.gz": "data", "biology.gz": "data", "filigree.svg": "garments"}
 
-code, order, wanted = {}, [], {ENTRY: {"createHeroine", "DETAIL"}}
+code, order, wanted = {}, [], {ENTRY: {"createHeroine", "begin", "DETAIL"}}
 
 
 def visit(name, above=()):

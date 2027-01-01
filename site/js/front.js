@@ -5,7 +5,7 @@ const front = (() => {
   const canvas = document.querySelector("canvas"),
     WELL = { antialias: false, alpha: false, depth: false, powerPreference: "high-performance" };
   const front = {
-    version: "1.0.5", // one higher with every release
+    version: "1.0.6", // one higher with every release
     part: 0, // how much of the bar is full
     trouble: "", // why it will not
     full: false, // everything is made: the title fades, and after it the dark
@@ -16,7 +16,7 @@ const front = (() => {
   };
   // What loading is made of, and how much of the bar each part is worth. `step` tells how far a part has come.
   const SHARES = { files: 0.3, programs: 0.32, her: 0.12, detail: 0.1, street: 0.16 },
-    PROGRAMS = 110, // as many as are made before the city is shown, see tests/play.cjs
+    PROGRAMS = 122, // as many as are made before the city is shown, see tests/play.cjs
     come = { files: 0, programs: 0, her: 0, detail: 0, street: 0 },
     ends = {};
   let gl = null,
@@ -56,7 +56,7 @@ const front = (() => {
     box("absolute inset-0 bg-page items-center justify-center p-6 enter-fade duration-[900]", { key: "title", solid: true },
       box("items-center gap-8 max-w-full on:opacity-0 duration-[500]", { key: "words", on: front.full },
         box("items-center gap-4", {},
-          text("Spire of Arcana", "text-2xl sm:text-5xl tracking-title uppercase leading-none nowrap"),
+          text("Spire Arcana", "text-2xl sm:text-5xl tracking-title uppercase leading-none nowrap"),
           text(`Technical demo ${front.version}`, "text-xs tracking-title uppercase leading-none nowrap text-bone-3")),
         box("w-[320] max-w-full", {}, kit.bar({ value: front.part, size: "sm", tone: "red" })),
         box("min-h-[48] max-w-[420] items-center", {}, front.trouble && text(front.trouble, "text-center text-bone-2"))));
@@ -100,7 +100,7 @@ const front = (() => {
     ink.fillStyle = "#e9e0cb";
     ink.textAlign = "center";
     ink.font = `400 44px ${FONT.family}, ${FONT.fallback}`;
-    ink.fillText("SPIRE OF ARCANA", w / k / 2, h / k / 2 - 30);
+    ink.fillText("SPIRE ARCANA", w / k / 2, h / k / 2 - 30);
     ink.font = `400 16px ${FONT.family}, ${FONT.fallback}`;
     let line = "", y = h / k / 2 + 20;
     for (const word of front.trouble.split(" ")) {

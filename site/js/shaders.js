@@ -84,6 +84,10 @@ const vec3 NIGHT=vec3(.0065,.0098,.0145);
 // distance to the city on the six sides of a cube. See renderer.js, "shadows".
 const lamplight = `
 #define SLOTS 6
+#ifndef NONE
+#define NONE
+uniform int none; // always 0. A loop up to 6+none is not written out six times over, so drivers build the program much sooner
+#endif
 uniform highp sampler2DArrayShadow shades;
 uniform vec4 lampAt[SLOTS]; // w: how far it reaches, 0 for an empty slot
 uniform vec3 lampHue[SLOTS];
@@ -278,7 +282,7 @@ vec3 crisp(vec3 E){
     float cell=clamp((length(dx)+length(dy))/max(1e-5,length(ux)+length(uy)),.03,.6);
     vec3 t=normalize(abs(n.z)<.7?vec3(n.y,-n.x,0.):vec3(0.,n.z,-n.y)),b=cross(n,t),change=vec3(0.);
     float turn=grain()*6.2832,least=.03*dot(E,vec3(.33))+.0006;
-    for(int k=0;k<SLOTS;k++){
+    for(int k=0;k<SLOTS+none;k++){
         vec3 at=lampAt[k].xyz;
         float R=lampAt[k].w;
         if(R<=0.)continue;
@@ -286,11 +290,11 @@ vec3 crisp(vec3 E){
         if(dot(D,vec3(.33))<least)continue;
         vec3 v=lift(vWorld,n,at)-at;
         float hard=0.,soft=0.,wide=cell*.75+.05,fine=.006+.0032*length(v),near=reaches(k,v,.02);
-        for(int i=3;i<7;i++){vec2 o=around_(i,7.,turn)*wide;soft+=reaches(k,v+t*o.x+b*o.y,.02);}
+        for(int i=3;i<7+none;i++){vec2 o=around_(i,7.,turn)*wide;soft+=reaches(k,v+t*o.x+b*o.y,.02);}
         // Most places are nowhere near the edge of a shadow.
         if(abs(soft-2.)>1.99&&abs(soft*.25-near)<.01){change+=D*KEY*near;continue;}
-        for(int i=0;i<3;i++){vec2 o=around_(i,7.,turn)*wide;soft+=reaches(k,v+t*o.x+b*o.y,.02);}
-        for(int i=0;i<4;i++){vec2 o=around_(i,4.,turn)*fine;hard+=reaches(k,v+t*o.x+b*o.y,.02);}
+        for(int i=0;i<3+none;i++){vec2 o=around_(i,7.,turn)*wide;soft+=reaches(k,v+t*o.x+b*o.y,.02);}
+        for(int i=0;i<4+none;i++){vec2 o=around_(i,4.,turn)*fine;hard+=reaches(k,v+t*o.x+b*o.y,.02);}
         change+=D*((1.+KEY)*hard*.25-soft/7.);
     }
     return max(E*.1,E+change);

@@ -5,8 +5,9 @@
 class Carried {
   static async load(gl, from = "data/") {
     const c = new Carried(), json = async (f) => (await fetch(`${from}${f}.json`)).json(); c.gl = gl;
-    const [facts, poses, moves, arms] = await Promise.all([json("skorpion"), json("poses"), json("moves"), Arms.load(gl, from, { room: Carried.CUBE, set: (g, u) => { g.activeTexture(g.TEXTURE7); g.bindTexture(g.TEXTURE_CUBE_MAP, c.around); g.uniform1i(u.uAround, 7); } })]);
-    Object.assign(c, { facts, arms, gun: new Handling(facts, poses, moves), air: new Air(gl), smoke: new Smoke(Math.random), falling: new Falling(0), lamps: [], hues: [], told: [], held: M.one(), share: { right: 0, left: 0 }, sides: { right: {}, left: {} } });
+    const air = new Air(gl), [facts, poses, moves, arms] = await Promise.all([json("skorpion"), json("poses"), json("moves"), Arms.load(gl, from, { room: Carried.CUBE, set: (g, u) => { g.activeTexture(g.TEXTURE7); g.bindTexture(g.TEXTURE_CUBE_MAP, c.around); g.uniform1i(u.uAround, 7); } })]);
+    Object.assign(c, { facts, arms, gun: new Handling(facts, poses, moves), air, smoke: new Smoke(Math.random), falling: new Falling(0), lamps: [], hues: [], told: [], held: M.one(), share: { right: 0, left: 0 }, sides: { right: {}, left: {} } });
+    await built(gl, air.flashP, air.smokeP);
     c.gun.on((name, more) => c.hear(name, more)); return c;
   }
 

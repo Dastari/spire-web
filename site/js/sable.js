@@ -9,16 +9,20 @@ precision highp float;
 precision highp int;
 precision highp sampler3D;
 precision highp sampler2DArray;
+#define NONE
 uniform int none; // always 0: a loop up to 27+none is not written out 27 times over, so the program is built in half the time
 float sq(float x){return x*x;}
 `;
 /** For a game that draws her in its own picture: which programs to leave out, what to add to a material, where the camera block is bound. */
-const settings = { light: false, later: null, edit: null, block: 7, unit: 0, pause: (promise) => promise, breath: async () => {}, easy: async () => {} }; // easy: a breath, but only once this picture's share of the time is used up
-const waiting = new Map(), text_ = (s) => s.replace(/\s+/g, " ").slice(-60);
+const settings = { light: false, soon: false, early: false, later: null, edit: null, block: 7, unit: 0, pause: (promise) => promise, breath: async () => {}, easy: async () => {} }; // easy: a breath, but only once this picture's share of the time is used up
+const waiting = new Map(), early = new Map(), text_ = (s) => s.replace(/\s+/g, " ").slice(-60);
 /** Starts building a program. Many build side by side; call ready() before use. */
 function program(gl, vertex, fragment, defines = "", u = {}) {
-  if (settings.light && defines.includes("#define FULL")) { settings.later?.push(() => program(gl, vertex, fragment, defines, u)); return u; } // not needed yet, perhaps never
-  if (settings.edit && !defines.includes("#define MASK")) fragment = settings.edit(fragment);
+  const wait = settings.light && defines.includes("#define FULL"); // not needed yet, perhaps never. soon: but start with it, so that it is built beside the others
+  if (wait && !settings.soon) { settings.later?.push(() => program(gl, vertex, fragment, defines, u)); return u; }
+  if (settings.edit && !wait && !defines.includes("#define MASK")) fragment = settings.edit(fragment);
+  const key = defines + vertex + fragment, done = early.get(key);
+  if (done && !settings.early) { early.delete(key); if (wait) settings.later.push(() => waiting.set(done.u, done.list)); else waiting.set(done.u, done.list); return done.u; }
   const p = gl.createProgram(), list = []; u.program = p;
   for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
     const s = gl.createShader(kind);
@@ -28,7 +32,7 @@ function program(gl, vertex, fragment, defines = "", u = {}) {
     list.push([s, HEAD + defines + text]);
   }
   gl.linkProgram(p);
-  waiting.set(u, list);
+  if (settings.early) early.set(key, { u, list }); else if (wait) settings.later.push(() => waiting.set(u, list)); else waiting.set(u, list);
   settings.made?.push([p, defines, fragment.slice(-60), u]);
   return u;
 }
@@ -38,6 +42,12 @@ async function ready(gl) {
   // First everything that has to be asked, then everything that is only told: a question waits for what was told before it.
   const told = []; for (const [u, list] of [...waiting]) { waiting.delete(u); told.push(inspect(gl, u, list)); await settings.easy(); }
   for (const tell of told) { tell(); await settings.easy(); }
+}
+/** Whether a program can be used at once. wait: stop until it can. */
+function made(gl, u, wait = true) {
+  const list = waiting.get(u); if (!list) return true;
+  const quick = gl.getExtension("KHR_parallel_shader_compile"); if (!wait && quick && !gl.getProgramParameter(u.program, quick.COMPLETION_STATUS_KHR)) return false;
+  waiting.delete(u); inspect(gl, u, list)(); return true;
 }
 function inspect(gl, u, list) {
   const p = u.program;
@@ -138,7 +148,7 @@ function perspective(fov, aspect, near, far) {
 function ortho(w, h, near, far) {
   return new Float32Array([1 / w, 0, 0, 0, 0, 1 / h, 0, 0, 0, 0, 2 / (near - far), 0, 0, 0, (far + near) / (near - far), 1]);
 }
-return { SCREEN, add, bind, cross, dot, lookAt, multiply, norm, ortho, perspective, program, ready, scale, screen, settings, sub, target, texture };
+return { SCREEN, add, bind, cross, dot, lookAt, made, multiply, norm, ortho, perspective, program, ready, scale, screen, settings, sub, target, texture };
 })();
 // ---------------------------------------------------------------- files.js
 const files_ = (() => {
@@ -1002,7 +1012,7 @@ float reachIn(int i,int k,vec3 s,float span,out float inside){
 #ifndef FULL
     w=vec2(1.,0.);
 #endif
-    for(int j=0;j<TAPS;j++){v+=texture(shades,vec4(s.xy+w*r*sqrt((float(j)+.5)/float(TAPS)),float(k),s.z)); w=vec2(w.x*-.7373689-w.y*.6754903,w.x*.6754903+w.y*-.7373689);}
+    for(int j=0;j<TAPS+none;j++){v+=texture(shades,vec4(s.xy+w*r*sqrt((float(j)+.5)/float(TAPS)),float(k),s.z)); w=vec2(w.x*-.7373689-w.y*.6754903,w.x*.6754903+w.y*-.7373689);}
 #ifdef FULL
     inside=max(0.,s.z-texture(depths_,vec3(s.xy,float(k))).r)*4.;
 #else
@@ -1098,8 +1108,15 @@ void skinned(vec3 q,vec3 d,out vec3 p,out vec3 n){
 `;
 const OUTPUTS = `
 #ifdef FULL
-layout(location=0) out vec4 over; layout(location=1) out vec4 o1; layout(location=2) out vec4 o2; layout(location=3) out vec4 o3; // shine and all that is not skin; what skin keeps; light in it; how far it travels
-void plain(vec3 c){over=vec4(c,1.);o1=vec4(0.,0.,0.,1.);o2=vec4(0.);o3=vec4(0.);}
+// Shine and all that is not skin, and how much of the point is not hers. Many drivers build a program again for the pictures
+// it draws into, if there are several: so only skin fills the other three, and everything else is drawn before it.
+layout(location=0) out vec4 over;
+#ifdef SKIN
+layout(location=1) out vec4 o1; layout(location=2) out vec4 o2; layout(location=3) out vec4 o3; // what skin keeps; light in it; how far it travels
+void plain(vec3 c){over=vec4(c,0.);o1=vec4(0.);o2=vec4(0.);o3=vec4(0.);}
+#else
+void plain(vec3 c){over=vec4(c,0.);}
+#endif
 #else
 layout(location=0) out vec4 pixel;
 void plain(vec3 c){pixel=vec4(c,1.);}
@@ -1121,7 +1138,7 @@ void main(){
     gl_Position=clip*vec4(p,1.);
 #endif
 }`;
-const skinFragment = VIEW + OUTPUTS + LAMPS + BROWS + FEET + `
+const skinFragment = "#define SKIN\n" + VIEW + OUTPUTS + LAMPS + BROWS + FEET + `
 in vec3 p,normal,home,homeN; in vec2 uv; in vec2 flushed; uniform sampler2D beneath; uniform vec3 plug; /* what closes the neck: a place on the skin's picture, or black inside a collar */ uniform vec4 worn; // what lies well under a garment is left out
 uniform sampler2D slopes,stateA,stateB,stateC,paint,light,tile,hide; uniform vec3 cheekColour,lipColour,shadowColour; uniform vec4 makeupA; uniform vec3 makeupB; /* cheek, lip, shadow, liner; lip shine, shimmer, powder */ uniform sampler3D skinColour; /* below its middle the colour, above it how far light travels */
 uniform vec4 polish; /* colour and cover of nail varnish */ uniform float shod; uniform float part,span,micro,fuzz,hairy,lipMoist,pallor,cold,furnace,gloss; uniform vec3 hairColour,mudColour; uniform float browAmount,browPencil; uniform vec3 browColour; uniform vec3 foreA,foreB; uniform float cut; uniform vec4 stump;
@@ -1256,7 +1273,7 @@ void main(){
     spec=mix(spec,lit*.92,down);
     vec3 keep=A*(1.-E)*(1.-down);
 #ifdef FULL
-    over=vec4(spec,1.); o1=vec4(keep,1.); o2=vec4(lit+through,1.); o3=vec4(D,distance(eye.xyz,p));
+    over=vec4(spec,0.); o1=vec4(keep,0.); o2=vec4(lit+through,1.); o3=vec4(D,distance(eye.xyz,p));
 #else
     pixel=vec4(lit*keep+spec,1.); flesh=1.;
 #endif
@@ -1299,7 +1316,7 @@ void main(){
 #endif
 #ifdef FULL
     gl_FragDepth=gl_FragCoord.z;
-    if(raw>1.5){ if(c.a<=0.)discard; pixel=vec4(col,min(1.,raw>2.5?l.a:c.a)); 
+    if(raw>1.5){ float hers=1.-o.a; if(hers<=0.)discard; pixel=vec4(col,min(1.,raw>2.5?l.a:hers)); 
         float z=texelFetch(deep,at,0).r; if(z>beyond){ // at an edge some cards mix her depth with nothing's
  for(int i=0;i<9;i++)z=min(z,texelFetch(deep,clamp(at+ivec2(i%3-1,i/3-1),ivec2(0),ivec2(frame.xy)-1),0).r); if(z>beyond)z=frame.w; } gl_FragDepth=z; return; } // over a game's picture: how much of the point is hers
 #endif
@@ -1538,7 +1555,7 @@ const { climate } = climate_;
 const { ENGRAVED } = ageing_;
 const { LIP_POINTS, MOUTH } = sculpt_;
 const { HANDS, handJoints } = hands_;
-const { settings, program, ready, bind, texture, target, SCREEN, screen } = gl_;
+const { settings, program, ready, made, bind, texture, target, SCREEN, screen } = gl_;
 const { traceFlows } = flow_;
 const { REGIONS, FRECKLED, FRECKLE_REGIONS } = regions_;
 const NOISE = `
@@ -1550,13 +1567,11 @@ vec3 rnd(ivec3 c,int salt){return vec3(pcg(uvec3(c+ivec3(4096))+uint(salt)*uvec3
 float value(vec3 p,int salt){
     ivec3 i=ivec3(floor(p)); vec3 f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
     float r=0.;
-    for(int k=0;k<8;k++){ivec3 o=ivec3(k&1,(k>>1)&1,k>>2); vec3 w=mix(1.-f,f,vec3(o)); r+=w.x*w.y*w.z*rnd(i+o,salt).x;}
+    for(int k=0;k<8+none;k++){ivec3 o=ivec3(k&1,(k>>1)&1,k>>2); vec3 w=mix(1.-f,f,vec3(o)); r+=w.x*w.y*w.z*rnd(i+o,salt).x;}
     return r;
 }
-float fbm(vec3 p,int salt,int n){float a=.5,r=0.,s=0.;for(int i=0;i<n;i++){r+=a*value(p,salt+i);s+=a;a*=.5;p=p*2.03+7.1;}return r/s;}
+float fbm(vec3 p,int salt,int n){float a=.5,r=0.,s=0.;for(int i=0;i<n+none;i++){r+=a*value(p,salt+i);s+=a;a*=.5;p=p*2.03+7.1;}return r/s;}
 `;
-/** The same for the programs that paint her skin's pictures: built in a third of the time. Not for what is drawn in every picture, where a loop costs more than it saves. */
-const NOISE_ = NOISE.replace("k<8;", "k<8+none;").replace("i<n;", "i<n+none;");
 const VERTEX = `
 layout(location=0) in vec3 rest; layout(location=1) in vec3 restN; layout(location=2) in vec2 at;
 uniform vec3 nudge;
@@ -1906,18 +1921,27 @@ async function skinPictures(gl, body) {
   }
   body.images = {}; return pictures;
 }
-async function createBake(gl, body, fine, pictures) {
+// What few people have. With noughts in their place the programs that paint the skin are built in half the time. Whoever has one of these gets the programs with all of them.
+const RARE = ["moles", "bumps", "sunspots", "melasma", "vitiligo", "blemishes", "scars", "tan_", "mud", "mudwet", "soot"], rare = (v) => RARE.some((n) => n !== "mudwet" && v[n === "tan_" ? "tan" : n] > 0),
+  spare = (text) => RARE.map((n) => `const float ${n}=0.;\n`).join("") + text.replace(/uniform float ([\w, ]+);/g, (_, list) => ((list = list.split(",").filter((n) => !RARE.includes(n.trim()))), list.length ? `uniform float ${list};` : ""));
+// The four pictures of its colours. One program could paint them all at once, but Chrome on Windows builds such a one a second time, when it first draws, and everything stands still for half a minute.
+const PARTS = [0, 1, 2], PAINTS = ["a", "b", "c", "paint"], only = (text, name) => PAINTS.reduce((s, n, i) => s.replace(`layout(location=${i}) out vec4 ${n};`, n === name ? `layout(location=0) out vec4 ${n};` : `vec4 ${n};`), text);
+// Her head has no fingers and her arms have no lips: one program for the heights of each.
+const skinText = (all, what) => (all ? (t) => t : spare)(typeof what === "number" ? NOISE + INPUT.replace("uniform int part", `const int part=${what}`) + HEIGHT + STATE + ENGRAVED + "uniform vec3 foreA,foreB;\n" + MOUTH + HANDS + SCAR + HEIGHT_MAIN
+  : NOISE + INPUT + STATE + ENGRAVED + "uniform vec3 foreA,foreB;\n" + MOUTH + HANDS + REGIONS + FRECKLED + SCAR + only(MARKS, what));
+/** The programs for this person's skin, as [vertex, fragment], for game.js to start before anything is loaded. */
+const skinPrograms = (who) => [...PARTS, ...PAINTS].map((k) => [VERTEX, skinText(rare(who), k)]);
+async function createBake(gl, body, fine, pictures, who = {}) {
   const sizes = (fine) => Object.fromEntries(Object.entries({ head: [4096, 2048], arms: fine < 1 ? [2048, 2048] : [4096, 2048], body: [2048, 1024] }).map(([k, v]) => [k, v.map((n) => n * fine)])),
-    order = ["head", "body", "arms"], // number of each layer in the pictures
-    defines = "";
+    order = ["head", "body", "arms"]; // number of each layer in the pictures
   const joints = handJoints(body);
-  const heightP = program(gl, VERTEX, NOISE_ + INPUT + HEIGHT + STATE + ENGRAVED + "uniform vec3 foreA,foreB;\n" + MOUTH + HANDS + SCAR + HEIGHT_MAIN, defines),
-    rest_ = await settings.breath(), markP = program(gl, VERTEX, NOISE_ + INPUT + STATE + ENGRAVED + "uniform vec3 foreA,foreB;\n" + MOUTH + HANDS + REGIONS + FRECKLED + SCAR + MARKS, defines),
-    pause_ = await settings.breath(), slopeP = program(gl, VERTEX, SLOPE),
+  const skins = new Map(), skin = (all, what) => { const key = all + " " + what; if (!skins.has(key)) skins.set(key, program(gl, VERTEX, skinText(all, what))); return skins.get(key); };
+  for (const k of [...PARTS, ...PAINTS]) { skin(rare(who), k); await settings.breath(); }
+  const slopeP = program(gl, VERTEX, SLOPE),
     flowP = program(gl, FLOW_V, FLOW_F),
-    tileH = program(gl, SCREEN, NOISE_ + TILE_HEIGHT),
+    tileH = program(gl, SCREEN, NOISE + TILE_HEIGHT),
     tileS = program(gl, SCREEN, TILE_SLOPE),
-    hideH = program(gl, SCREEN, NOISE_ + HIDE_HEIGHT),
+    hideH = program(gl, SCREEN, NOISE + HIDE_HEIGHT),
     hideS = program(gl, SCREEN, HIDE_SLOPE);
   await settings.easy();
   const vao = gl.createVertexArray();
@@ -1953,7 +1977,7 @@ async function createBake(gl, body, fine, pictures) {
       size: [fineS, stateS],
     });
     m.slopeF = target(gl, [m.slope]);
-    m.stateF = target(gl, [m.a, m.b, m.c, m.paint]);
+    m.paintF = PAINTS.map((n) => target(gl, [m[n]]));
     m.flowF = target(gl, [m.flow]);
     // metres that one whole picture spans, for the repeating tile
     let real = 0, flat = 0;
@@ -2078,17 +2102,19 @@ async function createBake(gl, body, fine, pictures) {
   /** Finer or coarser pictures: painted beside the old ones, then put in their place at one stroke. */
   async function grow(who, fine, breath) {
     if (fine === now.fine) return; const next = { fine, maps: {}, scratch: {} }; await room(next); for (const _ of work(who, next)) await breath();
-    for (const g of order) { const m = maps[g]; for (const k of ["slope", "a", "b", "c", "paint", "flow"]) gl.deleteTexture(m[k]); for (const k of ["slopeF", "stateF", "flowF"]) gl.deleteFramebuffer(m[k]); maps[g] = next.maps[g]; }
+    for (const g of order) { const m = maps[g]; for (const k of ["slope", "a", "b", "c", "paint", "flow"]) gl.deleteTexture(m[k]); for (const f of [m.slopeF, m.flowF, ...m.paintF]) gl.deleteFramebuffer(f); maps[g] = next.maps[g]; }
     rest(now); now.fine = fine;
   }
   /** cut: into how many tiles each picture is divided, one a step, so that no step keeps the card long. */
   function* steps(v, g, set = now, cut = 1) {
+    const all = rare(v), part = order.indexOf(g), heights = skin(all, part), marks = PAINTS.map((n) => skin(all, n));
+    while (![heights, ...marks].every((u) => made(gl, u, cut === 1))) yield;
     const m = set.maps[g], [fineS, stateS] = m.size, wide = cut > 2 ? 2 : 1, tall = cut / wide;
     const tile_ = (S, k) => { gl.viewport(0, 0, S, S); if (cut === 1) return; gl.enable(gl.SCISSOR_TEST); gl.scissor((k % wide) * (S / wide), Math.floor(k / wide) * (S / tall), S / wide, S / tall); };
     for (let k = 0; k < cut; k++) {
       const s = plate(set, fineS); gl.bindFramebuffer(gl.FRAMEBUFFER, s.f); tile_(fineS, k);
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]); gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 1, 0);
-      setup(heightP, g, v, set); draw(heightP, g, fineS); gl.disable(gl.SCISSOR_TEST); yield;
+      setup(heights, g, v, set); draw(heights, g, fineS); gl.disable(gl.SCISSOR_TEST); yield;
     }
     for (let k = 0; k < cut; k++) { // slopes, drawn with the same depth so rims match
       const s = plate(set, fineS); gl.bindFramebuffer(gl.FRAMEBUFFER, m.slopeF); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, s.z, 0); tile_(fineS, k);
@@ -2098,20 +2124,23 @@ async function createBake(gl, body, fine, pictures) {
       yield;
     }
     for (let k = 0; k < cut; k++) {
-      m.stateZ ||= plate(set, stateS).z; gl.bindFramebuffer(gl.FRAMEBUFFER, m.stateF); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, m.stateZ, 0); tile_(stateS, k);
-      gl.clearBufferfv(gl.COLOR, 0, [Math.cbrt(v.melanin / 0.7), Math.cbrt(v.blood / 0.3), 0.7, 0.1]);
-      for (const i of [1, 2, 3]) gl.clearBufferfv(gl.COLOR, i, [0, 0, 0, 0]);
-      gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 1, 0);
-      setup(markP, g, v, set); draw(markP, g, stateS); gl.disable(gl.SCISSOR_TEST);
+      m.stateZ ||= plate(set, stateS).z;
+      marks.forEach((u, i) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, m.paintF[i]); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, m.stateZ, 0); tile_(stateS, k);
+        gl.clearBufferfv(gl.COLOR, 0, i ? [0, 0, 0, 0] : [Math.cbrt(v.melanin / 0.7), Math.cbrt(v.blood / 0.3), 0.7, 0.1]); gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 1, 0);
+        setup(u, g, v, set); draw(u, g, stateS); gl.disable(gl.SCISSOR_TEST);
+      });
       if (k === cut - 1) for (const t of [m.a, m.b, m.c, m.paint]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); }
       yield;
     }
   }
   /** Tiles for a game that is being played. */
   const tiles = (set) => (set.fine >= 1 ? 8 : set.fine >= 0.5 ? 4 : 2);
-  return { spread, work, grow, rest, get fine() { return now.fine; }, maps, tile, hide, pictures, run, order };
+  /** Starts on the programs for everybody, so that they are there by the time somebody is changed. */
+  const everybody = () => { for (const k of [...PARTS, ...PAINTS]) skin(true, k); };
+  return { everybody, spread, work, grow, rest, get fine() { return now.fine; }, maps, tile, hide, pictures, run, order };
 }
-return { NOISE, createBake, skinPictures };
+return { NOISE, createBake, skinPictures, skinPrograms };
 })();
 // ---------------------------------------------------------------- eyes.js
 const eyes_ = (() => {
@@ -2167,7 +2196,7 @@ void main(){
     float open=smoothstep(-.03,.34,up-el)*smoothstep(-.04,.16,el-low),shade=.12+.88*open;
     // ---- light
     vec3 N=normalize(normal),nw=normalize(transpose(M)*n); vec3 amb=soft(normalize(nw+vec3(0.,0.,.1)))*shade; vec3 inside_=vec3(0.); float reach[3]; float fr=pow5(1.-max(0.,dot(nw,V)))*.98+.02;
-    for(int i=0;i<3;i++){reach[i]=0.; if(i>=lamps)continue; float g; reach[i]=lampReach(i,p,N,g)*mix(1.,open,.72);}
+    for(int i=0;i<3+none;i++){reach[i]=0.; if(i>=lamps)continue; float g; reach[i]=lampReach(i,p,N,g)*mix(1.,open,.72);}
     // The eye light: a small lamp just over the lens that lights nothing else, as strong as what lights her face.
     vec3 face=soft(V); for(int i=0;i<lamps;i++)face+=lampHue[i]*.32*mix(.35,1.,reach[i]); vec3 obie=face*eyeLight; amb+=obie*mix(.05,.22,open);
     // ---- white of the eye
@@ -2176,7 +2205,7 @@ void main(){
     float vein=0.; {
         vec3 w=sp*7.+.55*vec3(value(sp*13.,31),value(sp*13.,32),value(sp*13.,33)); vec2 polar=vec2(ang*3.2,lon*4.6);
         float along=lon; // large ones run from the corners toward the iris and thin out
-        for(int i=0;i<4;i++){float f=1.6*pow(1.9,float(i)); vec3 u=vec3(cos(ang)*f*2.4,sin(ang)*f*2.4,lon*f*1.15)+.9*vec3(value(sp*(9.*f),41+i),value(sp*(9.*f),45+i),0.); float r=abs(value(u,51+i+eyeSeed*7+side*13)-.5)*2.; float wd=mix(.040,.075,float(i)/3.)*(.6+shot); float l=smoothstep(wd,wd*.25,r); l*=smoothstep(.36,.62,value(u*.6+3.,61+i))+shot*.35; vein=max(vein,l*(i==0?1.:.75-.12*float(i))*(i<2?1.:smoothstep(.0,.5,shot+.15)));}
+        for(int i=0;i<4+none;i++){float f=1.6*pow(1.9,float(i)); vec3 u=vec3(cos(ang)*f*2.4,sin(ang)*f*2.4,lon*f*1.15)+.9*vec3(value(sp*(9.*f),41+i),value(sp*(9.*f),45+i),0.); float r=abs(value(u,51+i+eyeSeed*7+side*13)-.5)*2.; float wd=mix(.040,.075,float(i)/3.)*(.6+shot); float l=smoothstep(wd,wd*.25,r); l*=smoothstep(.36,.62,value(u*.6+3.,61+i))+shot*.35; vein=max(vein,l*(i==0?1.:.75-.12*float(i))*(i<2?1.:smoothstep(.0,.5,shot+.15)));}
         vein*=smoothstep(rl/RS+.02,rl/RS+.42,lon)*(.30+.70*smoothstep(.0,.8,abs(cos(ang))));
     }
     float wash=shot*(.25+.75*smoothstep(.42,.95,lon))+.10*shot*exp(-sq((lon-asin(rl/RS)-.05)/.07));
@@ -2250,7 +2279,7 @@ void main(){
         for(int i=0;i<lamps;i++){vec3 H=normalize(lampDir[i]+V); float nl=max(0.,dot(N,lampDir[i])); c+=lampHue[i]*nl*lampReach(i,p,N,g)*glint(.05,max(0.,dot(N,H)),nl,max(.05,dot(N,V)),lampSize[i])*(.02+.98*pow5(1.-max(0.,dot(V,H))));}
         c*=smoothstep(0.,.35,uv.x)*smoothstep(1.,.6,uv.x)*damp;
 #ifdef FULL
-        over=vec4(c,0.);o1=vec4(0.);o2=vec4(0.);o3=vec4(0.);
+        over=vec4(c,0.);
 #else
         pixel=vec4(c,0.);
 #endif
@@ -2755,24 +2784,40 @@ float ridge(float x){return 1.-abs(fract(x)*2.-1.);}
 float groove(float d,float w){return exp(-sq(d/w));}
 /** a row of stitches: d away from the row, s along it */
 float row(float d,float s,float pitch){float a=abs(fract(s/pitch)-.5)*2.; return .00030*exp(-sq(d/.00050))*smoothstep(.98,.55,a)-.00020*exp(-sq(d/.0011));}
+// Every place that calls value() is written out in full by the driver, and two dozen of them took it six seconds. So the noise
+// is asked for first, the place and the number of each, and answered in one go: twice, for some of it depends on other noise.
+vec4 ask[7]; float told[7];
+void answer(){for(int i=0;i<7+none;i++)told[i]=ask[i].w>0.?value(ask[i].xyz,int(ask[i].w)):0.;}
 /** How high the cloth stands from its cut, in metres. h: where on the pattern, q: along the threads, e: from the side edge and from the hem */
 float cut(vec3 h,vec2 q,vec2 e,vec2 g){
-    float x=abs(h.x),y=h.y,s=0.,front=smoothstep(.0,.03,h.z);
-    if(g.y>.00002){ // cloth that has no room, drawn in by what is worn over it: folds at right angles to that, each of its own depth
-        vec3 z=vec3(h.x*15.,h.y*5.,h.z*15.); float a=g.x/.028+.55*(value(z,71)*2.-1.)+.10*(value(z*3.,72)*2.-1.),b=a*1.87+.37; vec2 side=g.x<-.5?vec2(0.):vec2(sign(h.x),sign(h.z))*3.;
-        float e1=.35+1.2*value(vec3(floor(a+.5)*1.7,side),73),e2=value(vec3(floor(b+.5)*1.3,side+9.),74); s+=g.y*(e1*(pow(.5+.5*cos(6.2831853*a),.62)-.6)+.45*e2*(pow(.5+.5*cos(6.2831853*b),.62)-.6));
+    float x=abs(h.x),y=h.y,s=0.,front=smoothstep(.0,.03,h.z); bool tight=g.y>.00002,worn=cutter<7||cutter>=10; for(int i=0;i<7+none;i++)ask[i]=vec4(0.);
+    vec3 creased=h*vec3(24.,17.,24.); if(cutter>=10)creased=vec3(q*vec2(16.,7.),float(cutter)); if(cutter==2)creased=vec3(q.x*30.+q.y*9.,q.y*34.,float(cutter));
+    vec2 collar=vec2(h.x,1.492-y); float round_=atan(collar.x,max(.004,collar.y)); vec3 fall=vec3(round_*4.2+sign(h.x)*length(collar)*5.,length(collar)*5.,1.); // folds that fall from the collar and cross toward the middle
+    if(tight){vec3 z=vec3(h.x*15.,h.y*5.,h.z*15.); ask[0]=vec4(z,71.); ask[1]=vec4(z*3.,72.);}
+    if(worn){ask[2]=vec4(creased,3.); ask[3]=vec4(creased*2.3+3.,5.);}
+    if(cutter==1){ask[4]=vec4(fall,41.); ask[5]=vec4(fall*2.,42.);}
+    else if(cutter==2){ask[4]=vec4(q*vec2(9.,7.),1.,21.); ask[5]=vec4(q*vec2(8.,11.),2.,23.);}
+    else if(cutter==9){ask[4]=vec4(h*90.,61.); ask[5]=vec4(h*vec3(30.,20.,30.),51.); ask[6]=vec4(h*28.,53.);}
+    else if(cutter==10||cutter==11)ask[4]=vec4(q*5.,1.,31.);
+    answer(); float n0=told[0],n1=told[1],n2=told[2],n3=told[3],n4=told[4],n5=told[5],n6=told[6]; for(int i=0;i<7+none;i++)ask[i]=vec4(0.);
+    float lie=g.x/.028+.55*(n0*2.-1.)+.10*(n1*2.-1.),lie2=lie*1.87+.37; vec2 gathers=vec2(q.x*13.+2.2*n4,q.y*4.2+q.x*3.5),gathers2=vec2(q.x*7.-q.y*9.+1.8*n5,q.y*24.+q.x*7.);
+    if(tight){vec2 side=g.x<-.5?vec2(0.):vec2(sign(h.x),sign(h.z))*3.; ask[0]=vec4(floor(lie+.5)*1.7,side,73.); ask[1]=vec4(floor(lie2+.5)*1.3,side+9.,74.);}
+    if(cutter==2){ask[4]=vec4(gathers,3.,25.); ask[5]=vec4(gathers2,5.,27.);}
+    else if(cutter==9){ask[5]=vec4(h.x*24.,h.z*150.+3.*n5,1.,52.); ask[6]=vec4(h.x*22.+h.z*12.,y*120.+4.*n6,2.,54.);}
+    else if(cutter==10||cutter==11)ask[4]=vec4(q.x*9.+1.5*n4,q.y*1.6,float(cutter),33.);
+    answer();
+    if(tight){ // cloth that has no room, drawn in by what is worn over it: folds at right angles to that, each of its own depth
+        float a=lie,b=lie2,e1=.35+1.2*told[0],e2=told[1]; s+=g.y*(e1*(pow(.5+.5*cos(6.2831853*a),.62)-.6)+.45*e2*(pow(.5+.5*cos(6.2831853*b),.62)-.6));
     }
-    if(cutter<7||cutter>=10){ // soft creases of worn cloth
-        float w=cutter==1||cutter==2||cutter==3?1.:cutter==5?.45:cutter==4?.2:.55; vec3 z=h*vec3(24.,17.,24.); 
-        if(cutter>=10)z=vec3(q*vec2(16.,7.),float(cutter)); if(cutter==2)z=vec3(q.x*30.+q.y*9.,q.y*34.,float(cutter)); 
-        s+=w*.0016*(value(z,3)-.5)+w*.0007*(value(z*2.3+3.,5)-.5);
+    if(worn){ // soft creases of worn cloth
+        float w=cutter==1||cutter==2||cutter==3?1.:cutter==5?.45:cutter==4?.2:.55; s+=w*.0016*(n2-.5)+w*.0007*(n3-.5);
     }
     if(cutter==1){
-        vec2 o=vec2(h.x,1.492-y); float a=atan(o.x,max(.004,o.y)),r=length(o),g=front*smoothstep(.030,.055,r)*smoothstep(.24,.10,r); vec3 z=vec3(a*4.2+sign(h.x)*r*5.,r*5.,1.); // folds that fall from the collar and cross toward the middle
-        float f=a*11.+sign(h.x)*(3.2*r/.1)+1.9*value(z,41)+.8*sin(r*37.),q1=abs(cos(f)),q2=abs(cos(f*1.73+1.3+value(z*2.,42)*2.)); s+=g*(.0030*(pow(q1,.8)-.6)+.0014*(pow(q2,.8)-.6)); s-=.0009*(1.-front)*groove(h.x,.0011);
+        float a=round_,r=length(collar),g=front*smoothstep(.030,.055,r)*smoothstep(.24,.10,r);
+        float f=a*11.+sign(h.x)*(3.2*r/.1)+1.9*n4+.8*sin(r*37.),q1=abs(cos(f)),q2=abs(cos(f*1.73+1.3+n5*2.)); s+=g*(.0030*(pow(q1,.8)-.6)+.0014*(pow(q2,.8)-.6)); s-=.0009*(1.-front)*groove(h.x,.0011);
     }else if(cutter==2){
         float r=q.x*6.2831853/.0125,m=1.6*sin(q.x*35.)+.8*sin(q.x*83.+2.); s+=.0007*exp(-q.y/.022)*(sin(r+m)+.4*sin(2.*r+m*1.7)); // gathers at the head, then folds that run down and bunch above the cuff
-        vec2 z=vec2(q.x*13.+2.2*value(vec3(q*vec2(9.,7.),1.),21),q.y*4.2+q.x*3.5),z2=vec2(q.x*7.-q.y*9.+1.8*value(vec3(q*vec2(8.,11.),2.),23),q.y*24.+q.x*7.); float f1=value(vec3(z,3.),25),f2=value(vec3(z2,5.),27),low_=smoothstep(.20,.40,q.y);
+        float f1=told[4],f2=told[5],low_=smoothstep(.20,.40,q.y);
         s+=.0016*(1.-low_*.6)*(1.-abs(f1*2.-1.)-.55)*smoothstep(.0,.05,q.y)+.0014*low_*(1.-abs(f2*2.-1.)-.55);
     }else if(cutter==4){ s+=row(y-1.5385,atan(h.x,h.z)*.06,.0026);
     }else if(cutter==5){
@@ -2787,16 +2832,16 @@ float cut(vec3 h,vec2 q,vec2 e,vec2 g){
         float along=u>.052&&gap<seam?y:h.x*1.3+y; s+=.00085*smoothstep(-.0007,.0007,d)-.0003*groove(d+.0006,.0008); s+=.8*(row(d-.0028,along,.0021)+row(d-.0052,along,.0021)); s+=row(back-.0022,u,.0019);
         float top=smoothstep(.030,.052,y),t=h.x*22.2,off=clamp(1.25-abs(t)*.8,0.,1.); // arcs where the toes bend, folds round the ankle
         #define FOLD(at,deep,wide) { float d_=at; s+=(deep)*(exp(-sq(d_/(wide)))-.62*exp(-sq((d_-(wide)*1.7)/((wide)*1.3)))); }
-        { float w_=.0016*value(h*90.,61)-.0008; FOLD(u-(.1805-.016*t*t+.0016*sin(t*4.))+w_,.0010*top*off,.0030) FOLD(u-(.1905-.010*t*t+.0016*sin(t*4.+.4))+w_,.0013*top*off,.0032) FOLD(u-(.2000-.013*t*t+.0016*sin(t*4.+1.1))+w_,.0009*top*off,.0026) FOLD(u-(.1690-.020*t*t+.0016*sin(t*4.+2.))+w_,.0006*top*off,.0030) FOLD(u-(.2140-.010*t*t+.001*sin(t*4.+.6)),.0008*top*off,.0022) FOLD(u-(.2200-.010*t*t+.001*sin(t*4.+.9)),.0005*top*off,.0018) }
+        { float w_=.0016*n4-.0008; FOLD(u-(.1805-.016*t*t+.0016*sin(t*4.))+w_,.0010*top*off,.0030) FOLD(u-(.1905-.010*t*t+.0016*sin(t*4.+.4))+w_,.0013*top*off,.0032) FOLD(u-(.2000-.013*t*t+.0016*sin(t*4.+1.1))+w_,.0009*top*off,.0026) FOLD(u-(.1690-.020*t*t+.0016*sin(t*4.+2.))+w_,.0006*top*off,.0030) FOLD(u-(.2140-.010*t*t+.001*sin(t*4.+.6)),.0008*top*off,.0022) FOLD(u-(.2200-.010*t*t+.001*sin(t*4.+.9)),.0005*top*off,.0018) }
         float ur=u<.06?u:.06+(u-.06)*.763,ang=atan(h.x,ur-.046),side=clamp((abs(ang)-.55)/.5,0.,1.)*clamp((3.-abs(ang))/.5,0.,1.);
         #define ROUND_(h0,am,a1,p1) FOLD(y-((h0)+(a1)*sin(ang*1.5+(p1))+.003*sin(ang*4.+(p1)*2.)),(am)*side*clamp(.55+.6*sin(ang*2.3+(p1)*3.),0.,1.),.0040)
         ROUND_(.114,.0013,.010,.3) ROUND_(.128,.0016,.014,1.2) ROUND_(.145,.0013,.012,2.4) ROUND_(.166,.0011,.016,.8) ROUND_(.192,.0009,.018,2.9) ROUND_(.220,.0007,.014,1.7)
-        float bend=smoothstep(.16,.180,u)*smoothstep(.226,.204,u)*smoothstep(.035,.055,y); vec3 z=vec3(h.x*24.,u*150.+3.*value(h*vec3(30.,20.,30.),51),1.); s-=.00022*bend*smoothstep(.62,.95,1.-abs(2.*value(z,52)-1.)); // fine creases where the toes bend
-        float neck=smoothstep(.095,.110,y)*smoothstep(.235,.17,y)*smoothstep(.055,.040,u); z=vec3(h.x*22.+u*12.,y*120.+4.*value(h*28.,53),2.); s-=.00020*neck*smoothstep(.60,.95,1.-abs(2.*value(z,54)-1.));
+        float bend=smoothstep(.16,.180,u)*smoothstep(.226,.204,u)*smoothstep(.035,.055,y); s-=.00022*bend*smoothstep(.62,.95,1.-abs(2.*told[5]-1.)); // fine creases where the toes bend
+        float neck=smoothstep(.095,.110,y)*smoothstep(.235,.17,y)*smoothstep(.055,.040,u); s-=.00020*neck*smoothstep(.60,.95,1.-abs(2.*told[6]-1.));
     }else if(cutter==16){ s-=.0004*groove(fract(y/.0062)*.0062-.0031,.0005)*step(h.z,.078)*step(y,.050);
     }else if(cutter==17){ float a=q.x/.0030,b=q.y; float s1=abs(sin(3.14159*(a+b*3.))),s2=abs(sin(3.14159*(a-b*3.))); s+=.00026*max(s1*step(.5,fract(a*.5+b)),s2); /* braided cord: strands over and under */
     }else if(cutter==10||cutter==11){
-        float r=q.x*6.2831853/.0135,m=1.3*sin(q.x*41.)+.9*sin(q.x*97.+1.); s+=.0011*exp(-q.y/.035)*(sin(r+m)+.4*sin(2.*r+m*1.7)); s+=.0030*(1.-abs(value(vec3(q.x*9.+1.5*value(vec3(q*5.,1.),31),q.y*1.6,float(cutter)),33)*2.-1.)-.55)*smoothstep(.02,.15,q.y); s+=.00022*smoothstep(.0245,.0235,e.y)+row(e.y-.0240,q.x,.0034);
+        float r=q.x*6.2831853/.0135,m=1.3*sin(q.x*41.)+.9*sin(q.x*97.+1.); s+=.0011*exp(-q.y/.035)*(sin(r+m)+.4*sin(2.*r+m*1.7)); s+=.0030*(1.-abs(told[4]*2.-1.)-.55)*smoothstep(.02,.15,q.y); s+=.00022*smoothstep(.0245,.0235,e.y)+row(e.y-.0240,q.x,.0034);
     }else if(cutter==12||cutter==13){ float d=min(e.x,e.y); s+=.00025*smoothstep(.0115,.0105,d)+row(d-.0110,e.x<e.y?q.y:q.x,.0032);
     }else if(cutter==22){ s+=.6*row(q.y-.0040,q.x,.0022); // the turned edge of the first layer
     }else if(cutter==15){ s+=.0010*sin(q.x*6.2831853/.0085+1.2*sin(q.y*40.))*smoothstep(.0,.05,q.y); 
@@ -2860,7 +2905,7 @@ void main(){
 #ifdef FULL
         if(near>.01&&nl>0.){ // the threads' own shadow
             vec3 lt=vec3(dot(L,T),dot(L,B),max(.12,dot(L,N))); float h0=textureGrad(weaves,vec3(q/size,M.x),wx,wy).r*deep; if(sews)h0=max(h0*(1.-.6*cover),t.r*TALL+deep*.55*cover); float s=0.; 
-            for(int j=1;j<=5;j++){ float f=float(j)/5.; f*=f; vec2 z=q+lt.xy/lt.z*(room-h0)*f; float h=textureGrad(weaves,vec3(z/size,M.x),wx,wy).r*deep; if(sews){vec4 u=sewn(z,ux,uy); h=max(h*(1.-.6*u.a),u.r*TALL+deep*.55*u.a);} s=max(s,(h-h0-(room-h0)*f)/(room*.22)); } r*=mix(1.,1.-.82*clamp(s,0.,1.),near); }
+            for(int j=1;j<=5+none;j++){ float f=float(j)/5.; f*=f; vec2 z=q+lt.xy/lt.z*(room-h0)*f; float h=textureGrad(weaves,vec3(z/size,M.x),wx,wy).r*deep; if(sews){vec4 u=sewn(z,ux,uy); h=max(h*(1.-.6*u.a),u.r*TALL+deep*.55*u.a);} s=max(s,(h-h0-(room-h0)*f)/(room*.22)); } r*=mix(1.,1.-.82*clamp(s,0.,1.),near); }
 #endif
         vec3 light=lampHue[i]*r; lit+=light*max(0.,nl+.06)/1.06*mix(1.,hollow,.5); if(nl<=0.)continue;
         vec3 H=normalize(L+V); float nh=max(0.,dot(n1,H)),vh=max(0.,dot(V,H)),F=pow5(1.-vh); hues=light*nl;
@@ -3358,7 +3403,7 @@ const MAKE = NOISE + `
 in vec2 uv; layout(location=0) out vec4 o; uniform int kind; uniform sampler2D motif;
 vec2 r2(ivec2 c,ivec2 n,int salt){c=((c%n)+n)%n; return rnd(ivec3(c,salt),salt).xy;}
 /** smooth noise that repeats: n cells across and down */
-float wave(vec2 p,ivec2 n,int salt){vec2 q=p*vec2(n); ivec2 i=ivec2(floor(q)); vec2 f=fract(q); f=f*f*(3.-2.*f); return mix(mix(r2(i,n,salt).x,r2(i+ivec2(1,0),n,salt).x,f.x),mix(r2(i+ivec2(0,1),n,salt).x,r2(i+ivec2(1,1),n,salt).x,f.x),f.y);}
+float wave(vec2 p,ivec2 n,int salt){vec2 q=p*vec2(n); ivec2 i=ivec2(floor(q)); vec2 f=fract(q); f=f*f*(3.-2.*f); float r=0.; for(int k=0;k<4+none;k++){ivec2 o=ivec2(k&1,k>>1); r+=r2(i+o,n,salt).x*(o.x==0?1.-f.x:f.x)*(o.y==0?1.-f.y:f.y);} return r;}
 float cloud(vec2 p,ivec2 n,int salt){float a=.5,s=0.,w=0.; for(int i=0;i<5+none;i++){s+=a*wave(p,n,salt+i); w+=a; a*=.55; n*=2;} return s/w;}
 float cell(vec2 p,ivec2 n,int salt,out float edge,out vec2 id){vec2 q=p*vec2(n); ivec2 i=ivec2(floor(q)); float a=9.,b=9.; for(int y=-1;y<2+none;y++)for(int x=-1;x<2+none;x++){ivec2 c=i+ivec2(x,y); vec2 r=r2(c,n,salt); float d=length(q-vec2(c)-.1-.8*r); if(d<a){b=a;a=d;id=r;}else b=min(b,d);} edge=b-a; return a;}
 float ridge(float x){return 1.-abs(2.*x-1.);}
@@ -3490,6 +3535,8 @@ const FACE = `
 in vec2 uv; layout(location=0) out vec4 o; uniform highp sampler2D places; uniform vec4 region; uniform int closed;
 vec4 at(int x,int y){int w=int(region.z),h=int(region.w); if(closed==1)x=((x%(w-1))+w-1)%(w-1); else x=clamp(x,0,w-1); y=clamp(y,0,h-1); return texelFetch(places,ivec2(region.xy)+ivec2(x,y),0);}
 void main(){ivec2 i=ivec2(gl_FragCoord.xy)-ivec2(region.xy); vec3 U=at(i.x+1,i.y).xyz-at(i.x-1,i.y).xyz,V=at(i.x,i.y+1).xyz-at(i.x,i.y-1).xyz; o=vec4(normalize(cross(V,U)),at(i.x,i.y).w);}`;
+/** The programs of the cloth, as [vertex, fragment], see skinPrograms in bake.js. */
+const clothPrograms = () => [[PIECE, clothFragment]];
 async function createGarments(gl, body, url, art) {
   const [raw, svg] = await settings.pause(Promise.all([unpack(url), text(art)])),
     size = new DataView(raw).getUint32(0, true), plan = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, size))), a = {};
@@ -3812,7 +3859,7 @@ async function createGarments(gl, body, url, art) {
   };
   return garments;
 }
-return { COSTUME, createGarments };
+return { COSTUME, clothPrograms, createGarments };
 })();
 // ---------------------------------------------------------------- character.js
 const character_ = (() => {
@@ -4174,8 +4221,9 @@ async function createView(canvas, body, biology, character, gameBase, options = 
     // a breath after every program that takes long to build, or the game would wait for all of them at once
     skinP = both(S.skinVertex, S.skinFragment), b1 = await settings.breath(), eyeP = both(E.eyeVertex, E.eyeFragment), b2 = await settings.breath(), smallP = both(E.smallVertex, E.smallFragment),
     skinM = program(gl, S.skinVertex, `in vec3 home; uniform vec3 cutA,cutB; uniform float cut; void main(){vec3 q=vec3(abs(home.x),home.yz); if(dot(q-cutA,cutB-cutA)/dot(cutB-cutA,cutB-cutA)<cut)discard;}`, MASK),
-    finish = both(SCREEN, S.finish), hair = await createHair(gl, base + "data/hair.gz"), brows = createBrows(gl, body), garments = await createGarments(gl, body, base + "data/apothecary.gz", base + "garments/filigree.svg"), mixed = await mixing(), bake = await createBake(gl, body, options.maps ?? 1, pictures_); // waits for every program
+    finish = both(SCREEN, S.finish), hair = await createHair(gl, base + "data/hair.gz"), brows = createBrows(gl, body), garments = await createGarments(gl, body, base + "data/apothecary.gz", base + "garments/filigree.svg"), mixed = await mixing(), bake = await createBake(gl, body, options.maps ?? 1, pictures_, character.now); // waits for every program
   await settings.easy(); await garments.start(!options.rig); await settings.breath();
+  if (!options.rig) bake.everybody(); // the lab can turn her into anybody
   // ---- buffers
   const vao = gl.createVertexArray(), buffers = {};
   gl.bindVertexArray(vao);
@@ -4231,14 +4279,15 @@ async function createView(canvas, body, biology, character, gameBase, options = 
     if (sets.has(key)) return sets.get(key);
     if (sets.size > (options.rig ? 0 : 5)) { for (const s of sets.values()) s.drop(); sets.clear(); }
     const formats = full ? [gl.RGBA16F, gl.RGBA16F, gl.RGBA16F, gl.RGBA16F] : [gl.RGBA16F], levels = 7, made = [];
-    const many = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, many);
-    formats.forEach((f, i) => { const r = gl.createRenderbuffer(); made.push(() => gl.deleteRenderbuffer(r)); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, f, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.RENDERBUFFER, r); });
+    const many = gl.createFramebuffer(); let first = null; gl.bindFramebuffer(gl.FRAMEBUFFER, many);
+    formats.forEach((f, i) => { const r = gl.createRenderbuffer(); first ||= r; made.push(() => gl.deleteRenderbuffer(r)); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, f, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.RENDERBUFFER, r); });
     const z = gl.createRenderbuffer(); made.push(() => gl.deleteRenderbuffer(z)); gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z);
     gl.drawBuffers(formats.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+    const one = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, one); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, first); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z);
     if (!settings.trust && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("the drawing buffer cannot be made");
     const flat = formats.map((f, i) => { const deep = full && i > 1, l = deep ? Math.min(levels, Math.floor(Math.log2(Math.max(w, h))) + 1) : 1, t = texture(gl, f, w, h, { levels: l, aniso: 0, min: deep ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST, mag: deep ? gl.LINEAR : gl.NEAREST }), b = target(gl, [t]); made.push(() => { gl.deleteTexture(t); gl.deleteFramebuffer(b); }); return { t, b, deep }; });
     const deepT = full && options.rig ? texture(gl, gl.DEPTH_COMPONENT24, w, h, { min: gl.NEAREST, mag: gl.NEAREST }) : null, deepF = deepT && target(gl, [], deepT); if (deepT) made.push(() => { gl.deleteTexture(deepT); gl.deleteFramebuffer(deepF); });
-    const from = formats.map((_, i) => gl.COLOR_ATTACHMENT0 + i), s = { w, h, many, flat, from, deepT, deepF, drop: () => { made.forEach((d) => d()); gl.deleteFramebuffer(many); } };
+    const from = formats.map((_, i) => gl.COLOR_ATTACHMENT0 + i), s = { w, h, many, one, flat, from, deepT, deepF, drop: () => { made.forEach((d) => d()); gl.deleteFramebuffer(many); gl.deleteFramebuffer(one); } };
     sets.set(key, s);
     return s;
   }
@@ -4448,11 +4497,11 @@ async function createView(canvas, body, biology, character, gameBase, options = 
     const back = o.furnace ? [1, 1, 1] : o.over ? [0, 0, 0] : light.state.back;
     if (o.forward); else if (o.full) { gl.clearBufferfv(gl.COLOR, 0, [...back, 1]); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 2, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 3, [0, 0, 0, 0]); } else gl.clearBufferfv(gl.COLOR, 0, [...back, 1]);
     if (!o.forward) gl.clearBufferfv(gl.DEPTH, 0, [1]);
-    if (o.model === "current") { const u = game.programs[mode]; gl.useProgram(u.program); lamps(u); game.draw(u, "whole", stand, light.state, false); }
+    if (o.model === "current") { if (o.full) gl.bindFramebuffer(gl.FRAMEBUFFER, s.one); const u = game.programs[mode]; gl.useProgram(u.program); lamps(u); game.draw(u, "whole", stand, light.state, false); }
     else {
-      gl.bindVertexArray(vao);
-      if (!o.hollow) { // hollow: the clothes with nobody in them
-      const u = skinP[mode]; gl.useProgram(u.program); lamps(u); bind(gl, u, "rig", rigT); bind(gl, u, "tile", bake.tile); bind(gl, u, "hide", bake.hide); bind(gl, u, "beneath", garments.beneath); bind(gl, u, "scatter", scatter);
+      // Skin comes first, except in the full picture: there it is the only thing that fills all four, so it is laid round what is there already.
+      const t = smallP[mode], skin = () => {
+      const u = skinP[mode]; gl.bindVertexArray(vao); gl.useProgram(u.program); lamps(u); bind(gl, u, "rig", rigT); bind(gl, u, "tile", bake.tile); bind(gl, u, "hide", bake.hide); bind(gl, u, "beneath", garments.beneath); bind(gl, u, "scatter", scatter);
       bind(gl, u, "skinColour", colourT, gl.TEXTURE_3D); bind(gl, u, "light", bake.pictures.light); bind(gl, u, "form", bake.pictures.form);
       gl.uniform1f(u.lift, 0); stump(u, o); if (u.micro) gl.uniform1f(u.micro, v.pores * 1.1); gl.uniform1f(u.fuzz, v.down); gl.uniform1f(u.hairy, o.hair === "none" ? 0 : 1); gl.uniform1f(u.pallor, air.pallor); gl.uniform1f(u.lipMoist, v.lipMoist); gl.uniform1f(u.cold, air.cold); gl.uniform1f(u.gloss, 0.35 + v.oiliness);
       gl.uniform3fv(u.hairColour, hairC); gl.uniform3fv(u.mudColour, o.mudColour || [0.27, 0.185, 0.12]); gl.uniform1f(u.browAmount, v.brows); gl.uniform1f(u.browPencil, v.makeup.brow); gl.uniform3fv(u.browColour, browC); bind(gl, u, "brows", brows.picture); { const k = v.makeup; gl.uniform3fv(u.cheekColour, k.cheekColour); gl.uniform3fv(u.lipColour, k.lipColour); gl.uniform4f(u.polish, ...k.nailColour, k.nails); gl.uniform3fv(u.shadowColour, k.shadowColour); gl.uniform4f(u.makeupA, k.cheek, k.lip, k.shadow, k.liner); gl.uniform3f(u.makeupB, k.lipShine, k.shimmer, k.powder); }
@@ -4462,24 +4511,33 @@ async function createView(canvas, body, biology, character, gameBase, options = 
       if (u.nailAt) { gl.uniform3fv(u.nailAt, toes.at); gl.uniform3fv(u.nailWay, toes.way); gl.uniform3fv(u.nailUp, toes.up); gl.uniform2fv(u.nailSize, toes.size); }
       gl.uniform3fv(u.foreA, elbow); gl.uniform3fv(u.foreB, hand); gl.uniform3fv(u.knee, [Math.abs(knee[0]), knee[1], knee[2]]);
       for (const g of covered(o) ? ["head", "arms"] : ["head", "arms", "body"]) { const mp = bake.maps[g]; for (const [n, t] of [["slopes", mp.slope], ["stateA", mp.a], ["stateB", mp.b], ["stateC", mp.c], ["paint", mp.paint]]) bind(gl, u, n, t); gl.uniform1f(u.part, bake.order.indexOf(g)); if (u.span) gl.uniform1f(u.span, mp.span); if (u.cut) gl.uniform1f(u.cut, cutOf(o)); mesh(g); }
-      if (!o.own) { // she does not see her own face and hair
-      const e = eyeP[mode], n = v.eyes, L = irisNumbers(n, "left"), R = irisNumbers(n, "right");
+      }, eyes = () => {
+      gl.bindVertexArray(vao); const e = eyeP[mode], n = v.eyes, L = irisNumbers(n, "left"), R = irisNumbers(n, "right");
       gl.useProgram(e.program); lamps(e); bind(gl, e, "rig", rigT); eyeUniforms(e); gl.uniformMatrix3fv(e.toEye, false, eyeW.to);
       gl.uniform1fv(e.pupil, eyeState.pupil.map((w) => w / 2)); gl.uniform1i(e.eyeSeed, v.seed); gl.uniform4fv(e.iris, [...L.iris, ...R.iris]); gl.uniform4fv(e.ring, [...L.ring, ...R.ring]);
       gl.uniform4fv(e.wedge, [2.2, 0.5, L.iris[0] > 0.3 ? 0.02 : 0.8, n.wedge > 0 ? 1 : 0, 0.6, 0.35, 0.8, 0]); gl.uniform4f(e.white_, n.bloodshot, n.yellowing, Math.max(0, 0.35 - v.age * 0.5), n.ageRing); gl.uniform4f(e.whitePigment, n.specks, n.wetness, n.contrast, n.tired);
       gl.uniform1fv(e.lidUp, lidUp); gl.uniform1fv(e.lidLow, lidLow); mesh("eyes");
-      const t = smallP[mode]; gl.useProgram(t.program); lamps(t); bind(gl, t, "rig", rigT); gl.uniform3fv(t.hairColour, hairC.map((c) => c * 0.7 * (1 - v.makeup.mascara) + 0.003 * v.makeup.mascara)); gl.uniform1f(t.density, Math.min(1, v.lashes * (1 + 0.3 * v.makeup.mascara))); gl.uniform1f(t.damp, n.wetness);
+      gl.useProgram(t.program); lamps(t); bind(gl, t, "rig", rigT); gl.uniform3fv(t.hairColour, hairC.map((c) => c * 0.7 * (1 - v.makeup.mascara) + 0.003 * v.makeup.mascara)); gl.uniform1f(t.density, Math.min(1, v.lashes * (1 + 0.3 * v.makeup.mascara))); gl.uniform1f(t.damp, n.wetness);
       { const c = biology.look({ melanin: v.melanin, blood: v.blood * 1.6, eu: v.eu, carotene: v.carotene }).rgb; gl.uniform3fv(t.corner, c.map((x) => Math.max(0.004, x))); } gl.uniform1i(t.kind, 3); gl.vertexAttribI4ui(3, headBone, 0, 0, 0); gl.vertexAttrib4f(4, 1, 0, 0, 0); gl.vertexAttrib2f(2, 0, 0.5); gl.bindVertexArray(flesh.vao); gl.drawElements(gl.TRIANGLES, flesh.count, gl.UNSIGNED_SHORT, 0); gl.bindVertexArray(vao);
       gl.uniform1i(t.kind, 1); mesh("dark"); gl.uniform1i(t.kind, 0); if (v.lashes > 0) mesh("lashes");
+      }, tears = () => {
+      if (o.full) { gl.bindVertexArray(vao); gl.useProgram(t.program); lamps(t); bind(gl, t, "rig", rigT); }
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.uniform1i(t.kind, 2); if (!o.blend) mesh("tears"); gl.disable(gl.BLEND); gl.depthMask(true); if (o.blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+      }, strands = () => {
+      // The fourth number of a hair says how much of the point it covers, and is not kept: what is there then is hers.
+      if (o.full) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ZERO, gl.ZERO, gl.ZERO); }
       if (v.brows > 0 && o.near) brows.draw(mode, headRows, { colour: browC, grey: v.grey * 0.7, wet, amount: v.brows }, lamps);
       if (o.hair === "new") { const h = v.hair, k = o.hairs ?? (o.full ? 15000 : 3600), t = 0.00078 * Math.sqrt(15000 / k) * h.thick; hair.draw(mode, headRows, { hair: h, colour: hairC, grey: v.grey, wet, small: false, count: k * h.density, thick: t, segments: o.segments || (o.full ? 20 : 11), fill: o.full ? 0.2 : 0.55 }, lamps); }
-      }
-      }
+      if (o.full) gl.disable(gl.BLEND);
+      }, into = (f) => o.full && gl.bindFramebuffer(gl.FRAMEBUFFER, f), nobody = o.hollow, face = !nobody && !o.own; // hollow: the clothes with nobody in them. own: she does not see her own face and hair
+      into(s?.one);
+      if (!nobody && !o.full) skin();
+      if (face) { eyes(); if (!o.full) tears(); strands(); }
       if (o.wear === "costume" || o.wear === "plain") garments.draw(mode, { only: o.wear === "plain" ? "Underwear" : null, level: o.level || 0, thin: o.thin, rig: rigT, soil: [wet, v.mud, v.soot, character.costume.dust], mudColour: o.mudColour }, lamps);
       const d = game.programs[mode]; if (d) { gl.useProgram(d.program); lamps(d); }
       if (o.wear === "dress") game.draw(d, "dress", stand, light.state, true);
       if (o.hair === "game") game.draw(d, "hair", stand, light.state, true);
+      if (!nobody && o.full) { into(s.many); skin(); into(s.one); if (face) tears(); }
     }
     gl.bindVertexArray(null); if (o.forward) return;
     // ---- one picture out of many samples
@@ -4612,7 +4670,10 @@ const { loadBody } = body_;
 const { loadBiology } = biology_;
 const { createCharacter, PEOPLE } = character_;
 const { createView } = view_;
-const { skinPictures } = bake_;
+const { skinPictures, skinPrograms } = bake_;
+const { clothPrograms } = garments_;
+const { skinVertex, skinFragment } = skin_;
+const { eyeVertex, eyeFragment, smallVertex, smallFragment } = eyes_;
 const { files } = files_;
 const { watch } = pipe_;
 const { engine } = cloth_;
@@ -4663,10 +4724,22 @@ void main(){ vec2 q=uv*2.-1.; vec3 p=mid+wide_*q.x+tall_*q.y; if(reaches(slot,p-
  *          lamplight the game's GLSL for what a lamp sees of the city: reaches(slot, v, bias) on "shades". Without it lamps shine through walls
  *          detail   "high", "medium", "low", or an object like those above
  *          lean     1 where there is little memory for pictures
+ *          soon     true where the complete programs will be wanted straight away: they are then built beside the others
  *          person   who, a name in PEOPLE
  */
 const UNIT = 13, OWN = 19; // the texture units she uses: 13 to 31. The game keeps 0 to 12.
-async function createHeroine(gl, { base = "character/", load, rig, airlight, lamplight, detail = "medium", lean = 0, person = "Sable", report }) {
+/** Starts the programs that take longest, before anything of her is loaded, so that they are built while it comes.
+ * The same gl, soon and person as for createHeroine, and it may be left out.
+ * touch(gl, program): what to do with the one that fills four pictures, see touch() in the renderer of the game.
+ */
+function begin(gl, { soon = false, person = "Sable", touch = null } = {}) {
+  const c = createCharacter(), old = { ...settings }; c.load({ ...PEOPLE[person] });
+  Object.assign(settings, { light: true, soon, early: true, later: [], edit });
+  for (const [v, f] of skinPrograms(c.now)) program(gl, v, f);
+  for (const [v, f] of [[skinVertex, skinFragment], [eyeVertex, eyeFragment], [smallVertex, smallFragment], ...clothPrograms()]) for (const d of soon ? ["#define FULL\n", ""] : [""]) { const u = program(gl, v, f, d); if (touch && d && f === skinFragment) touch(gl, u.program); }
+  for (const k of ["light", "soon", "early", "later", "edit"]) settings[k] = old[k];
+}
+async function createHeroine(gl, { base = "character/", load, rig, airlight, lamplight, detail = "medium", lean = 0, soon = false, person = "Sable", report }) {
   if (gl.isContextLost()) throw new Error("the picture is lost");
   if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("no float pictures");
   gl.getExtension("OES_texture_float_linear"); if (load) files.load = load;
@@ -4686,13 +4759,13 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
     let began = clock, share = 8;
     const breath = async () => { const t = performance.now(); await pause(new Promise((r) => requestAnimationFrame(() => r()))); began = performance.now(); share = Math.min(30, Math.max(8, (began - t) * 0.7)); };
     Object.assign(settings, { pause, breath, easy: async () => { if (performance.now() - began > share) await breath(); } }, how);
-    try { return await work(); } finally { pipe.back(kept); long.push(Math.round(performance.now() - clock)); report?.({ slices: long }); for (const k of ["light", "later", "edit", "pause", "breath", "easy"]) settings[k] = old[k]; }
+    try { return await work(); } finally { pipe.back(kept); long.push(Math.round(performance.now() - clock)); report?.({ slices: long }); for (const k of ["light", "soon", "later", "edit", "pause", "breath", "easy"]) settings[k] = old[k]; }
   }
   const extra = { mirrorAt: -99, dots: 1, floor: null, stock: 1, eyeLight: 0.38 }, blackout = texture(gl, gl.RGBA8, 1, 1);
   const dress = (u) => { if (u.mirrorAt) gl.uniform1f(u.mirrorAt, extra.mirrorAt); if (u.dots) gl.uniform1f(u.dots, extra.dots); if (u.stock) gl.uniform1f(u.stock, extra.stock); if (u.eyeLight) gl.uniform1f(u.eyeLight, extra.eyeLight); bind(gl, u, "floorSeen", extra.floor || blackout); };
   let floorP, overP, airP, cityP, view;
   Object.assign(settings, { unit: UNIT, trust: true, lean }); // whether a frame buffer is whole is never asked: the answer waits for all that the card still has to do
-  await aside({ light: true, later, edit }, async () => {
+  await aside({ light: true, soon, later, edit }, async () => {
     const pictures = await skinPictures(gl, body);
     floorP = program(gl, SCREEN, FLOOR); overP = program(gl, SCREEN, "in vec2 uv; layout(location=0) out vec4 o; uniform sampler2D seen; void main(){o=texture(seen,uv); if(o.a<=0.)discard;}"); airP = airlight ? program(gl, SCREEN, AIR(airlight)) : null; cityP = lamplight ? program(gl, SCREEN, CITY(lamplight)) : null;
     view = await createView(gl, body, biology, character, "", { rig, maps: D.maps, shade: D.shade, base, dress, pictures });
@@ -4891,7 +4964,7 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
   }
   return her;
 }
-return { DETAIL, createHeroine };
+return { DETAIL, begin, createHeroine };
 })();
 return game_;
 })();

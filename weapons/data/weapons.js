@@ -236,12 +236,12 @@ void main() {
 GLSL.full = `#version 300 es
 out vec2 vAt; void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vAt = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
 GLSL.fine = `#version 300 es
-precision highp float; in vec2 vAt; out vec4 o; uniform int uLayer;
+precision highp float; in vec2 vAt; out vec4 o; uniform int uLayer, none; // none: always 0. Loops up to 5 + none are not written out by the driver, so the program is built in a second and not in thirteen
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float n2(vec2 p, vec2 per) { vec2 i = floor(p), f = p - i; f = f * f * (3. - 2. * f); vec2 a = mod(i, per), b = mod(i + 1., per); return mix(mix(hash(a), hash(vec2(b.x, a.y)), f.x), mix(hash(vec2(a.x, b.y)), hash(b), f.x), f.y); }
-float fbm(vec2 p, vec2 per) { float s = 0., w = .5; for (int i = 0; i < 5; i++) { s += w * n2(p, per); p = p * 2. + 0.; per *= 2.; w *= .5; } return s; }
-float cells(vec2 p, vec2 per) { vec2 i = floor(p); float a = 9., b = 9.; for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { vec2 c = i + vec2(x, y), k = mod(c, per); float d = length(c + vec2(hash(k), hash(k + 57.)) * .85 - p); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return b - a; }
-float hair(vec2 p, float per, float seed) { float s = 0.; for (int k = 0; k < 3; k++) { float a = float(k) * 1. - 1.; vec2 q = vec2(p.x * per, p.y * per + p.x * per * a); vec2 i = floor(q * vec2(.25, 1.)); float r = hash(mod(i, vec2(per * .25, per)) + seed + float(k) * 13.); s = max(s, step(.93, r) * smoothstep(.5, .1, abs(fract(q.y) - .5)) * r); } return s; }
+float fbm(vec2 p, vec2 per) { float s = 0., w = .5; for (int i = 0; i < 5 + none; i++) { s += w * n2(p, per); p = p * 2. + 0.; per *= 2.; w *= .5; } return s; }
+float cells(vec2 p, vec2 per) { vec2 i = floor(p); float a = 9., b = 9.; for (int y = -1; y < 2 + none; y++) for (int x = -1; x < 2 + none; x++) { vec2 c = i + vec2(x, y), k = mod(c, per); float d = length(c + vec2(hash(k), hash(k + 57.)) * .85 - p); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return b - a; }
+float hair(vec2 p, float per, float seed) { float s = 0.; for (int k = 0; k < 3 + none; k++) { float a = float(k) * 1. - 1.; vec2 q = vec2(p.x * per, p.y * per + p.x * per * a); vec2 i = floor(q * vec2(.25, 1.)); float r = hash(mod(i, vec2(per * .25, per)) + seed + float(k) * 13.); s = max(s, step(.93, r) * smoothstep(.5, .1, abs(fract(q.y) - .5)) * r); } return s; }
 float height(vec2 p) {
   if (uLayer == 0) return .55 * fbm(p * 24., vec2(24)) + .35 * fbm(p * 96., vec2(96)) - .05 * hair(p, 64., 3.);
   if (uLayer == 1) return .65 * n2(p * vec2(3., 84.), vec2(3., 84.)) + .40 * n2(p * vec2(8., 200.), vec2(8., 200.)) + .10 * fbm(p * 40., vec2(40)) - .04 * hair(p, 48., 9.);
@@ -249,7 +249,7 @@ float height(vec2 p) {
   if (uLayer == 3) return .55 * fbm(p * 70., vec2(70)) + .55 * smoothstep(.0, .5, cells(p * 64., vec2(64))) * .5 + .2 * fbm(p * 12., vec2(12));
   return .75 * smoothstep(.02, .42, cells(p * 26. + .35 * n2(p * 13., vec2(13)), vec2(26))) + .22 * smoothstep(0., .5, cells(p * 74., vec2(74))) + .12 * fbm(p * 12., vec2(12));
 }
-void main() { float e = 1. / 512., k = uLayer == 4 ? .055 : uLayer == 3 ? .034 : .030; float h = height(vAt), x = height(vAt + vec2(e, 0)) - height(vAt - vec2(e, 0)), y = height(vAt + vec2(0, e)) - height(vAt - vec2(0, e));
+void main() { float e = 1. / 512., k = uLayer == 4 ? .055 : uLayer == 3 ? .034 : .030; float H[5]; for (int i = 0; i < 5 + none; i++) H[i] = height(vAt + vec2(i == 1 ? e : i == 2 ? -e : 0., i == 3 ? e : i == 4 ? -e : 0.)); float h = H[0], x = H[1] - H[2], y = H[3] - H[4];
   o = vec4(clamp(-vec2(x, y) * k / (2. * e) * .25, -1., 1.) * .5 + .5, h, uLayer == 4 ? .8 - .55 * h : .25 + .5 * h); }`;
 GLSL.relief = `#version 300 es
 precision highp float; in vec2 vAt; out vec4 o; uniform sampler2D uFrom_; uniform float uStep; // slope in mm per mm for one pixel
@@ -258,16 +258,24 @@ void main() { ivec2 i = ivec2(gl_FragCoord.xy), m = textureSize(uFrom_, 0) - 1;
   float x = (H(1, 0) - H(-1, 0)) * 2. + H(1, 1) - H(-1, 1) + H(1, -1) - H(-1, -1), y = (H(0, 1) - H(0, -1)) * 2. + H(1, 1) - H(1, -1) + H(-1, 1) - H(-1, -1);
   o = vec4(clamp(-vec2(x, y) * uStep / 8., -1., 1.) * .5 + .5, H(0, 0), 1.); }`;
 
+// Starts building a program. What is in it is asked for when it is first used: the answer waits until it is done, so give `built` some time before.
 function program(gl, vertex, fragment) {
-  const p = gl.createProgram();
+  const p = gl.createProgram(), shaders = [];
   for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
     const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + "\n" + text.split("\n").slice(0, 3).join("\n"));
-    gl.attachShader(p, s);
+    gl.attachShader(p, s); shaders.push(s);
   }
-  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  const at = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const u = gl.getActiveUniform(p, i); at[u.name.replace("[0]", "")] = gl.getUniformLocation(p, u.name); }
-  return { p, at };
+  gl.linkProgram(p); let places = null;
+  return { p, get at() {
+    if (places) return places;
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(shaders.map((s) => gl.getShaderInfoLog(s)).join("\n") + gl.getProgramInfoLog(p));
+    places = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const u = gl.getActiveUniform(p, i); places[u.name.replace("[0]", "")] = gl.getUniformLocation(p, u.name); }
+    return places;
+  } };
+}
+async function built(gl, ...programs) {
+  const quick = gl.getExtension("KHR_parallel_shader_compile");
+  if (quick) while (!gl.isContextLost() && programs.some(({ p }) => !gl.getProgramParameter(p, quick.COMPLETION_STATUS_KHR))) await new Promise((ok) => setTimeout(ok, 15));
 }
 
 // Planes of a file, each [from, bytes a corner, to], woven into one row a corner.
@@ -279,8 +287,10 @@ class Arms {
     const bytes = async (f) => new Uint8Array(await new Response((await fetch(from + f)).body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
     const image = async (f) => createImageBitmap(await (await fetch(from + f)).blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
     const files = ["gun", "ammo"].flatMap((s) => ["colour", "surface", "height"].map((k) => `skorpion-${s}-${k}.webp`));
-    const [gun, hands, ...pictures] = await Promise.all([bytes("skorpion.bin.gz"), bytes("hands.bin.gz"), ...files.map(image)]);
     a.metal = program(gl, GLSL.shape, metal(room)); a.cast = program(gl, GLSL.shape, GLSL.shadow); a.whole = program(gl, GLSL.outline, GLSL.shadow);
+    a.fineP = program(gl, GLSL.full, GLSL.fine); a.reliefP = program(gl, GLSL.full, GLSL.relief);
+    const [gun, hands, ...pictures] = await Promise.all([bytes("skorpion.bin.gz"), bytes("hands.bin.gz"), ...files.map(image)]);
+    await built(gl, a.metal, a.cast, a.whole, a.fineP, a.reliefP);
     a.fine = a.makeFine(); a.day = a.makeDay(); a.sheets = {};
     a.build(gun); a.buildHands(hands);
     ["gun", "ammo"].forEach((s, i) => { const [c, f, h] = pictures.slice(i * 3, i * 3 + 3), k = a.info.sheets[s], less = h.width / k.size; /* telephones get half the width */ k.size *= less; k.scale *= less; a.sheets[s] = { colour: a.picture(c), surface: a.picture(f), relief: a.relief(h, k.scale), scale: k.scale, size: k.size }; });
@@ -329,7 +339,7 @@ class Arms {
   }
 
   relief(image, scale) {
-    const gl = this.gl, from = this.picture(image), p = this.reliefP ??= program(gl, GLSL.full, GLSL.relief), t = gl.createTexture(), n = image.width, far = gl.getExtension("EXT_texture_filter_anisotropic");
+    const gl = this.gl, from = this.picture(image), p = this.reliefP, t = gl.createTexture(), n = image.width, far = gl.getExtension("EXT_texture_filter_anisotropic");
     gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, Math.log2(n) + 1, gl.RGBA8, n, n);
     this.paint(p, n, () => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0), () => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from); gl.uniform1i(p.at.uFrom_, 0); gl.uniform1f(p.at.uStep, 2 * this.info.deep * 1000 * scale); });
     gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); this.wrap(gl.TEXTURE_2D, gl.CLAMP_TO_EDGE); if (far) gl.texParameterf(gl.TEXTURE_2D, far.TEXTURE_MAX_ANISOTROPY_EXT, 8); gl.deleteTexture(from); return t;
@@ -341,9 +351,9 @@ class Arms {
   }
 
   makeFine() {
-    const gl = this.gl, p = program(gl, GLSL.full, GLSL.fine), t = gl.createTexture(), far = gl.getExtension("EXT_texture_filter_anisotropic"); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 10, gl.RGBA8, 512, 512, 5);
+    const gl = this.gl, p = this.fineP, t = gl.createTexture(), far = gl.getExtension("EXT_texture_filter_anisotropic"); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 10, gl.RGBA8, 512, 512, 5);
     for (let i = 0; i < 5; i++) this.paint(p, 512, () => gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 0, i), () => gl.uniform1i(p.at.uLayer, i));
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); this.wrap(gl.TEXTURE_2D_ARRAY, gl.REPEAT); if (far) gl.texParameterf(gl.TEXTURE_2D_ARRAY, far.TEXTURE_MAX_ANISOTROPY_EXT, 8); gl.deleteProgram(p.p); return t;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); this.wrap(gl.TEXTURE_2D_ARRAY, gl.REPEAT); if (far) gl.texParameterf(gl.TEXTURE_2D_ARRAY, far.TEXTURE_MAX_ANISOTROPY_EXT, 8); gl.deleteProgram(p.p); this.fineP = null; return t;
   }
 
   // view: { eye (matrix), from, lamps [[x,y,z,reach]], hues, cast, dark, mood, room, show, grain, heat, close, fold, soft }
@@ -775,8 +785,9 @@ class Smoke {
 class Carried {
   static async load(gl, from = "data/") {
     const c = new Carried(), json = async (f) => (await fetch(`${from}${f}.json`)).json(); c.gl = gl;
-    const [facts, poses, moves, arms] = await Promise.all([json("skorpion"), json("poses"), json("moves"), Arms.load(gl, from, { room: Carried.CUBE, set: (g, u) => { g.activeTexture(g.TEXTURE7); g.bindTexture(g.TEXTURE_CUBE_MAP, c.around); g.uniform1i(u.uAround, 7); } })]);
-    Object.assign(c, { facts, arms, gun: new Handling(facts, poses, moves), air: new Air(gl), smoke: new Smoke(Math.random), falling: new Falling(0), lamps: [], hues: [], told: [], held: M.one(), share: { right: 0, left: 0 }, sides: { right: {}, left: {} } });
+    const air = new Air(gl), [facts, poses, moves, arms] = await Promise.all([json("skorpion"), json("poses"), json("moves"), Arms.load(gl, from, { room: Carried.CUBE, set: (g, u) => { g.activeTexture(g.TEXTURE7); g.bindTexture(g.TEXTURE_CUBE_MAP, c.around); g.uniform1i(u.uAround, 7); } })]);
+    Object.assign(c, { facts, arms, gun: new Handling(facts, poses, moves), air, smoke: new Smoke(Math.random), falling: new Falling(0), lamps: [], hues: [], told: [], held: M.one(), share: { right: 0, left: 0 }, sides: { right: {}, left: {} } });
+    await built(gl, air.flashP, air.smokeP);
     c.gun.on((name, more) => c.hear(name, more)); return c;
   }
 

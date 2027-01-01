@@ -6,7 +6,10 @@ import { loadBody } from "./body.js";
 import { loadBiology } from "./biology.js";
 import { createCharacter, PEOPLE } from "./character.js";
 import { createView } from "./view.js";
-import { skinPictures } from "./bake.js";
+import { skinPictures, skinPrograms } from "./bake.js";
+import { clothPrograms } from "./garments.js";
+import { skinVertex, skinFragment } from "./skin.js";
+import { eyeVertex, eyeFragment, smallVertex, smallFragment } from "./eyes.js";
 import { files } from "./files.js";
 import { watch } from "./pipe.js";
 import { engine } from "./cloth.js";
@@ -57,10 +60,22 @@ void main(){ vec2 q=uv*2.-1.; vec3 p=mid+wide_*q.x+tall_*q.y; if(reaches(slot,p-
  *          lamplight the game's GLSL for what a lamp sees of the city: reaches(slot, v, bias) on "shades". Without it lamps shine through walls
  *          detail   "high", "medium", "low", or an object like those above
  *          lean     1 where there is little memory for pictures
+ *          soon     true where the complete programs will be wanted straight away: they are then built beside the others
  *          person   who, a name in PEOPLE
  */
 const UNIT = 13, OWN = 19; // the texture units she uses: 13 to 31. The game keeps 0 to 12.
-export async function createHeroine(gl, { base = "character/", load, rig, airlight, lamplight, detail = "medium", lean = 0, person = "Sable", report }) {
+/** Starts the programs that take longest, before anything of her is loaded, so that they are built while it comes.
+ * The same gl, soon and person as for createHeroine, and it may be left out.
+ * touch(gl, program): what to do with the one that fills four pictures, see touch() in the renderer of the game.
+ */
+export function begin(gl, { soon = false, person = "Sable", touch = null } = {}) {
+  const c = createCharacter(), old = { ...settings }; c.load({ ...PEOPLE[person] });
+  Object.assign(settings, { light: true, soon, early: true, later: [], edit });
+  for (const [v, f] of skinPrograms(c.now)) program(gl, v, f);
+  for (const [v, f] of [[skinVertex, skinFragment], [eyeVertex, eyeFragment], [smallVertex, smallFragment], ...clothPrograms()]) for (const d of soon ? ["#define FULL\n", ""] : [""]) { const u = program(gl, v, f, d); if (touch && d && f === skinFragment) touch(gl, u.program); }
+  for (const k of ["light", "soon", "early", "later", "edit"]) settings[k] = old[k];
+}
+export async function createHeroine(gl, { base = "character/", load, rig, airlight, lamplight, detail = "medium", lean = 0, soon = false, person = "Sable", report }) {
   if (gl.isContextLost()) throw new Error("the picture is lost");
   if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("no float pictures");
   gl.getExtension("OES_texture_float_linear"); if (load) files.load = load;
@@ -80,13 +95,13 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
     let began = clock, share = 8;
     const breath = async () => { const t = performance.now(); await pause(new Promise((r) => requestAnimationFrame(() => r()))); began = performance.now(); share = Math.min(30, Math.max(8, (began - t) * 0.7)); };
     Object.assign(settings, { pause, breath, easy: async () => { if (performance.now() - began > share) await breath(); } }, how);
-    try { return await work(); } finally { pipe.back(kept); long.push(Math.round(performance.now() - clock)); report?.({ slices: long }); for (const k of ["light", "later", "edit", "pause", "breath", "easy"]) settings[k] = old[k]; }
+    try { return await work(); } finally { pipe.back(kept); long.push(Math.round(performance.now() - clock)); report?.({ slices: long }); for (const k of ["light", "soon", "later", "edit", "pause", "breath", "easy"]) settings[k] = old[k]; }
   }
   const extra = { mirrorAt: -99, dots: 1, floor: null, stock: 1, eyeLight: 0.38 }, blackout = texture(gl, gl.RGBA8, 1, 1);
   const dress = (u) => { if (u.mirrorAt) gl.uniform1f(u.mirrorAt, extra.mirrorAt); if (u.dots) gl.uniform1f(u.dots, extra.dots); if (u.stock) gl.uniform1f(u.stock, extra.stock); if (u.eyeLight) gl.uniform1f(u.eyeLight, extra.eyeLight); bind(gl, u, "floorSeen", extra.floor || blackout); };
   let floorP, overP, airP, cityP, view;
   Object.assign(settings, { unit: UNIT, trust: true, lean }); // whether a frame buffer is whole is never asked: the answer waits for all that the card still has to do
-  await aside({ light: true, later, edit }, async () => {
+  await aside({ light: true, soon, later, edit }, async () => {
     const pictures = await skinPictures(gl, body);
     floorP = program(gl, SCREEN, FLOOR); overP = program(gl, SCREEN, "in vec2 uv; layout(location=0) out vec4 o; uniform sampler2D seen; void main(){o=texture(seen,uv); if(o.a<=0.)discard;}"); airP = airlight ? program(gl, SCREEN, AIR(airlight)) : null; cityP = lamplight ? program(gl, SCREEN, CITY(lamplight)) : null;
     view = await createView(gl, body, biology, character, "", { rig, maps: D.maps, shade: D.shade, base, dress, pictures });

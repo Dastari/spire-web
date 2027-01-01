@@ -28,15 +28,16 @@ const SCAR_ROWS = 16, SCAR_KINDS = 3; // pictures of each
 const scarMaker = `
 in vec2 uv;
 uniform float seed;
+uniform int none; // always 0: a loop up to 5+none is not written out five times, and the program is built in a third of the time
 out vec4 pixel;
 float h1(vec2 p){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 vec2 h2(vec2 p){return vec2(h1(p),h1(p+31.7));}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(h1(i),h1(i+vec2(1,0)),u.x),mix(h1(i+vec2(0,1)),h1(i+1.),u.x),u.y);}
-float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*vn(p);p=mat2(1.6,1.2,-1.2,1.6)*p+7.3;a*=.5;}return s;}
+float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<5+none;i++){s+=a*vn(p);p=mat2(1.6,1.2,-1.2,1.6)*p+7.3;a*=.5;}return s;}
 /** Broken ground: flat facets that meet in edges. x height, y how near an edge. */
 vec2 facets(vec2 p){
     vec2 i=floor(p),f=fract(p);float a=9.,b=9.;vec2 at=vec2(0),id=vec2(0);
-    for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){vec2 o=vec2(x,y),c=o+h2(i+o)*.9-f;float d=dot(c,c);if(d<a){b=a;a=d;at=c;id=i+o;}else b=min(b,d);}
+    for(int y=-1;y<2+none;y++)for(int x=-1;x<2+none;x++){vec2 o=vec2(x,y),c=o+h2(i+o)*.9-f;float d=dot(c,c);if(d<a){b=a;a=d;at=c;id=i+o;}else b=min(b,d);}
     return vec2(dot(at,h2(id+5.)-.5)*1.5+h1(id+9.)*.5-.25,sqrt(b)-sqrt(a));
 }
 /** Noise that runs round the middle without a seam. */
@@ -267,7 +268,7 @@ void repaint(vec2 d,float wetness,vec3 clean,float fibre,vec3 under,inout vec3 b
 /** The way the light comes, from the lamps that can be told apart and from the rest as it was baked. */
 vec2 leaning(vec3 p,vec3 N,vec3 T,vec3 B,float light,vec2 tilt){
     vec3 sum=vec3(0.);float known=0.;
-    for(int k=0;k<SLOTS;k++){
+    for(int k=0;k<SLOTS+none;k++){
         if(lampAt[k].w<=0.)continue;
         vec3 at=lampAt[k].xyz;
         float D=dot(lampHue[k],vec3(.25,.6,.15))*falls(p-at,N,lampAt[k].w)*(1.+KEY);
@@ -289,13 +290,20 @@ class Shaders {
   constructor(gl, together = false) { this.gl = gl; this.together = together; this.quick = gl.getExtension("KHR_parallel_shader_compile"); this.turn = Promise.resolve(); }
   make(...a) { if (this.together) return this.one(...a); const made = this.turn.then(() => this.one(...a)); this.turn = made.then(() => this.pause(50), () => {}); return made; }
   pause(ms) { return new Promise((ok) => setTimeout(ok, ms)); }
-  async one(vs, fs, defines = "") {
-    const gl = this.gl, p = gl.createProgram(), parts = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, text]) => {
+  /** Programs that were started before anything else was there: each waits here until `one` asks for it. */
+  static early = new Map();
+  static link(gl, vs, fs, defines) {
+    const p = gl.createProgram(), parts = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, text]) => {
       const s = gl.createShader(type);
       gl.shaderSource(s, "#version 300 es\nprecision highp float;\nprecision highp int;\n" + defines + text); gl.compileShader(s); gl.attachShader(p, s);
       return s;
     });
     gl.linkProgram(p);
+    return [p, parts];
+  }
+  async one(vs, fs, defines = "") {
+    const gl = this.gl, key = defines + vs + fs, started = Shaders.early.get(key), [p, parts] = started || Shaders.link(gl, vs, fs, defines);
+    Shaders.early.delete(key);
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
     for (let i = 0; i < 1000 && !gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED; i++) await this.pause(12);
     gl.deleteSync(fence);

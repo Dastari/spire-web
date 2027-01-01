@@ -210,7 +210,7 @@ float reachIn(int i,int k,vec3 s,float span,out float inside){
 #ifndef FULL
     w=vec2(1.,0.);
 #endif
-    for(int j=0;j<TAPS;j++){v+=texture(shades,vec4(s.xy+w*r*sqrt((float(j)+.5)/float(TAPS)),float(k),s.z)); w=vec2(w.x*-.7373689-w.y*.6754903,w.x*.6754903+w.y*-.7373689);}
+    for(int j=0;j<TAPS+none;j++){v+=texture(shades,vec4(s.xy+w*r*sqrt((float(j)+.5)/float(TAPS)),float(k),s.z)); w=vec2(w.x*-.7373689-w.y*.6754903,w.x*.6754903+w.y*-.7373689);}
 #ifdef FULL
     inside=max(0.,s.z-texture(depths_,vec3(s.xy,float(k))).r)*4.;
 #else
