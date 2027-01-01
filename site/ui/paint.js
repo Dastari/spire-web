@@ -216,7 +216,7 @@ function createPainter(gl) {
   let cells = new Map(),
     shelves = [],
     floor = 0,
-    fresh = [SIZE, 0], // rows drawn since the last upload
+    fresh = [], // shelves drawn on since the last upload
     full = false,
     round = 0; // counts how often the sheet was started over
   function bindSheet() {
@@ -233,7 +233,7 @@ function createPainter(gl) {
     floor = 0;
     ink.setTransform(1, 0, 0, 1, 0, 0);
     ink.clearRect(0, 0, SIZE, SIZE);
-    fresh = [0, SIZE];
+    fresh = [{ y: 0, h: SIZE, from: 0, to: SIZE }];
     full = false;
     round++;
   }
@@ -243,10 +243,15 @@ function createPainter(gl) {
     for (const s of shelves) if (s.h >= h && s.h <= h * 1.35 + 4 && s.x + w <= SIZE && (!best || s.h < best.h)) best = s;
     if (!best) {
       if (floor + h > SIZE) return null;
-      shelves.push((best = { x: 0, y: floor, h }));
+      shelves.push((best = { x: 0, y: floor, h, from: 0, to: 0 }));
       floor += h;
     }
+    if (best.to <= best.from) {
+      best.from = best.x;
+      fresh.push(best);
+    }
     best.x += w;
+    best.to = best.x;
     return [best.x - w, best.y];
   }
   /** Draw something once. `draw` gets the context with its corner at 0, 0. */
@@ -266,18 +271,20 @@ function createPainter(gl) {
     ink.clip();
     draw(ink);
     ink.restore();
-    fresh = [Math.min(fresh[0], y - 1), Math.max(fresh[1], y + h + 1)];
     c = { u0: x / SIZE, v0: y / SIZE, u1: (x + w) / SIZE, v1: (y + h) / SIZE, w, h, ...extra };
     cells.set(key, c);
     return c;
   }
+  /** Send what is new, and only that: a few letters are a small part of a shelf. */
   function upload() {
-    if (fresh[1] <= fresh[0]) return;
-    const y = Math.max(0, fresh[0]), h = Math.min(SIZE, fresh[1]) - y;
+    if (!fresh.length) return;
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, gl.RGBA, gl.UNSIGNED_BYTE, ink.getImageData(0, y, SIZE, h));
+    for (const s of fresh) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, s.from, s.y, gl.RGBA, gl.UNSIGNED_BYTE, ink.getImageData(s.from, s.y, s.to - s.from, s.h));
+      s.from = s.to = 0;
+    }
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    fresh = [SIZE, 0];
+    fresh = [];
   }
 
   // ------------------------------------------------------------- the list

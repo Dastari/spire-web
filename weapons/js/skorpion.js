@@ -20,12 +20,17 @@ out vec3 vPlace, vWay, vRest; out vec2 vPicture; flat out int vKind;
 vec3 way(vec2 e) { vec3 n = vec3(e, 1. - abs(e.x) - abs(e.y)); if (n.z < 0.) n.xy = (1. - abs(n.yx)) * vec2(n.x >= 0. ? 1. : -1., n.y >= 0. ? 1. : -1.); return normalize(n); }
 void main() {
   vec4 p = vec4(uBox.xyz + aPlace.xyz * uBox.w, 1.); vec3 n = way(aWay); vRest = p.xyz;
-  if (uSkin) { ivec4 b = ivec4(aBone + .5); mat4 m = uBones[b.x] * aWeight.x + uBones[b.y] * aWeight.y + uBones[b.z] * aWeight.z + uBones[b.w] * aWeight.w; m /= max(1e-4, dot(aWeight, vec4(1))); p = m * p; p /= p.w; n = mat3(m) * n; }
-  p = uModel * p; vPlace = p.xyz; vWay = mat3(uModel) * n; vPicture = aPicture; vKind = uSkin ? (gl_VertexID < uSleeve ? 16 : 17) : int(aKind + .5);
+  if (uSkin) { ivec4 b = ivec4(aBone * 255. + .5); mat4 m = uBones[b.x] * aWeight.x + uBones[b.y] * aWeight.y + uBones[b.z] * aWeight.z + uBones[b.w] * aWeight.w; m /= max(1e-4, dot(aWeight, vec4(1))); p = m * p; p /= p.w; n = mat3(m) * n; }
+  p = uModel * p; vPlace = p.xyz; vWay = mat3(uModel) * n; vPicture = aPicture; vKind = uSkin ? (gl_VertexID < uSleeve ? 16 : 17) : int(aKind * 255. + .5);
   gl_Position = uEye * p;
 }`,
   shadow: `#version 300 es
 precision mediump float; void main() {}`,
+  // Only the outline, with all nodes of a part at once.
+  outline: `#version 300 es
+layout(location=0) in vec4 aPlace; layout(location=6) in float aNode;
+uniform mat4 uEye, uNodes[12];
+void main() { gl_Position = uEye * (uNodes[int(aNode * 255. + .5)] * vec4(aPlace.xyz, 1.)); }`,
 
   // The room that shows in the metal: a lamp, a blind, the street.
   room: `
@@ -194,7 +199,7 @@ class Arms {
     const image = async (f) => createImageBitmap(await (await fetch(from + f)).blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
     const files = ["gun", "ammo"].flatMap((s) => ["colour", "surface", "height"].map((k) => `skorpion-${s}-${k}.webp`));
     const [gun, hands, ...pictures] = await Promise.all([bytes("skorpion.bin.gz"), bytes("hands.bin.gz"), ...files.map(image)]);
-    a.metal = program(gl, GLSL.shape, metal(room)); a.cast = program(gl, GLSL.shape, GLSL.shadow);
+    a.metal = program(gl, GLSL.shape, metal(room)); a.cast = program(gl, GLSL.shape, GLSL.shadow); a.whole = program(gl, GLSL.outline, GLSL.shadow);
     a.fine = a.makeFine(); a.day = a.makeDay(); a.sheets = {};
     a.build(gun); a.buildHands(hands);
     ["gun", "ammo"].forEach((s, i) => { const [c, f, h] = pictures.slice(i * 3, i * 3 + 3), k = a.info.sheets[s]; a.sheets[s] = { colour: a.picture(c), surface: a.picture(f), relief: a.relief(h, k.scale), scale: k.scale, size: k.size }; });
@@ -207,8 +212,10 @@ class Arms {
     const vao = this.vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     // 16 bytes a corner, each part on four: place (4 x int16), picture (2 x uint16), way and material (4 x int8)
     const set = (i, n, kind, norm, step, at) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, kind, norm, step, at); };
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, weave(b, start, v, [[0, 6, 0], [8 * v, 4, 8], [12 * v, 2, 12], [6 * v, 1, 14]], 16), gl.STATIC_DRAW);
-    set(0, 4, gl.SHORT, true, 16, 0); set(2, 2, gl.UNSIGNED_SHORT, true, 16, 8); set(3, 2, gl.BYTE, true, 16, 12); set(1, 1, gl.UNSIGNED_BYTE, false, 16, 14);
+    const corners = weave(b, start, v, [[0, 6, 0], [8 * v, 4, 8], [12 * v, 2, 12], [6 * v, 1, 14]], 16), nth = {}; // the last byte: which node of its part
+    for (const h of info.parts) { const key = h.part + h.lod, k = (nth[key] = (nth[key] ?? -1) + 1); for (let i = h.verts[0]; i < h.verts[0] + h.verts[1]; i++) corners[i * 16 + 15] = k; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW); set(6, 1, gl.UNSIGNED_BYTE, true, 16, 15);
+    set(0, 4, gl.SHORT, true, 16, 0); set(2, 2, gl.UNSIGNED_SHORT, true, 16, 8); set(3, 2, gl.BYTE, true, 16, 12); set(1, 1, gl.UNSIGNED_BYTE, true, 16, 14); // bytes as shares of 255: as whole floats some drivers have to turn them over for every call
     let at = 0; for (let i = 0; i < faces.length; i++) faces[i] = at = (at + d[i]) & 0xffff;
     this.parts = {};
     for (const h of info.parts) { for (let i = h.tris[0] * 3; i < (h.tris[0] + h.tris[1]) * 3; i++) faces[i] += h.verts[0]; ((this.parts[h.part] ??= [])[h.lod] ??= []).push(h); }
@@ -222,7 +229,7 @@ class Arms {
     this.handVao = gl.createVertexArray(); gl.bindVertexArray(this.handVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, weave(b, s, v, [[0, 6, 0], [6 * v, 2, 8], [8 * v, 4, 12], [12 * v, 4, 16], [16 * v, 4, 20]], 24), gl.STATIC_DRAW);
     const set = (i, n, kind, norm, step, at) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, kind, norm, step, at); };
-    set(0, 4, gl.SHORT, true, 24, 0); set(3, 2, gl.BYTE, true, 24, 8); set(4, 4, gl.UNSIGNED_BYTE, false, 24, 12); set(5, 4, gl.UNSIGNED_BYTE, true, 24, 16); set(2, 2, gl.UNSIGNED_SHORT, true, 24, 20);
+    set(0, 4, gl.SHORT, true, 24, 0); set(3, 2, gl.BYTE, true, 24, 8); set(4, 4, gl.UNSIGNED_BYTE, true, 24, 12); set(5, 4, gl.UNSIGNED_BYTE, true, 24, 16); set(2, 2, gl.UNSIGNED_SHORT, true, 24, 20);
     const f = new Uint16Array(b.slice(s + v * 20).buffer); info.first = f.findIndex((c, i) => i % 3 === 0 && Math.min(c, f[i + 1], f[i + 2]) >= info.sleeve) / 3;
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, f, gl.STATIC_DRAW); gl.bindVertexArray(null);
   }
@@ -280,6 +287,17 @@ class Arms {
     for (const h of this.parts[part][level]) {
       const m = one || places[h.node]; if (!m) continue; this.use(h.sheet); gl.uniformMatrix4fv(u.uModel, false, m); gl.uniform4f(u.uBox, h.mid[0], h.mid[1], h.mid[2], h.r);
       gl.drawElements(gl.TRIANGLES, h.tris[1] * 3, gl.UNSIGNED_INT, h.tris[0] * 12); this.count += h.tris[1];
+    }
+  }
+
+  // Everything in a list of [part, places] as an outline, through the matrix `cast`. The nodes of a
+  // part lie one after the other in the file, so each part is one call.
+  outline(cast, list, level) {
+    const gl = this.gl, u = this.whole.at, all = (this.nodes ??= new Float32Array(12 * 16)); gl.useProgram(this.whole.p); gl.uniformMatrix4fv(u.uEye, false, cast); gl.bindVertexArray(this.vao);
+    for (const [part, places] of list) {
+      const nodes = this.parts[part][level], one = Array.isArray(places) ? places : null; let tris = 0;
+      nodes.forEach((h, k) => { const m = one || places[h.node], [x, y, z] = h.mid; tris += h.tris[1]; for (let r = 0; r < 4; r++) { const o = k * 16 + r; if (!m) { all[o] = all[o + 4] = all[o + 8] = all[o + 12] = 0; continue; } all[o] = m[r] * h.r; all[o + 4] = m[r + 4] * h.r; all[o + 8] = m[r + 8] * h.r; all[o + 12] = m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]; } });
+      gl.uniformMatrix4fv(u.uNodes, false, all, 0, nodes.length * 16); gl.drawElements(gl.TRIANGLES, tris * 3, gl.UNSIGNED_INT, nodes[0].tris[0] * 12);
     }
   }
 

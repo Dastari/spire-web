@@ -260,6 +260,7 @@ uniform float metals[21];
 uniform vec4 motion;
 uniform float power;      // unsteady supply of the tubes being drawn
 uniform float polished;   // height of the floor with a mirror image, or -99
+uniform mat4 mirrored;    // the camera that image was taken for
 layout(location=0) out vec4 pixel;
 layout(location=1) out vec4 gAlbedo;
 layout(location=2) out vec4 gNormal;
@@ -536,7 +537,8 @@ void main(){
     vec3 color=shade(s,V,E,tilt);
 #ifndef LITE
     if(s.N.z>.93&&abs(vWorld.z-polished)<.045&&s.rough<.5){
-        vec2 uv=gl_FragCoord.xy*size.zw;
+        vec4 seat=mirrored*vec4(vWorld,1.);
+        vec2 uv=seat.xy/seat.w*.5+.5;
         vec2 bend=vec2(dot(s.n.xy,normalize(sideX.xy)),dot(s.n.xy,normalize(ahead.xy+1e-5)));
         float blur=s.rough*7.;
         vec3 image=textureLod(mirror,clamp(uv+bend*vec2(.09,.16),.002,.998),blur).rgb;
@@ -931,6 +933,7 @@ precision highp sampler2DArray;
 in vec3 p;
 flat in float still;
 uniform sampler2D ripples,image,bed,depths;
+uniform mat4 mirrored; // the camera the image was taken for
 uniform samplerCube around;
 uniform sampler2DArray maps;
 uniform vec3 outlets[4];
@@ -979,12 +982,14 @@ void main(){
     vec3 seen;
     if(still>0.)seen=textureLod(around,R,1.).rgb;
     else{
+        vec4 seat=mirrored*vec4(p,1.);
+        vec2 mine=seat.xy/seat.w*.5+.5;
         // Lamps smear towards the viewer on moving water.
         seen=vec3(0.);
         float total=0.;
         for(int i=-2;i<=2;i++){
             float w=1.-.16*abs(float(i));
-            vec2 at=uv+bend*vec2(.075,.2)*reach+vec2(0.,float(i)*.011*reach);
+            vec2 at=mine+bend*vec2(.075,.2)*reach+vec2(0.,float(i)*.011*reach);
             seen+=textureLod(image,clamp(at,.001,.999),1.+calm).rgb*w;total+=w;
         }
         seen/=total;

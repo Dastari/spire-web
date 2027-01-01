@@ -194,7 +194,7 @@ function createMenu({ settings, input, apply, game }) {
       slider("Film grain", "grain", 0, 2, 0.05, percent),
       pick("Field of view", "view", [[0.85, "Narrow"], [1, "Normal"], [1.15, "Wide"], [1.3, "Very wide"]]),
       heading("Frames"),
-      pick("Frame limit", "cap", [[0, "None"], [60, "60"], [30, "30"]]),
+      pick("Frame limit", "cap", [[0, "None"], [0.5, "Half"], [60, "60"], [30, "30"]]),
       document.fullscreenEnabled && toggle("Fullscreen", !!document.fullscreenElement, game.fullscreen),
       restore(["quality", "resolution", "fog", "shadows", "shafts", "reflections", "detail", "light", "noir", "bloom", "flare", "grain", "view", "cap"]),
     ],

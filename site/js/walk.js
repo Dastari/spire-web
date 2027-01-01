@@ -1199,9 +1199,9 @@ const SETTINGS = { 0: "Safe", 1: "Single", 20: "Automatic" };
 // Through her own eyes the dot is there as long as the gun is out.
 const gunState = () => (arms?.ready ? (arms.drawn || arms.filling ? [...arms.rounds, settings.physical, !overhead && !flying && (arms.aiming || ownEyes())].join() : "worn") : "");
 let gunShown = "";
-function gunHud(touch) {
-  if (!arms?.ready || riding || flying) return null;
-  const { drawn, filling } = arms, [rounds, size, setting, spare] = arms.rounds, { kind } = character.ammo, round = "rounded-full bg-black/30 text-shadow";
+function gunHud(touch, gun = arms) {
+  if (!gun?.ready || riding || flying) return null;
+  const { drawn, filling } = gun, [rounds, size, setting, spare] = gun.rounds, { kind } = character.ammo, round = "rounded-full bg-black/30 text-shadow";
   return [
     gunState().endsWith("true") && box("absolute inset-0 items-center justify-center", { key: "sight" }, box("size-[7] rounded-full bg-bone-4/90 border border-black/60")),
     (drawn || filling) && box("absolute right-6 flex items-center gap-5 text-shadow bottom-5 touch:bottom-[212]", { key: "rounds" },
@@ -1215,6 +1215,8 @@ function gunHud(touch) {
     touch && box(drawn ? "absolute right-6 bottom-[140]" : "absolute right-6 bottom-6", { key: "draw" }, box("size-control-lg items-center justify-center text-bone-4 on:bg-tone-solid/22 active:bg-tone-solid/26 " + round, { role: "button", label: drawn ? "Put away" : "Draw", skip: true, on: drawn, onPress: () => PRESSED.draw() }, kit.mark("pistol", 28))),
   ];
 }
+/** Every figure the gun can show, each where it will stand. Drawn for the first time a letter takes its time. */
+const gunLetters = () => Array.from({ length: 21 }, (_, i) => box("absolute inset-0", { key: "rehearsal" + i }, gunHud(false, { ready: true, drawn: true, rounds: [i, i % 2 ? 10 : 20, [0, 1, 20][i % 3], (i % 10) * 11 || 10] })));
 /** A way into the menu and, where there is something to board or ride, one
  * line about it. */
 function hud() {
@@ -1391,6 +1393,15 @@ function clockHands() {
     tick = Math.floor(s) + 1 - Math.exp(-(s % 1) * 11) * Math.cos((s % 1) * 34);
   return [((d.getHours() % 12) + m / 60) / 12, m / 60, (tick - 1) / 60];
 }
+// How long the display shows one picture, in milliseconds: the shortest time
+// between two calls that came several times within a second or so. Longer ones are
+// pictures that were late.
+const display = { ms: 33, sooner: 0, calls: 0 };
+function pulse(ms) {
+  if (++display.calls % 120 === 0) display.sooner = 0;
+  if (ms > 3 && ms < display.ms * 0.85 && ++display.sooner > 4) Object.assign(display, { ms, sooner: 0 });
+}
+addEventListener("resize", () => (display.ms = 33)); // perhaps another display
 createRenderer(canvas)
   .then(async (draw) => {
     drawing = draw;
@@ -1407,14 +1418,19 @@ createRenderer(canvas)
     let trod = [me.x, me.y];
     let last = performance.now(),
       counted = [last, 0],
+      called = last,
       ready = false, close = false, whole = false, quiet = 0, waited = 0, stood = "";
     function frame(now) {
       requestAnimationFrame(frame);
+      pulse(now - called);
+      called = now;
       show(now);
     }
     function show(now) {
-      const least = settings.cap ? 1000 / settings.cap : 0;
-      if (now - last < least - 3) return;
+      // 0.5: every second picture of the display. Work that takes a little longer than one
+      // of them then comes evenly, and not one picture early and the next one late.
+      const half = settings.cap === 0.5, least = half ? display.ms * 2 : settings.cap ? 1000 / settings.cap : 0;
+      if (now - last < least - (half ? display.ms / 2 : 3)) return;
       input.poll();
       captured.mind();
       const delta = clamp((now - last) / 1000, 0.001, 0.1) * settings.speed;
@@ -1483,6 +1499,8 @@ createRenderer(canvas)
     // She comes in behind the title too. Whoever has to wait too long for her starts with her stand-in.
     await Promise.race([draw.herself, new Promise((ok) => setTimeout(ok, 20000))]);
     for (let k = 0; k < 8; k++) {
+      front.behind = k ? null : gunLetters;
+      ui.update();
       show(last + 16);
       await draw.finished();
     }

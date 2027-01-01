@@ -152,7 +152,7 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
     gl.depthFunc(gl.LEQUAL);
   }
   // ---- state of the pipe: the game keeps its own
-  const safe = (f) => (...a) => { const s = pipe.keep(); try { return f(...a); } finally { pipe.back(s); } };
+  const slate = pipe.blank(), safe = (f) => (...a) => { pipe.keep(slate); try { return f(...a); } finally { pipe.back(slate); } }; // these calls never lie within each other
   let feet = [0, 0, 0], level = 0, near = true, far = 4;
   const wrist = Object.fromEntries([["left", "_l"], ["right", "_r"]].map(([side, t]) => [side, { j: rig.id["hand" + t], at: [0, 0, 0], turn: new Array(9).fill(0) }]));
   /** Where her hands are now, while the skeleton still has all that a step adds to it. */
@@ -202,7 +202,7 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
       dressing(); stepped = true;
       const calm = o.calm ?? 1; relax.amount = typeof calm === "number" ? { left: calm, right: calm } : calm; relax.held = typeof o.held === "number" ? { left: o.held, right: o.held } : o.held; relax.swing = 0.12 + 0.68 * (o.walk ?? 1); relax.out = worn.outfit ? 0.24 : 0.13;
       keepW.set(rig.world); keepB.set(rig.bones);
-      view.step({ dt, place: figure, rig, wear: "costume", level, stance: { relax }, eye: o.eye, nits: o.nits ?? 9, wind: o.wind, loose: o.loose, coarse: !near, settle: 14, dressed: change >= 0 });
+      view.step({ dt, place: figure, rig, wear: "costume", level, stance: { relax }, eye: o.eye, far: o.far, fine: !!D.full, nits: o.nits ?? 9, wind: o.wind, loose: o.loose, coarse: !near, settle: 14, dressed: change >= 0 });
       hold(figure.yaw); rig.world.set(keepW); rig.bones.set(keepB);
     },
     /** Her wrists after the last step, in the world: { left, right }, each { at: [x, y, z], turn: 9 numbers, row by row }.

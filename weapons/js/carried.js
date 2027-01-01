@@ -25,10 +25,10 @@ class Carried {
   step(dt, { eye, yaw, pitch = 0, floor = this.falling.floor, hip, carry }) {
     this.held = M.put(Carried.in(eye), Q.mul(Q.axis([0, 1, 0], yaw), Q.axis([0, 0, 1], pitch))); this.falling.floor = floor;
     const n = Math.max(1, Math.ceil(dt / 0.004)), lands = (name, more) => { for (const f of this.told) f(name, more, Carried.out(more.at)); };
-    let p, lit = 0; for (let i = 0; i < n; i++) { p = this.gun.step(dt / n); lit = Math.max(lit, p.flash); this.smoke.step(dt / n, this.at ? M.point(this.at, [0.003, 0.002, 0]) : [0, 0, 0], this.gun.drawn ? p.heat : 0); this.falling.step(dt / n, lands); }
+    let p, lit = 0; for (let i = 0; i < n; i++) { p = this.gun.step(dt / n, i === n - 1); lit = Math.max(lit, this.gun.flash); this.smoke.step(dt / n, this.at ? M.point(this.at, [0.003, 0.002, 0]) : [0, 0, 0], this.gun.drawn ? this.gun.heat : 0); this.falling.step(dt / n, lands); }
     const c = this.gun.clip, away = c?.c.holster ? curve(c.c.holster, c.t) : this.gun.drawn ? 0 : 1; this.pose = p; this.away = away; this.worn = !!hip;
     let m = M.mul(this.held, p.gun); if (carry && carry[1] > 0) m = M.mix(m, M.all(Carried.HOUSE, carry[0], M.back(p.hands.right.at)), carry[1]);
-    if (hip && away > 0) m = M.mix(m, M.mul(Carried.HOUSE, hip), away); this.at = m;
+    if (hip && away > 0) m = M.mix(m, M.mul(Carried.HOUSE, hip), away); this.at = m; this.lists = [];
     // Each hand is at the gun or at the magazine she fills. From the one to the other it goes in a moment, and what it leaves for her own pose it leaves where it was.
     const held = this.gun.drawn || p.clip, back = M.back(this.held), hand = (side) => {
       const s = this.sides[side], h = p.hands[side], fill = p.fill?.hands[side], who = fill?.on ? "fill" : held ? "gun" : null; this.share[side] += clamp((fill?.on ? 1 : held ? h.on : 0) - this.share[side], -dt / 0.22, dt / 0.16);
@@ -42,7 +42,7 @@ class Carried {
   // Where the muzzle is and which way it points.
   end() { return { muzzle: Carried.out(M.at(this.at)), way: Carried.out(V.unit(M.way(this.at, [1, 0, 0]))) }; }
   // Her right wrist as it came out in the end, a matrix in the world. The gun lies in that hand, not beside it.
-  settle(wrist, on = 1) { if (on > 0) this.at = M.mix(this.at, M.all(Carried.HOUSE, wrist, M.back(this.pose.hands.right.at)), on); return this.end(); }
+  settle(wrist, on = 1) { if (on > 0) this.at = M.mix(this.at, M.all(Carried.HOUSE, wrist, M.back(this.pose.hands.right.at)), on); this.lists = []; return this.end(); }
 
   // lamps, hues: four numbers each, as the game keeps them for her. around: the cube of what is about her.
   // The game leaves out the 1/π of a matt surface and this shader does not, hence the π here and above.
@@ -52,8 +52,10 @@ class Carried {
     if (this.flash) { const i = Math.max(0, this.lamps.findIndex((l) => l[3] <= 0)), j = this.lamps.some((l) => l[3] <= 0) ? i : 4; this.lamps[j] = [...this.flash.at, this.flash.reach]; this.hues[j] = this.flash.hue; }
   }
 
-  // everything there is, as [part, places, level]
-  list(level) {
+  // everything there is, as [part, places, level]. Worked out once a picture for every level that is asked for.
+  lists = [];
+  list(level) { return (this.lists[level] ??= this.gather(level)); }
+  gather(level) {
     const p = this.pose, m = this.at, g = this.gun, out = [], magazine = (at, size, rounds, lift = 0) => { const s = g.stack(rounds, level ? 1 : 4, lift); out.push(["mag" + size, { mag: at, follower: M.mul(at, s.follower) }, level]); if (level < 2) for (const r of s.rounds) out.push(["round", M.mul(at, r), level]); };
     if (g.drawn || p.clip || this.worn) { const at = {}; for (const [n, x] of Object.entries(p.nodes)) at[n] = M.mul(m, x); out.push(["gun", at, level]); if (p.mag) magazine(M.mul(m, p.mag), g.size, p.rounds, p.lift); if (p.live) out.push([p.live.kind, M.mul(m, p.live.at), level]); }
     const f = p.fill; if (f?.held) magazine(M.mul(this.held, f.mag), f.size, f.rounds, f.lift); if (f?.live) out.push(["round", M.mul(this.held, f.live), level]);
@@ -61,7 +63,7 @@ class Carried {
   }
 
   // Into the depth buffer that is bound, through a matrix of the game's.
-  mask(matrix) { const gl = this.gl; gl.disable(gl.CULL_FACE); this.arms.begin({ cast: M.mul(matrix, Carried.STREET) }, true); for (const [p, at] of this.list(2)) this.arms.draw(p, at, 2); gl.bindVertexArray(null); }
+  mask(matrix) { const gl = this.gl; gl.disable(gl.CULL_FACE); this.arms.outline(M.mul(matrix, Carried.STREET), this.list(2), 2); gl.bindVertexArray(null); }
 
   // The game's View block, turned to y up.
   view(b) {

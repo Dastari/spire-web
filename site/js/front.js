@@ -10,6 +10,7 @@ const front = (() => {
     there: false, // the city can be seen
     dark: false, // between two floors
     views: [], // { name, view }, lowest first. A view returns a box or nothing
+    behind: null, // what to draw once under the title, so that its letters are there when they are needed
   };
   let gl = null,
     alone = false; // no city yet, so the glass keeps its own time
@@ -27,6 +28,7 @@ const front = (() => {
         if (b) b.p.key ??= name;
         return b;
       }),
+      !front.there && front.behind?.(),
       !front.there && title());
 
   function tick(now) {

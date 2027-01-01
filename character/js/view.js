@@ -237,8 +237,11 @@ export async function createView(canvas, body, biology, character, gameBase, opt
       // world to eye: rows are the eye's axes in the world
       const w = [g.x, g.y, g.z].map((a) => [0, 1, 2].map((r) => H[r * 3] * a[0] + H[r * 3 + 1] * a[1] + H[r * 3 + 2] * a[2]));
       eyeW.to.set([w[0][0], w[1][0], w[2][0], w[0][1], w[1][1], w[2][1], w[0][2], w[1][2], w[2][2]], e * 9); });
-    if (body.lids(eyeState.closed, eyeState.squint)) moved = true;
-    if (moved) { gl.bindBuffer(gl.ARRAY_BUFFER, buffers.position); gl.bufferSubData(gl.ARRAY_BUFFER, 0, body.position); gl.bindBuffer(gl.ARRAY_BUFFER, buffers.normal); gl.bufferSubData(gl.ARRAY_BUFFER, 0, body.normal); lidLines(); placeFlesh(); }
+    // Her lids tremble a little in every picture. A step of theirs is worth the work when it shows: up close
+    // always, further off when it is a tenth of a point of the picture, and not while she looks away.
+    const off = you ? Math.hypot(...sub(you, mid)) : 0, away = options.rig && you && (off < 0.3 || dot(sub(you, mid), frame.front) < -0.3 * off),
+      fine = o.fine || !options.rig || (o.far ?? off) < 1.5 ? 1000 : Math.max(8, 120 / (o.far ?? off)), blink = (moved || !away) && body.lids(eyeState.closed, eyeState.squint, fine);
+    if (moved || blink) { for (const k of ["position", "normal"]) { gl.bindBuffer(gl.ARRAY_BUFFER, buffers[k]); for (const [from, many] of moved ? [[0, body.count]] : body.lidRuns) gl.bufferSubData(gl.ARRAY_BUFFER, from * 12, body[k], from * 3, many * 3); } lidLines(); placeFlesh(); }
     const hips = body.frame("hips").at;
     if (o.wear === "costume" || o.wear === "plain") garments.step(o.dt, { coarse: o.coarse, idle: o.wear === "plain", level: o.level || 0, look: character.costume, bones: own, limbs: limbs(o.stance), middle: hips, wind: o.wind && ride.toHer([o.wind[0], o.wind[1], 0]), touch: o.touch && { ...o.touch, from: ride.toHer(seen(o.touch.from, o)), way: ride.toHer(o.touch.way), push: ride.toHer(o.touch.push) }, ride, loose: o.loose, settle: o.settle });
     const hw = ride.toWorld(hips); light.aim([hw[0], hw[1], hw[2] - 0.05], add(mid, frame.front, -0.045), !!o.coarse);

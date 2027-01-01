@@ -49,6 +49,15 @@ export async function loadBody(url) {
   for (const t of lidTris) for (let k = 0; k < 3; k++) nearLid[index[t + k]] = 1;
   const lidSkin = [];
   for (let i = 0; i < skins; i++) if (nearLid[i]) lidSkin.push(i);
+  // All that a blink changes, as runs of vertices: only these go to the graphics card again.
+  const lidRuns = [];
+  for (let i = 0; i < n; i++) {
+    if (!inLid[i] && !(i < skins && nearLid[i])) continue;
+    const run = lidRuns[lidRuns.length - 1];
+    // A short gap is cheaper sent along than left out.
+    if (run && i - run[0] - run[1] < 200) run[1] = i - run[0] + 1;
+    else lidRuns.push([i, 1]);
+  }
 
   const sum = new Float32Array(seen.size * 3);
   /** Area-weighted normals of `p`, over all skin or over some triangles. */
@@ -137,11 +146,18 @@ export async function loadBody(url) {
     last = "";
   }
   let last = "";
+  const openLid = new Float32Array(lidSkin.length * 3); // the normals of the open lid, as far as its own triangles make them
   /** Eyelids. closed: how far each eye is shut, 0 to 1. squint likewise.
-   * Returns whether anything moved. */
-  function lids(closed, squint) {
-    const key = [...closed, ...squint].map((v) => v.toFixed(3)).join();
+   * fine: how many steps there are from open to shut. Returns whether anything moved. */
+  function lids(closed, squint, fine = 1000) {
+    const step = (v) => Math.round(v * fine) / fine;
+    closed = [step(closed[0]), step(closed[1])]; squint = [step(squint[0]), step(squint[1])];
+    const key = closed.join() + "," + squint.join();
     if (key === last) return false;
+    if (!last) {
+      smooth(shaped, lidTris);
+      lidSkin.forEach((i, k) => { unit(sum, weld[i] * 3, tmp); openLid.set(tmp, k * 3); });
+    }
     last = key;
     const N = n * 3;
     for (const i of moving) {
@@ -151,14 +167,11 @@ export async function loadBody(url) {
     smooth(position, lidTris);
     // Only part of the ring round a border vertex is summed, so compare with
     // the same part of the open lid.
-    const now = sum.slice();
-    smooth(shaped, lidTris);
-    const p = [0, 0, 0], q = [0, 0, 0];
-    for (const i of lidSkin) {
-      unit(now, weld[i] * 3, p);
-      unit(sum, weld[i] * 3, q);
-      const o = [0, 1, 2].map((k) => shapedNormal[i * 3 + k] + p[k] - q[k]);
-      normal.set(norm(o), i * 3);
+    for (let k = 0; k < lidSkin.length; k++) {
+      const i = lidSkin[k] * 3, o = k * 3;
+      unit(sum, weld[lidSkin[k]] * 3, tmp);
+      const x = shapedNormal[i] + tmp[0] - openLid[o], y = shapedNormal[i + 1] + tmp[1] - openLid[o + 1], z = shapedNormal[i + 2] + tmp[2] - openLid[o + 2], l = 1 / (Math.hypot(x, y, z) || 1);
+      normal[i] = x * l; normal[i + 1] = y * l; normal[i + 2] = z * l;
     }
     return true;
   }
@@ -244,6 +257,6 @@ export async function loadBody(url) {
     position, normal, shaped, eyes, shape, state: body_, reach, lids, pose, bones, shift, joint: (s) => joint(id[s]),
     /** Where a joint is and how it is turned after the last pose(). */
     frame: (s) => ({ at: at[id[s]], turn: R[id[s]], rest: joint(id[s]) }),
-    lid, openings,
+    lid, lidRuns, openings,
   };
 }

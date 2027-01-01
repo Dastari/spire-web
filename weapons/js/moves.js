@@ -102,7 +102,8 @@ class Handling {
   }
 
   // ---- time
-  step(dt) {
+  // Without `look` only time goes by: for all but the last of several short steps.
+  step(dt, look = true) {
     let left = Math.min(dt, 0.25); this.t += left; const s = this.moves.springs, c = this.clip;
     if (c) {
       const a = c.t; c.t += left; for (const [t, name] of c.c.events) if (t > a - 1e-9 && t <= c.t || (t === 0 && a === 0)) if (!(t <= c.told && c.told > 0)) { this.happen(name); c.told = t; }
@@ -121,7 +122,8 @@ class Handling {
     this.running.to = [clamp(this.pace, 0, 2)]; this.running.step(left, 1.6, 1);
     const p = this.running.x[0], beat = p < 1 ? this.moves.walk.beat : this.moves.walk.beat + (this.moves.run.beat - this.moves.walk.beat) * (p - 1); this.phase = this.stride ?? this.phase + left * beat * (p > 0.02 ? 1 : 0);
     this.flash = Math.max(0, this.flash - left / 0.030); this.heat = Math.max(0, this.heat - left * 0.035);
-    return this.look();
+    if (this.clip?.c.stock) this.stock = curve(this.clip.c.stock, this.clip.t);
+    return look ? this.look() : null;
   }
 
   // One shot: bolt back, held a moment by the rate reducer, forward again.

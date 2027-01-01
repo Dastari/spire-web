@@ -106,12 +106,17 @@ out vec3 vPlace, vWay, vRest; out vec2 vPicture; flat out int vKind;
 vec3 way(vec2 e) { vec3 n = vec3(e, 1. - abs(e.x) - abs(e.y)); if (n.z < 0.) n.xy = (1. - abs(n.yx)) * vec2(n.x >= 0. ? 1. : -1., n.y >= 0. ? 1. : -1.); return normalize(n); }
 void main() {
   vec4 p = vec4(uBox.xyz + aPlace.xyz * uBox.w, 1.); vec3 n = way(aWay); vRest = p.xyz;
-  if (uSkin) { ivec4 b = ivec4(aBone + .5); mat4 m = uBones[b.x] * aWeight.x + uBones[b.y] * aWeight.y + uBones[b.z] * aWeight.z + uBones[b.w] * aWeight.w; m /= max(1e-4, dot(aWeight, vec4(1))); p = m * p; p /= p.w; n = mat3(m) * n; }
-  p = uModel * p; vPlace = p.xyz; vWay = mat3(uModel) * n; vPicture = aPicture; vKind = uSkin ? (gl_VertexID < uSleeve ? 16 : 17) : int(aKind + .5);
+  if (uSkin) { ivec4 b = ivec4(aBone * 255. + .5); mat4 m = uBones[b.x] * aWeight.x + uBones[b.y] * aWeight.y + uBones[b.z] * aWeight.z + uBones[b.w] * aWeight.w; m /= max(1e-4, dot(aWeight, vec4(1))); p = m * p; p /= p.w; n = mat3(m) * n; }
+  p = uModel * p; vPlace = p.xyz; vWay = mat3(uModel) * n; vPicture = aPicture; vKind = uSkin ? (gl_VertexID < uSleeve ? 16 : 17) : int(aKind * 255. + .5);
   gl_Position = uEye * p;
 }`,
   shadow: `#version 300 es
 precision mediump float; void main() {}`,
+  // Only the outline, with all nodes of a part at once.
+  outline: `#version 300 es
+layout(location=0) in vec4 aPlace; layout(location=6) in float aNode;
+uniform mat4 uEye, uNodes[12];
+void main() { gl_Position = uEye * (uNodes[int(aNode * 255. + .5)] * vec4(aPlace.xyz, 1.)); }`,
 
   // The room that shows in the metal: a lamp, a blind, the street.
   room: `
@@ -280,7 +285,7 @@ class Arms {
     const image = async (f) => createImageBitmap(await (await fetch(from + f)).blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
     const files = ["gun", "ammo"].flatMap((s) => ["colour", "surface", "height"].map((k) => `skorpion-${s}-${k}.webp`));
     const [gun, hands, ...pictures] = await Promise.all([bytes("skorpion.bin.gz"), bytes("hands.bin.gz"), ...files.map(image)]);
-    a.metal = program(gl, GLSL.shape, metal(room)); a.cast = program(gl, GLSL.shape, GLSL.shadow);
+    a.metal = program(gl, GLSL.shape, metal(room)); a.cast = program(gl, GLSL.shape, GLSL.shadow); a.whole = program(gl, GLSL.outline, GLSL.shadow);
     a.fine = a.makeFine(); a.day = a.makeDay(); a.sheets = {};
     a.build(gun); a.buildHands(hands);
     ["gun", "ammo"].forEach((s, i) => { const [c, f, h] = pictures.slice(i * 3, i * 3 + 3), k = a.info.sheets[s]; a.sheets[s] = { colour: a.picture(c), surface: a.picture(f), relief: a.relief(h, k.scale), scale: k.scale, size: k.size }; });
@@ -293,8 +298,10 @@ class Arms {
     const vao = this.vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     // 16 bytes a corner, each part on four: place (4 x int16), picture (2 x uint16), way and material (4 x int8)
     const set = (i, n, kind, norm, step, at) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, kind, norm, step, at); };
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, weave(b, start, v, [[0, 6, 0], [8 * v, 4, 8], [12 * v, 2, 12], [6 * v, 1, 14]], 16), gl.STATIC_DRAW);
-    set(0, 4, gl.SHORT, true, 16, 0); set(2, 2, gl.UNSIGNED_SHORT, true, 16, 8); set(3, 2, gl.BYTE, true, 16, 12); set(1, 1, gl.UNSIGNED_BYTE, false, 16, 14);
+    const corners = weave(b, start, v, [[0, 6, 0], [8 * v, 4, 8], [12 * v, 2, 12], [6 * v, 1, 14]], 16), nth = {}; // the last byte: which node of its part
+    for (const h of info.parts) { const key = h.part + h.lod, k = (nth[key] = (nth[key] ?? -1) + 1); for (let i = h.verts[0]; i < h.verts[0] + h.verts[1]; i++) corners[i * 16 + 15] = k; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW); set(6, 1, gl.UNSIGNED_BYTE, true, 16, 15);
+    set(0, 4, gl.SHORT, true, 16, 0); set(2, 2, gl.UNSIGNED_SHORT, true, 16, 8); set(3, 2, gl.BYTE, true, 16, 12); set(1, 1, gl.UNSIGNED_BYTE, true, 16, 14); // bytes as shares of 255: as whole floats some drivers have to turn them over for every call
     let at = 0; for (let i = 0; i < faces.length; i++) faces[i] = at = (at + d[i]) & 0xffff;
     this.parts = {};
     for (const h of info.parts) { for (let i = h.tris[0] * 3; i < (h.tris[0] + h.tris[1]) * 3; i++) faces[i] += h.verts[0]; ((this.parts[h.part] ??= [])[h.lod] ??= []).push(h); }
@@ -308,7 +315,7 @@ class Arms {
     this.handVao = gl.createVertexArray(); gl.bindVertexArray(this.handVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, weave(b, s, v, [[0, 6, 0], [6 * v, 2, 8], [8 * v, 4, 12], [12 * v, 4, 16], [16 * v, 4, 20]], 24), gl.STATIC_DRAW);
     const set = (i, n, kind, norm, step, at) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, kind, norm, step, at); };
-    set(0, 4, gl.SHORT, true, 24, 0); set(3, 2, gl.BYTE, true, 24, 8); set(4, 4, gl.UNSIGNED_BYTE, false, 24, 12); set(5, 4, gl.UNSIGNED_BYTE, true, 24, 16); set(2, 2, gl.UNSIGNED_SHORT, true, 24, 20);
+    set(0, 4, gl.SHORT, true, 24, 0); set(3, 2, gl.BYTE, true, 24, 8); set(4, 4, gl.UNSIGNED_BYTE, true, 24, 12); set(5, 4, gl.UNSIGNED_BYTE, true, 24, 16); set(2, 2, gl.UNSIGNED_SHORT, true, 24, 20);
     const f = new Uint16Array(b.slice(s + v * 20).buffer); info.first = f.findIndex((c, i) => i % 3 === 0 && Math.min(c, f[i + 1], f[i + 2]) >= info.sleeve) / 3;
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, f, gl.STATIC_DRAW); gl.bindVertexArray(null);
   }
@@ -366,6 +373,17 @@ class Arms {
     for (const h of this.parts[part][level]) {
       const m = one || places[h.node]; if (!m) continue; this.use(h.sheet); gl.uniformMatrix4fv(u.uModel, false, m); gl.uniform4f(u.uBox, h.mid[0], h.mid[1], h.mid[2], h.r);
       gl.drawElements(gl.TRIANGLES, h.tris[1] * 3, gl.UNSIGNED_INT, h.tris[0] * 12); this.count += h.tris[1];
+    }
+  }
+
+  // Everything in a list of [part, places] as an outline, through the matrix `cast`. The nodes of a
+  // part lie one after the other in the file, so each part is one call.
+  outline(cast, list, level) {
+    const gl = this.gl, u = this.whole.at, all = (this.nodes ??= new Float32Array(12 * 16)); gl.useProgram(this.whole.p); gl.uniformMatrix4fv(u.uEye, false, cast); gl.bindVertexArray(this.vao);
+    for (const [part, places] of list) {
+      const nodes = this.parts[part][level], one = Array.isArray(places) ? places : null; let tris = 0;
+      nodes.forEach((h, k) => { const m = one || places[h.node], [x, y, z] = h.mid; tris += h.tris[1]; for (let r = 0; r < 4; r++) { const o = k * 16 + r; if (!m) { all[o] = all[o + 4] = all[o + 8] = all[o + 12] = 0; continue; } all[o] = m[r] * h.r; all[o + 4] = m[r + 4] * h.r; all[o + 8] = m[r + 8] * h.r; all[o + 12] = m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]; } });
+      gl.uniformMatrix4fv(u.uNodes, false, all, 0, nodes.length * 16); gl.drawElements(gl.TRIANGLES, tris * 3, gl.UNSIGNED_INT, nodes[0].tris[0] * 12);
     }
   }
 
@@ -491,7 +509,8 @@ class Handling {
   }
 
   // ---- time
-  step(dt) {
+  // Without `look` only time goes by: for all but the last of several short steps.
+  step(dt, look = true) {
     let left = Math.min(dt, 0.25); this.t += left; const s = this.moves.springs, c = this.clip;
     if (c) {
       const a = c.t; c.t += left; for (const [t, name] of c.c.events) if (t > a - 1e-9 && t <= c.t || (t === 0 && a === 0)) if (!(t <= c.told && c.told > 0)) { this.happen(name); c.told = t; }
@@ -510,7 +529,8 @@ class Handling {
     this.running.to = [clamp(this.pace, 0, 2)]; this.running.step(left, 1.6, 1);
     const p = this.running.x[0], beat = p < 1 ? this.moves.walk.beat : this.moves.walk.beat + (this.moves.run.beat - this.moves.walk.beat) * (p - 1); this.phase = this.stride ?? this.phase + left * beat * (p > 0.02 ? 1 : 0);
     this.flash = Math.max(0, this.flash - left / 0.030); this.heat = Math.max(0, this.heat - left * 0.035);
-    return this.look();
+    if (this.clip?.c.stock) this.stock = curve(this.clip.c.stock, this.clip.t);
+    return look ? this.look() : null;
   }
 
   // One shot: bolt back, held a moment by the rate reducer, forward again.
@@ -780,10 +800,10 @@ class Carried {
   step(dt, { eye, yaw, pitch = 0, floor = this.falling.floor, hip, carry }) {
     this.held = M.put(Carried.in(eye), Q.mul(Q.axis([0, 1, 0], yaw), Q.axis([0, 0, 1], pitch))); this.falling.floor = floor;
     const n = Math.max(1, Math.ceil(dt / 0.004)), lands = (name, more) => { for (const f of this.told) f(name, more, Carried.out(more.at)); };
-    let p, lit = 0; for (let i = 0; i < n; i++) { p = this.gun.step(dt / n); lit = Math.max(lit, p.flash); this.smoke.step(dt / n, this.at ? M.point(this.at, [0.003, 0.002, 0]) : [0, 0, 0], this.gun.drawn ? p.heat : 0); this.falling.step(dt / n, lands); }
+    let p, lit = 0; for (let i = 0; i < n; i++) { p = this.gun.step(dt / n, i === n - 1); lit = Math.max(lit, this.gun.flash); this.smoke.step(dt / n, this.at ? M.point(this.at, [0.003, 0.002, 0]) : [0, 0, 0], this.gun.drawn ? this.gun.heat : 0); this.falling.step(dt / n, lands); }
     const c = this.gun.clip, away = c?.c.holster ? curve(c.c.holster, c.t) : this.gun.drawn ? 0 : 1; this.pose = p; this.away = away; this.worn = !!hip;
     let m = M.mul(this.held, p.gun); if (carry && carry[1] > 0) m = M.mix(m, M.all(Carried.HOUSE, carry[0], M.back(p.hands.right.at)), carry[1]);
-    if (hip && away > 0) m = M.mix(m, M.mul(Carried.HOUSE, hip), away); this.at = m;
+    if (hip && away > 0) m = M.mix(m, M.mul(Carried.HOUSE, hip), away); this.at = m; this.lists = [];
     // Each hand is at the gun or at the magazine she fills. From the one to the other it goes in a moment, and what it leaves for her own pose it leaves where it was.
     const held = this.gun.drawn || p.clip, back = M.back(this.held), hand = (side) => {
       const s = this.sides[side], h = p.hands[side], fill = p.fill?.hands[side], who = fill?.on ? "fill" : held ? "gun" : null; this.share[side] += clamp((fill?.on ? 1 : held ? h.on : 0) - this.share[side], -dt / 0.22, dt / 0.16);
@@ -797,7 +817,7 @@ class Carried {
   // Where the muzzle is and which way it points.
   end() { return { muzzle: Carried.out(M.at(this.at)), way: Carried.out(V.unit(M.way(this.at, [1, 0, 0]))) }; }
   // Her right wrist as it came out in the end, a matrix in the world. The gun lies in that hand, not beside it.
-  settle(wrist, on = 1) { if (on > 0) this.at = M.mix(this.at, M.all(Carried.HOUSE, wrist, M.back(this.pose.hands.right.at)), on); return this.end(); }
+  settle(wrist, on = 1) { if (on > 0) this.at = M.mix(this.at, M.all(Carried.HOUSE, wrist, M.back(this.pose.hands.right.at)), on); this.lists = []; return this.end(); }
 
   // lamps, hues: four numbers each, as the game keeps them for her. around: the cube of what is about her.
   // The game leaves out the 1/π of a matt surface and this shader does not, hence the π here and above.
@@ -807,8 +827,10 @@ class Carried {
     if (this.flash) { const i = Math.max(0, this.lamps.findIndex((l) => l[3] <= 0)), j = this.lamps.some((l) => l[3] <= 0) ? i : 4; this.lamps[j] = [...this.flash.at, this.flash.reach]; this.hues[j] = this.flash.hue; }
   }
 
-  // everything there is, as [part, places, level]
-  list(level) {
+  // everything there is, as [part, places, level]. Worked out once a picture for every level that is asked for.
+  lists = [];
+  list(level) { return (this.lists[level] ??= this.gather(level)); }
+  gather(level) {
     const p = this.pose, m = this.at, g = this.gun, out = [], magazine = (at, size, rounds, lift = 0) => { const s = g.stack(rounds, level ? 1 : 4, lift); out.push(["mag" + size, { mag: at, follower: M.mul(at, s.follower) }, level]); if (level < 2) for (const r of s.rounds) out.push(["round", M.mul(at, r), level]); };
     if (g.drawn || p.clip || this.worn) { const at = {}; for (const [n, x] of Object.entries(p.nodes)) at[n] = M.mul(m, x); out.push(["gun", at, level]); if (p.mag) magazine(M.mul(m, p.mag), g.size, p.rounds, p.lift); if (p.live) out.push([p.live.kind, M.mul(m, p.live.at), level]); }
     const f = p.fill; if (f?.held) magazine(M.mul(this.held, f.mag), f.size, f.rounds, f.lift); if (f?.live) out.push(["round", M.mul(this.held, f.live), level]);
@@ -816,7 +838,7 @@ class Carried {
   }
 
   // Into the depth buffer that is bound, through a matrix of the game's.
-  mask(matrix) { const gl = this.gl; gl.disable(gl.CULL_FACE); this.arms.begin({ cast: M.mul(matrix, Carried.STREET) }, true); for (const [p, at] of this.list(2)) this.arms.draw(p, at, 2); gl.bindVertexArray(null); }
+  mask(matrix) { const gl = this.gl; gl.disable(gl.CULL_FACE); this.arms.outline(M.mul(matrix, Carried.STREET), this.list(2), 2); gl.bindVertexArray(null); }
 
   // The game's View block, turned to y up.
   view(b) {

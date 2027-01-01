@@ -275,6 +275,13 @@ The number is hemisphere rays per light texel. Use 1 for a draft. Set
   things are redrawn: tram, lifts, cables, washing, banners, clocks, failing
   lamps, water, haze and cloud.
 - Resolution drops by itself when frames run late.
+- Work that would change nothing is left out. Whatever the camera cannot see is not
+  drawn, water is mirrored only while some of it shows, both mirrors take turns
+  while the view moves, and a call that would set what is set already never reaches
+  the graphics card.
+- Her clothes move in steps of 1/120 s on every display. What is seen lies between
+  the last two.
+- *Frame limit* has *Half*: every second picture of the display, evenly.
 - Every face is stored once, 56 bytes in a texture. The vertex shader works the
   corners out, so there are no vertex buffers to speak of.
 - Houses hold the camera back. Signs, stairs and railings between it and the

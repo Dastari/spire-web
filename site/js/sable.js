@@ -377,6 +377,15 @@ async function loadBody(url) {
   for (const t of lidTris) for (let k = 0; k < 3; k++) nearLid[index[t + k]] = 1;
   const lidSkin = [];
   for (let i = 0; i < skins; i++) if (nearLid[i]) lidSkin.push(i);
+  // All that a blink changes, as runs of vertices: only these go to the graphics card again.
+  const lidRuns = [];
+  for (let i = 0; i < n; i++) {
+    if (!inLid[i] && !(i < skins && nearLid[i])) continue;
+    const run = lidRuns[lidRuns.length - 1];
+    // A short gap is cheaper sent along than left out.
+    if (run && i - run[0] - run[1] < 200) run[1] = i - run[0] + 1;
+    else lidRuns.push([i, 1]);
+  }
 
   const sum = new Float32Array(seen.size * 3);
   /** Area-weighted normals of `p`, over all skin or over some triangles. */
@@ -465,11 +474,18 @@ async function loadBody(url) {
     last = "";
   }
   let last = "";
+  const openLid = new Float32Array(lidSkin.length * 3); // the normals of the open lid, as far as its own triangles make them
   /** Eyelids. closed: how far each eye is shut, 0 to 1. squint likewise.
-   * Returns whether anything moved. */
-  function lids(closed, squint) {
-    const key = [...closed, ...squint].map((v) => v.toFixed(3)).join();
+   * fine: how many steps there are from open to shut. Returns whether anything moved. */
+  function lids(closed, squint, fine = 1000) {
+    const step = (v) => Math.round(v * fine) / fine;
+    closed = [step(closed[0]), step(closed[1])]; squint = [step(squint[0]), step(squint[1])];
+    const key = closed.join() + "," + squint.join();
     if (key === last) return false;
+    if (!last) {
+      smooth(shaped, lidTris);
+      lidSkin.forEach((i, k) => { unit(sum, weld[i] * 3, tmp); openLid.set(tmp, k * 3); });
+    }
     last = key;
     const N = n * 3;
     for (const i of moving) {
@@ -479,14 +495,11 @@ async function loadBody(url) {
     smooth(position, lidTris);
     // Only part of the ring round a border vertex is summed, so compare with
     // the same part of the open lid.
-    const now = sum.slice();
-    smooth(shaped, lidTris);
-    const p = [0, 0, 0], q = [0, 0, 0];
-    for (const i of lidSkin) {
-      unit(now, weld[i] * 3, p);
-      unit(sum, weld[i] * 3, q);
-      const o = [0, 1, 2].map((k) => shapedNormal[i * 3 + k] + p[k] - q[k]);
-      normal.set(norm(o), i * 3);
+    for (let k = 0; k < lidSkin.length; k++) {
+      const i = lidSkin[k] * 3, o = k * 3;
+      unit(sum, weld[lidSkin[k]] * 3, tmp);
+      const x = shapedNormal[i] + tmp[0] - openLid[o], y = shapedNormal[i + 1] + tmp[1] - openLid[o + 1], z = shapedNormal[i + 2] + tmp[2] - openLid[o + 2], l = 1 / (Math.hypot(x, y, z) || 1);
+      normal[i] = x * l; normal[i + 1] = y * l; normal[i + 2] = z * l;
     }
     return true;
   }
@@ -572,7 +585,7 @@ async function loadBody(url) {
     position, normal, shaped, eyes, shape, state: body_, reach, lids, pose, bones, shift, joint: (s) => joint(id[s]),
     /** Where a joint is and how it is turned after the last pose(). */
     frame: (s) => ({ at: at[id[s]], turn: R[id[s]], rest: joint(id[s]) }),
-    lid, openings,
+    lid, lidRuns, openings,
   };
 }
 return { loadBody };
@@ -3031,7 +3044,7 @@ function createCloth(nets, rest, bone, weight, E = null) {
   function measure() { for (let k = 0; k < I.length; k++) { const i = I[k] * 3, j = J[k] * 3; L[k] = len(X0[i] - X0[j], X0[i + 1] - X0[j + 1], X0[i + 2] - X0[j + 2]); } for (const m of nets) for (let c = 0; c < m.cols; c++) for (let r = 1, s = 0; r < m.rows; r++) { const i = m.first + r * m.cols + c, j = i - m.cols; s += len(X0[i * 3] - X0[j * 3], X0[i * 3 + 1] - X0[j * 3 + 1], X0[i * 3 + 2] - X0[j * 3 + 2]); reach[i] = s * 1.004; over[i] = j; down[i] = len(X0[i * 3] - X0[j * 3], X0[i * 3 + 1] - X0[j * 3 + 1], X0[i * 3 + 2] - X0[j * 3 + 2]); } }
   /** Cut to a body: how far every point of the pattern moves. */
   function fit(shift) { for (let i = 0; i < n * 3; i++) X0[i] = base[i] + (shift ? shift[i] : 0); measure(); lay(); layers(); flatten(); fresh = true; }
-  let fresh = true, time = 0, before = null, owed = 0;
+  let fresh = true, time = 0, before = null;
   function aim(M) { // where the bones alone would carry every point
     if (E) { place.set(M); E.aim(); return; }
     for (let i = 0; i < n; i++) { let x = 0, y = 0, z = 0; const a = X0[i * 3], b = X0[i * 3 + 1], c = X0[i * 3 + 2];
@@ -3041,8 +3054,10 @@ function createCloth(nets, rest, bone, weight, E = null) {
   function outward(m) { // which way is out, for every point
     for (let i = 0; i < n; i++) { const x = goal[i * 3] - m[0], y = goal[i * 3 + 1] - m[1], l = Math.sqrt(x * x + y * y) || 1; away[i * 2] = x / l; away[i * 2 + 1] = y / l; } }
   // Steps are H long, so nothing depends on how many pictures there are in a
-  // second. When pictures come late they grow longer, and in the end the cloth falls behind:
-  // late pictures must not make the next one later.
+  // second. The last one ends a little after the picture, and the picture shows
+  // the moment between the last two. When pictures come late the steps grow
+  // longer, and in the end the cloth falls behind: late pictures must not make
+  // the next one later.
   const H = 1 / 120, MOST = E ? 5 : 3, SLOW = 1 / 60, DEAD = 0.92, AIR = 0.7, STEEP = 0.34,
     // Heavy wool. DAMP: speed kept in a step. SHAPE: how hard it keeps the shape it was cut in, CREEP: how much of that is slow giving
     // way and not a spring. LATE: seconds until her own speed has reached it, THROW: how much a start or a stop throws it, FULL: turns
@@ -3112,24 +3127,37 @@ function createCloth(nets, rest, bone, weight, E = null) {
     for (let i = 0; i < n; i++) { const j = over[i]; if (j < 0) continue; const k = i * 3, q = j * 3, l = down[i], most = p[q + 2] - l * Math.min(STEEP, Math.max(-0.2, ((goal[q + 2] - goal[k + 2]) / l) * 0.45)); if (p[k + 2] > most) { const d = p[k + 2] - most; p[k + 2] -= d * 0.7; was[k + 2] -= d * 0.7 * DEAD; } }
     for (let i = 0; i < n; i++) { if (!mass[i]) continue; const k = i * 3, j = top[i] * 3, x = p[k] - p[j], y = p[k + 1] - p[j + 1], z = p[k + 2] - p[j + 2], l = Math.sqrt(x * x + y * y + z * z); if (l > reach[i]) { const s = reach[i] / l; p[k] = p[j] + x * s; p[k + 1] = p[j + 1] + y * s; p[k + 2] = p[j + 2] + z * s; } if (p[k + 2] < 0.012) p[k + 2] = 0.012; }
   }
+  // What is seen. ahead: how far the last step is beyond it, since: seconds since
+  // the picture that `then` (her bones) and `seen` (her limbs) are from.
+  const shown = new Float32Array(n * 3), prior = new Float32Array(n * 3), then = new Float32Array(n * 3); let ahead = 0, since = 0, seen = null;
+  function blend(t) { for (let i = 0; i < n * 3; i++) shown[i] = prior[i] + (p[i] - prior[i]) * t; }
+  function stay(limbs) { prior.set(p); shown.set(p); then.set(next); before = seen = limbs; ahead = since = 0; }
+  /** She moves on for a moment as she did since the last steps: the goals and limbs at their end. */
+  function onward(limbs, t) {
+    for (let i = 0; i < n * 3; i++) { const now = next[i]; next[i] = now + (now - then[i]) * t; then[i] = now; }
+    const to = limbs.map(([a, b, ...more], i) => [between(seen[i][0], a, 1 + t), between(seen[i][1], b, 1 + t), ...more]); seen = limbs; return to;
+  }
+  function between(x, y, t) { const v = [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t]; v.out = y.out; return v; }
   return {
-    p, goal, rest: X0, fast: !!E, count: n, normal0, fit, threads: I.length,
+    p: shown, goal, rest: X0, fast: !!E, count: n, normal0, fit, threads: I.length,
     /** M: 88 bone matrices. limbs: [from, to, radius, radius, leg], both in her own directions.
      * o.ride: how she moves through the world, see motion.js. o.loose: 1, less for cloth that swings more freely. */
     step(dt, M, limbs, o) {
-      aim(M); const r = o.ride;
-      if (fresh || !o.live || !before) { lead(1, o.middle); p.set(goal); was.set(goal); H0 = H; before = limbs; for (const k in ride) ride[k] = 0; const f = fresh; fresh = false; if (o.live && f) for (let i = 0; i < (o.settle ?? 50); i++) sub(limbs, o); return; }
-      owed += dt; if (owed < 0.003) return; dt = owed; owed = 0; // too short to be worth a step
-      const many = Math.max(1, Math.min(MOST, Math.ceil(dt / H - 0.02))), h = Math.min(dt / many, SLOW);
-      const from = { vx: ride.vx, vy: ride.vy, w: ride.w }, late = 1 - Math.exp(-dt / LATE), to = {}; for (const k in from) to[k] = from[k] + ((r?.[k] || 0) - from[k]) * late;
-      ride.ax = (to.vx - from.vx) / dt; ride.ay = (to.vy - from.vy) / dt; ride.aw = (to.w - from.w) / dt;
+      const r = o.ride;
+      if (fresh || !o.live || !before) { aim(M); lead(1, o.middle); p.set(goal); was.set(goal); H0 = H; for (const k in ride) ride[k] = 0; const f = fresh; fresh = false; if (o.live && f) for (let i = 0; i < (o.settle ?? 50); i++) sub(limbs, o); stay(limbs); return; }
+      since += dt; ahead -= dt; const due = Math.ceil(-ahead / H - 0.02); if (due < 1) { blend(1 - Math.max(0, ahead) / H); return; } // there already
+      const behind = due > MOST, many = behind ? MOST : due, h = behind ? Math.min(-ahead / MOST, SLOW) : H, span = many * h; ahead = behind ? 0 : Math.max(0, ahead + span);
+      aim(M); const start = before, end = onward(limbs, Math.min(1.5, ahead / since)); since = 0;
+      const from = { vx: ride.vx, vy: ride.vy, w: ride.w }, late = 1 - Math.exp(-span / LATE), to = {}; for (const k in from) to[k] = from[k] + ((r?.[k] || 0) - from[k]) * late;
+      ride.ax = (to.vx - from.vx) / span; ride.ay = (to.vy - from.vy) / span; ride.aw = (to.w - from.w) / span;
       for (let k = 1; k <= many; k++) { // she moves on evenly between two pictures
         const t = k / many; lead(1 / (many - k + 1), o.middle); ride.vx = from.vx + (to.vx - from.vx) * t; ride.vy = from.vy + (to.vy - from.vy) * t; ride.w = from.w + (to.w - from.w) * t;
-        sub(limbs.map(([a, b, ra, rb, leg], i) => { const [c, d] = before[i], mid = (x, y) => { const v = [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t]; v.out = y.out; return v; }; return [mid(c, a), mid(d, b), ra, rb, leg]; }), o, h);
+        if (k === many) prior.set(p);
+        sub(end.map(([a, b, ...more], i) => [between(start[i][0], a, t), between(start[i][1], b, t), ...more]), o, h);
       }
-      before = limbs;
+      before = end; blend(1 - ahead / h);
     },
-    settle(M, limbs, o, steps = 60) { aim(M); lead(1, o.middle); for (let i = 0; i < steps; i++) sub(limbs, o); },
+    settle(M, limbs, o, steps = 60) { aim(M); lead(1, o.middle); for (let i = 0; i < steps; i++) sub(limbs, o); stay(limbs); },
     again() { fresh = true; },
   };
 }
@@ -4078,8 +4106,11 @@ async function createView(canvas, body, biology, character, gameBase, options = 
       // world to eye: rows are the eye's axes in the world
       const w = [g.x, g.y, g.z].map((a) => [0, 1, 2].map((r) => H[r * 3] * a[0] + H[r * 3 + 1] * a[1] + H[r * 3 + 2] * a[2]));
       eyeW.to.set([w[0][0], w[1][0], w[2][0], w[0][1], w[1][1], w[2][1], w[0][2], w[1][2], w[2][2]], e * 9); });
-    if (body.lids(eyeState.closed, eyeState.squint)) moved = true;
-    if (moved) { gl.bindBuffer(gl.ARRAY_BUFFER, buffers.position); gl.bufferSubData(gl.ARRAY_BUFFER, 0, body.position); gl.bindBuffer(gl.ARRAY_BUFFER, buffers.normal); gl.bufferSubData(gl.ARRAY_BUFFER, 0, body.normal); lidLines(); placeFlesh(); }
+    // Her lids tremble a little in every picture. A step of theirs is worth the work when it shows: up close
+    // always, further off when it is a tenth of a point of the picture, and not while she looks away.
+    const off = you ? Math.hypot(...sub(you, mid)) : 0, away = options.rig && you && (off < 0.3 || dot(sub(you, mid), frame.front) < -0.3 * off),
+      fine = o.fine || !options.rig || (o.far ?? off) < 1.5 ? 1000 : Math.max(8, 120 / (o.far ?? off)), blink = (moved || !away) && body.lids(eyeState.closed, eyeState.squint, fine);
+    if (moved || blink) { for (const k of ["position", "normal"]) { gl.bindBuffer(gl.ARRAY_BUFFER, buffers[k]); for (const [from, many] of moved ? [[0, body.count]] : body.lidRuns) gl.bufferSubData(gl.ARRAY_BUFFER, from * 12, body[k], from * 3, many * 3); } lidLines(); placeFlesh(); }
     const hips = body.frame("hips").at;
     if (o.wear === "costume" || o.wear === "plain") garments.step(o.dt, { coarse: o.coarse, idle: o.wear === "plain", level: o.level || 0, look: character.costume, bones: own, limbs: limbs(o.stance), middle: hips, wind: o.wind && ride.toHer([o.wind[0], o.wind[1], 0]), touch: o.touch && { ...o.touch, from: ride.toHer(seen(o.touch.from, o)), way: ride.toHer(o.touch.way), push: ride.toHer(o.touch.push) }, ride, loose: o.loose, settle: o.settle });
     const hw = ride.toWorld(hips); light.aim([hw[0], hw[1], hw[2] - 0.05], add(mid, frame.front, -0.045), !!o.coarse);
@@ -4262,23 +4293,36 @@ const pipe_ = (() => {
 const CALLS = { viewport: 0, scissor: 0, blendFunc: "blendFuncSeparate", blendFuncSeparate: 0, blendEquation: "blendEquationSeparate", blendEquationSeparate: 0, cullFace: 0, frontFace: 0, depthMask: 0, depthFunc: 0, colorMask: 0, clearColor: 0, polygonOffset: 0, activeTexture: 0 };
 function watch(gl, first, own) {
   if (gl.watched_) return gl.watched_;
-  const on = new Map(), set = new Map(), store = new Map(), g = (k) => gl.getParameter(k), real = {};
-  for (const k of [gl.BLEND, gl.CULL_FACE, gl.DEPTH_TEST, gl.SCISSOR_TEST, gl.POLYGON_OFFSET_FILL, gl.SAMPLE_ALPHA_TO_COVERAGE]) on.set(k, gl.isEnabled(k));
-  for (const k of [gl.UNPACK_ALIGNMENT, gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, gl.UNPACK_COLORSPACE_CONVERSION_WEBGL]) store.set(k, g(k));
-  for (const [k, v] of Object.entries({ viewport: [...g(gl.VIEWPORT)], scissor: [...g(gl.SCISSOR_BOX)], blendFuncSeparate: [g(gl.BLEND_SRC_RGB), g(gl.BLEND_DST_RGB), g(gl.BLEND_SRC_ALPHA), g(gl.BLEND_DST_ALPHA)], blendEquationSeparate: [g(gl.BLEND_EQUATION_RGB), g(gl.BLEND_EQUATION_ALPHA)], cullFace: [g(gl.CULL_FACE_MODE)], frontFace: [g(gl.FRONT_FACE)], depthMask: [g(gl.DEPTH_WRITEMASK)], depthFunc: [g(gl.DEPTH_FUNC)], colorMask: g(gl.COLOR_WRITEMASK), clearColor: [...g(gl.COLOR_CLEAR_VALUE)], polygonOffset: [g(gl.POLYGON_OFFSET_FACTOR), g(gl.POLYGON_OFFSET_UNITS)], activeTexture: [g(gl.ACTIVE_TEXTURE)] })) set.set(k, v);
-  const note = (name, f) => { real[name] = gl[name].bind(gl); gl[name] = (...a) => { f(a); real[name](...a); }; };
-  note("enable", ([k]) => on.has(k) && on.set(k, true)); note("disable", ([k]) => on.has(k) && on.set(k, false)); note("pixelStorei", ([k, v]) => store.has(k) && store.set(k, v));
-  for (const [name, as] of Object.entries(CALLS)) note(name, as === "blendFuncSeparate" ? (a) => set.set(as, [a[0], a[1], a[0], a[1]]) : as ? (a) => set.set(as, [a[0], a[0]]) : (a) => set.set(name, a));
+  const g = (k) => gl.getParameter(k), SWITCHES = [gl.BLEND, gl.CULL_FACE, gl.DEPTH_TEST, gl.SCISSOR_TEST, gl.POLYGON_OFFSET_FILL, gl.SAMPLE_ALPHA_TO_COVERAGE],
+    UNPACK = [gl.UNPACK_ALIGNMENT, gl.UNPACK_FLIP_Y_WEBGL, gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, gl.UNPACK_COLORSPACE_CONVERSION_WEBGL];
+  // The state as it is now. Calls with numbers: a list each, which is written over and never replaced.
+  const on = SWITCHES.map((k) => gl.isEnabled(k)), store = UNPACK.map(g),
+    SET = { viewport: [...g(gl.VIEWPORT)], scissor: [...g(gl.SCISSOR_BOX)], blendFuncSeparate: [g(gl.BLEND_SRC_RGB), g(gl.BLEND_DST_RGB), g(gl.BLEND_SRC_ALPHA), g(gl.BLEND_DST_ALPHA)], blendEquationSeparate: [g(gl.BLEND_EQUATION_RGB), g(gl.BLEND_EQUATION_ALPHA)], cullFace: [g(gl.CULL_FACE_MODE)], frontFace: [g(gl.FRONT_FACE)], depthMask: [g(gl.DEPTH_WRITEMASK)], depthFunc: [g(gl.DEPTH_FUNC)], colorMask: [...g(gl.COLOR_WRITEMASK)], clearColor: [...g(gl.COLOR_CLEAR_VALUE)], polygonOffset: [g(gl.POLYGON_OFFSET_FACTOR), g(gl.POLYGON_OFFSET_UNITS)], activeTexture: [g(gl.ACTIVE_TEXTURE)] },
+    names = Object.keys(SET), set = Object.values(SET);
+  const note = (name, f) => { const go = gl[name].bind(gl); gl[name] = (a, b, c, d) => { f(a, b, c, d); go(a, b, c, d); }; };
+  const turn = (to) => (k) => { const i = SWITCHES.indexOf(k); if (i >= 0) on[i] = to; };
+  note("enable", turn(true)); note("disable", turn(false)); note("pixelStorei", (k, v) => { const i = UNPACK.indexOf(k); if (i >= 0) store[i] = v; });
+  for (const [name, as] of Object.entries(CALLS)) {
+    const v = SET[as || name], n = v.length;
+    note(name, as === "blendFuncSeparate" ? (a, b) => { v[0] = v[2] = a; v[1] = v[3] = b; } : as ? (a) => { v[0] = v[1] = a; } : (a, b, c, d) => { v[0] = a; if (n > 1) v[1] = b; if (n > 2) { v[2] = c; v[3] = d; } });
+  }
   // What is bound the page itself knows; these questions cost nothing.
   const BOUND = [["bindVertexArray", gl.VERTEX_ARRAY_BINDING], ["useProgram", gl.CURRENT_PROGRAM], ["bindBuffer", gl.ARRAY_BUFFER_BINDING, gl.ARRAY_BUFFER], ["bindBuffer", gl.UNIFORM_BUFFER_BINDING, gl.UNIFORM_BUFFER], ["bindBuffer", gl.PIXEL_PACK_BUFFER_BINDING, gl.PIXEL_PACK_BUFFER], ["bindRenderbuffer", gl.RENDERBUFFER_BINDING, gl.RENDERBUFFER], ["bindFramebuffer", gl.DRAW_FRAMEBUFFER_BINDING, gl.DRAW_FRAMEBUFFER], ["bindFramebuffer", gl.READ_FRAMEBUFFER_BINDING, gl.READ_FRAMEBUFFER]];
+  // Which samplers she has set since the last time, one bit for each unit of hers.
+  let samplers = -1; const sampler = gl.bindSampler.bind(gl);
+  gl.bindSampler = (at, s) => { if (s && at >= first) samplers |= 1 << (at - first); sampler(at, s); };
+  const blank = () => ({ on: [], store: [], set: set.map(() => []), bound: [] }), copy = (from, to) => { for (let i = 0; i < from.length; i++) to[i] = from[i]; };
   return (gl.watched_ = {
-    keep: () => ({ on: new Map(on), set: new Map(set), store: new Map(store), bound: BOUND.map(([, k]) => g(k)) }),
+    /** Into `s`, which can be used again and again, or a new one. */
+    keep(s = blank()) { copy(on, s.on); copy(store, s.store); for (let i = 0; i < set.length; i++) copy(set[i], s.set[i]); for (let i = 0; i < BOUND.length; i++) s.bound[i] = g(BOUND[i][1]); return s; },
+    blank,
     back(s) {
-      for (const [k, v] of s.on) if (on.get(k) !== v) v ? gl.enable(k) : gl.disable(k);
-      for (const [k, v] of s.store) if (store.get(k) !== v) gl.pixelStorei(k, v);
-      BOUND.forEach(([f, , to], i) => (to ? gl[f](to, s.bound[i]) : gl[f](s.bound[i])));
-      for (let i = 0; i < own; i++) gl.bindSampler(first + i, null);
-      for (const [k, v] of s.set) if (set.get(k).some((x, i) => x !== v[i])) gl[k](...v);
+      for (let i = 0; i < on.length; i++) if (on[i] !== s.on[i]) s.on[i] ? gl.enable(SWITCHES[i]) : gl.disable(SWITCHES[i]);
+      for (let i = 0; i < store.length; i++) if (store[i] !== s.store[i]) gl.pixelStorei(UNPACK[i], s.store[i]);
+      for (let i = 0; i < BOUND.length; i++) { const [f, , to] = BOUND[i]; to ? gl[f](to, s.bound[i]) : gl[f](s.bound[i]); }
+      for (let i = 0; i < own; i++) if (samplers & (1 << i)) sampler(first + i, null);
+      samplers = 0;
+      for (let k = 0; k < set.length; k++) { const v = s.set[k]; for (let i = 0; i < v.length; i++) if (v[i] !== set[k][i]) { gl[names[k]](v[0], v[1], v[2], v[3]); break; } }
     },
   });
 }
@@ -4440,7 +4484,7 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
     gl.depthFunc(gl.LEQUAL);
   }
   // ---- state of the pipe: the game keeps its own
-  const safe = (f) => (...a) => { const s = pipe.keep(); try { return f(...a); } finally { pipe.back(s); } };
+  const slate = pipe.blank(), safe = (f) => (...a) => { pipe.keep(slate); try { return f(...a); } finally { pipe.back(slate); } }; // these calls never lie within each other
   let feet = [0, 0, 0], level = 0, near = true, far = 4;
   const wrist = Object.fromEntries([["left", "_l"], ["right", "_r"]].map(([side, t]) => [side, { j: rig.id["hand" + t], at: [0, 0, 0], turn: new Array(9).fill(0) }]));
   /** Where her hands are now, while the skeleton still has all that a step adds to it. */
@@ -4490,7 +4534,7 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
       dressing(); stepped = true;
       const calm = o.calm ?? 1; relax.amount = typeof calm === "number" ? { left: calm, right: calm } : calm; relax.held = typeof o.held === "number" ? { left: o.held, right: o.held } : o.held; relax.swing = 0.12 + 0.68 * (o.walk ?? 1); relax.out = worn.outfit ? 0.24 : 0.13;
       keepW.set(rig.world); keepB.set(rig.bones);
-      view.step({ dt, place: figure, rig, wear: "costume", level, stance: { relax }, eye: o.eye, nits: o.nits ?? 9, wind: o.wind, loose: o.loose, coarse: !near, settle: 14, dressed: change >= 0 });
+      view.step({ dt, place: figure, rig, wear: "costume", level, stance: { relax }, eye: o.eye, far: o.far, fine: !!D.full, nits: o.nits ?? 9, wind: o.wind, loose: o.loose, coarse: !near, settle: 14, dressed: change >= 0 });
       hold(figure.yaw); rig.world.set(keepW); rig.bones.set(keepB);
     },
     /** Her wrists after the last step, in the world: { left, right }, each { at: [x, y, z], turn: 9 numbers, row by row }.

@@ -72,7 +72,7 @@ export function createCloth(nets, rest, bone, weight, E = null) {
   function measure() { for (let k = 0; k < I.length; k++) { const i = I[k] * 3, j = J[k] * 3; L[k] = len(X0[i] - X0[j], X0[i + 1] - X0[j + 1], X0[i + 2] - X0[j + 2]); } for (const m of nets) for (let c = 0; c < m.cols; c++) for (let r = 1, s = 0; r < m.rows; r++) { const i = m.first + r * m.cols + c, j = i - m.cols; s += len(X0[i * 3] - X0[j * 3], X0[i * 3 + 1] - X0[j * 3 + 1], X0[i * 3 + 2] - X0[j * 3 + 2]); reach[i] = s * 1.004; over[i] = j; down[i] = len(X0[i * 3] - X0[j * 3], X0[i * 3 + 1] - X0[j * 3 + 1], X0[i * 3 + 2] - X0[j * 3 + 2]); } }
   /** Cut to a body: how far every point of the pattern moves. */
   function fit(shift) { for (let i = 0; i < n * 3; i++) X0[i] = base[i] + (shift ? shift[i] : 0); measure(); lay(); layers(); flatten(); fresh = true; }
-  let fresh = true, time = 0, before = null, owed = 0;
+  let fresh = true, time = 0, before = null;
   function aim(M) { // where the bones alone would carry every point
     if (E) { place.set(M); E.aim(); return; }
     for (let i = 0; i < n; i++) { let x = 0, y = 0, z = 0; const a = X0[i * 3], b = X0[i * 3 + 1], c = X0[i * 3 + 2];
@@ -82,8 +82,10 @@ export function createCloth(nets, rest, bone, weight, E = null) {
   function outward(m) { // which way is out, for every point
     for (let i = 0; i < n; i++) { const x = goal[i * 3] - m[0], y = goal[i * 3 + 1] - m[1], l = Math.sqrt(x * x + y * y) || 1; away[i * 2] = x / l; away[i * 2 + 1] = y / l; } }
   // Steps are H long, so nothing depends on how many pictures there are in a
-  // second. When pictures come late they grow longer, and in the end the cloth falls behind:
-  // late pictures must not make the next one later.
+  // second. The last one ends a little after the picture, and the picture shows
+  // the moment between the last two. When pictures come late the steps grow
+  // longer, and in the end the cloth falls behind: late pictures must not make
+  // the next one later.
   const H = 1 / 120, MOST = E ? 5 : 3, SLOW = 1 / 60, DEAD = 0.92, AIR = 0.7, STEEP = 0.34,
     // Heavy wool. DAMP: speed kept in a step. SHAPE: how hard it keeps the shape it was cut in, CREEP: how much of that is slow giving
     // way and not a spring. LATE: seconds until her own speed has reached it, THROW: how much a start or a stop throws it, FULL: turns
@@ -153,24 +155,37 @@ export function createCloth(nets, rest, bone, weight, E = null) {
     for (let i = 0; i < n; i++) { const j = over[i]; if (j < 0) continue; const k = i * 3, q = j * 3, l = down[i], most = p[q + 2] - l * Math.min(STEEP, Math.max(-0.2, ((goal[q + 2] - goal[k + 2]) / l) * 0.45)); if (p[k + 2] > most) { const d = p[k + 2] - most; p[k + 2] -= d * 0.7; was[k + 2] -= d * 0.7 * DEAD; } }
     for (let i = 0; i < n; i++) { if (!mass[i]) continue; const k = i * 3, j = top[i] * 3, x = p[k] - p[j], y = p[k + 1] - p[j + 1], z = p[k + 2] - p[j + 2], l = Math.sqrt(x * x + y * y + z * z); if (l > reach[i]) { const s = reach[i] / l; p[k] = p[j] + x * s; p[k + 1] = p[j + 1] + y * s; p[k + 2] = p[j + 2] + z * s; } if (p[k + 2] < 0.012) p[k + 2] = 0.012; }
   }
+  // What is seen. ahead: how far the last step is beyond it, since: seconds since
+  // the picture that `then` (her bones) and `seen` (her limbs) are from.
+  const shown = new Float32Array(n * 3), prior = new Float32Array(n * 3), then = new Float32Array(n * 3); let ahead = 0, since = 0, seen = null;
+  function blend(t) { for (let i = 0; i < n * 3; i++) shown[i] = prior[i] + (p[i] - prior[i]) * t; }
+  function stay(limbs) { prior.set(p); shown.set(p); then.set(next); before = seen = limbs; ahead = since = 0; }
+  /** She moves on for a moment as she did since the last steps: the goals and limbs at their end. */
+  function onward(limbs, t) {
+    for (let i = 0; i < n * 3; i++) { const now = next[i]; next[i] = now + (now - then[i]) * t; then[i] = now; }
+    const to = limbs.map(([a, b, ...more], i) => [between(seen[i][0], a, 1 + t), between(seen[i][1], b, 1 + t), ...more]); seen = limbs; return to;
+  }
+  function between(x, y, t) { const v = [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t]; v.out = y.out; return v; }
   return {
-    p, goal, rest: X0, fast: !!E, count: n, normal0, fit, threads: I.length,
+    p: shown, goal, rest: X0, fast: !!E, count: n, normal0, fit, threads: I.length,
     /** M: 88 bone matrices. limbs: [from, to, radius, radius, leg], both in her own directions.
      * o.ride: how she moves through the world, see motion.js. o.loose: 1, less for cloth that swings more freely. */
     step(dt, M, limbs, o) {
-      aim(M); const r = o.ride;
-      if (fresh || !o.live || !before) { lead(1, o.middle); p.set(goal); was.set(goal); H0 = H; before = limbs; for (const k in ride) ride[k] = 0; const f = fresh; fresh = false; if (o.live && f) for (let i = 0; i < (o.settle ?? 50); i++) sub(limbs, o); return; }
-      owed += dt; if (owed < 0.003) return; dt = owed; owed = 0; // too short to be worth a step
-      const many = Math.max(1, Math.min(MOST, Math.ceil(dt / H - 0.02))), h = Math.min(dt / many, SLOW);
-      const from = { vx: ride.vx, vy: ride.vy, w: ride.w }, late = 1 - Math.exp(-dt / LATE), to = {}; for (const k in from) to[k] = from[k] + ((r?.[k] || 0) - from[k]) * late;
-      ride.ax = (to.vx - from.vx) / dt; ride.ay = (to.vy - from.vy) / dt; ride.aw = (to.w - from.w) / dt;
+      const r = o.ride;
+      if (fresh || !o.live || !before) { aim(M); lead(1, o.middle); p.set(goal); was.set(goal); H0 = H; for (const k in ride) ride[k] = 0; const f = fresh; fresh = false; if (o.live && f) for (let i = 0; i < (o.settle ?? 50); i++) sub(limbs, o); stay(limbs); return; }
+      since += dt; ahead -= dt; const due = Math.ceil(-ahead / H - 0.02); if (due < 1) { blend(1 - Math.max(0, ahead) / H); return; } // there already
+      const behind = due > MOST, many = behind ? MOST : due, h = behind ? Math.min(-ahead / MOST, SLOW) : H, span = many * h; ahead = behind ? 0 : Math.max(0, ahead + span);
+      aim(M); const start = before, end = onward(limbs, Math.min(1.5, ahead / since)); since = 0;
+      const from = { vx: ride.vx, vy: ride.vy, w: ride.w }, late = 1 - Math.exp(-span / LATE), to = {}; for (const k in from) to[k] = from[k] + ((r?.[k] || 0) - from[k]) * late;
+      ride.ax = (to.vx - from.vx) / span; ride.ay = (to.vy - from.vy) / span; ride.aw = (to.w - from.w) / span;
       for (let k = 1; k <= many; k++) { // she moves on evenly between two pictures
         const t = k / many; lead(1 / (many - k + 1), o.middle); ride.vx = from.vx + (to.vx - from.vx) * t; ride.vy = from.vy + (to.vy - from.vy) * t; ride.w = from.w + (to.w - from.w) * t;
-        sub(limbs.map(([a, b, ra, rb, leg], i) => { const [c, d] = before[i], mid = (x, y) => { const v = [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t]; v.out = y.out; return v; }; return [mid(c, a), mid(d, b), ra, rb, leg]; }), o, h);
+        if (k === many) prior.set(p);
+        sub(end.map(([a, b, ...more], i) => [between(start[i][0], a, t), between(start[i][1], b, t), ...more]), o, h);
       }
-      before = limbs;
+      before = end; blend(1 - ahead / h);
     },
-    settle(M, limbs, o, steps = 60) { aim(M); lead(1, o.middle); for (let i = 0; i < steps; i++) sub(limbs, o); },
+    settle(M, limbs, o, steps = 60) { aim(M); lead(1, o.middle); for (let i = 0; i < steps; i++) sub(limbs, o); stay(limbs); },
     again() { fresh = true; },
   };
 }
