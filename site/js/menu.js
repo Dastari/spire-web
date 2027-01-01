@@ -148,6 +148,8 @@ function createMenu({ settings, input, apply, game }) {
       heading("Ammunition"),
       flip("Physicalised ammo", "physical"),
       link("Refill", game.refill),
+      heading("City"),
+      link("Mend what is broken", game.mend),
       heading("Skin"),
       slider("Temperature", "air", -10, 45, 1, (v) => v + " °C"),
       slider("Wetness", "wet", 0, 1, 0.25, percent),

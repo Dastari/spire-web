@@ -355,6 +355,7 @@ vec3 shade(Spot s,vec3 V,vec3 E,vec2 tilt){
 
 const solidFragment = `
 ${lighting}
+//@mark head
 vec4 fine(vec2 st,vec2 gx,vec2 gy,float layer){return textureGrad(maps,vec3(st,layer),gx,gy);}
 #ifndef LITE
 // March the view ray through the height field, then refine the crossing.
@@ -428,6 +429,7 @@ void main(){
         s.B=cross(s.N,s.T);
     }
     gx*=.72;gy*=.72;
+    //@mark place
     vec2 tilt=texture(heading,vLight).rg*2.-1.;
     vec3 E=irradiance();
     float px=footprint(vWorld);
@@ -466,6 +468,7 @@ void main(){
         }
     }
 #endif
+    //@mark relief
     vec4 tex=fine(st,gx,gy,layer);
     if(kind==16&&tex.a<.06)discard;
     vec3 dye=tex.rgb*vPaint.rgb;
@@ -516,6 +519,7 @@ void main(){
         n=normalize(mix(n,up,.45));
         base*=vec3(.8,.95,.7);
     }
+    //@mark dress
     s.n=n;
 #ifndef LITE
     // Keep normals that face away from the viewer from ringing black.
@@ -570,6 +574,7 @@ void main(){
 // blind or drapes, and a furnished room worked out by ray against the box.
 const windowFragment = `
 ${lighting}
+//@mark head
 const int SASH=0,TRIPLE=1,CASEMENT=2,SHOP=3,ARCH=4,SLOT=5,PAIR=6,GLASS=7;
 vec2 bay;       // metres
 float halfWide,sill,head,arch;
@@ -629,6 +634,7 @@ void main(){
     float px=max(footprint(vWorld)/max(.3,dot(V,s.N)),.0005);
     vec3 ray=-vec3(dot(V,s.T),dot(V,s.B),max(.05,dot(V,s.N)));
     ray/=-ray.z;
+    //@mark place
     vec3 E=irradiance();
     vec2 tilt=texture(heading,vLight).rg*2.-1.;
     // Shape of the opening.
@@ -690,6 +696,7 @@ void main(){
         if(under>.1)albedo*=1.-.45*smoothstep(.2,0.,abs(x-halfWide-.02))*smoothstep(1.4,.1,under);
         s.cavity=(.55+.55*t.a)*shadow;
         s.albedo=albedo;s.rough=rough=masonry==3?.5:.84;s.metal=masonry==3?.4:0.;
+        //@mark wall
         color=shade(s,V,E,tilt);
     }else{
         vec2 q=p+ray.xy*D;
@@ -828,6 +835,7 @@ void main(){
             vec3 wood=paint*(.55+.8*grime.b);
             vec3 joiner=wood*E*(raised>.5?1.:.45)+wood*lamp*lit*(raised>.5?0.:.25);
             joiner+=environment(R,.6)*.03;
+            //@mark glass
             color=mix(glass,joiner,frame);
             albedo=mix(vec3(.01),wood,frame);
             rough=mix(.08,.6,frame);

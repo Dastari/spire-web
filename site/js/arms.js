@@ -5,7 +5,7 @@
 // Two spaces meet here. The world has z up, and she faces (sin yaw, cos yaw).
 // Her own directions are x to her right, y ahead, z up from her feet: the space
 // of the skeleton in figure.js.
-function createArms({ draw, me, stand, ammo, heard, rumble }) {
+function createArms({ draw, me, stand, ammo, heard, rumble, damage = () => null }) {
   const rig = draw.rig, { V, Q, M } = typeof WEAPONS === "undefined" ? {} : WEAPONS;
   const mix = (a, b, k) => a + (b - a) * k, near = (dt, rate) => 1 - Math.exp(-dt * rate);
   let gun = null, // WEAPONS.Carried once it is here
@@ -20,7 +20,7 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
     loose = 1, // 1: it hangs in her hand, 0: she holds it up
     lens = [0, 0, 1.62], // her eyes from her feet, in her own directions, without the bob of her steps
     lamp = false,
-    kick = 0,
+    kick = 0, climb = 0, /* rounds of a burst that still throw her hand off */
     glow = 0, // what the flashes throw on the street. It fades slowly, so a burst does not strobe
     spark = null, // where a shot has just struck
     taken = null, // the magazine on its way into the gun
@@ -186,6 +186,7 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
     if (arms.right > 0.001) hold("right", M.mul(home, now.right.wrist), now.right.fingers, now.right.on);
     if (arms.left > 0.001) hold("left", M.mul(home, now.left.wrist), now.left.fingers, now.left.on);
     kick *= Math.exp(-dt * 11);
+    climb *= Math.exp(-dt * 5);
     glow = Math.max(glow * Math.exp(-dt * 7), now.flash ? 0.75 : 0);
     if (spark && (spark.left -= dt) <= 0) spark = null;
     for (let i = strikes.length - 1; i >= 0; i--) if ((strikes[i].wait -= dt) <= 0) land(...strikes.splice(i, 1)[0].at);
@@ -205,6 +206,8 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
   const WATER = -2.52;
   /** Along the line of a shot to the first thing in its way. */
   function trace(from, way, far = 60) {
+    const exact = damage()?.trace(from, way, far);
+    if (exact !== undefined) return exact ? { at: exact.at, far: exact.far, on: exact.on } : { at: V.mad(from, way, far), far, on: null };
     let d = draw.clearance(...from, ...way, far, 0.1);
     if (d < far) {
       // The picture of the city is coarse. Halve the last step a few times.
@@ -235,7 +238,13 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
     const eye = aim.own(), c = Math.cos(aim.pitch), { at, far } = trace(eye, [Math.sin(aim.yaw) * c, Math.cos(aim.yaw) * c, Math.sin(aim.pitch)]);
     return far > 1.2 ? at : null;
   }
-  function land(at, way, on) {
+  function land(at, way, on, from) {
+    if (damage()) {
+      // Where it lands is asked again: what stood there may have fallen meanwhile.
+      const hit = damage().shot(from, way);
+      if (hit && ["iron", "painted", "tin", "enamel", "chrome"].includes(hit.on)) spark = { at: V.mad(hit.at, way, -0.03), left: 0.05 };
+      return;
+    }
     const p = WEAPONS.Carried.in(at), back = WEAPONS.Carried.in(way).map((v) => -v), j = (k) => (Math.random() - 0.5) * k;
     const puff = (speed, size, dense, life, grow) => gun.smoke.puff(p, V.add(V.mul(back, speed), [j(0.5), (on === "water" ? 1.6 : 0.3) + j(0.4), j(0.5)]), size, dense, life, grow);
     puff(1.6, 0.02, 0.2, 0.7, 0.16);
@@ -246,10 +255,11 @@ function createArms({ draw, me, stand, ammo, heard, rumble }) {
   }
   function happened(name, more, at) {
     if (name === "shot") {
-      const { muzzle, way } = gun.end(), dot = aim?.own && covered(), at = dot ? V.unit(V.sub(dot, muzzle)) : way, s = gun.gun.facts.handling[gun.gun.hold].spread * 0.007,
+      const { muzzle, way } = gun.end(), dot = aim?.own && covered(), at = dot ? V.unit(V.sub(dot, muzzle)) : way, s = gun.gun.facts.handling[gun.gun.hold].spread * (0.007 + 0.011 * climb),
         aimed = V.unit(V.add(at, [(Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s])), hit = trace(muzzle, aimed);
-      if (hit.on) strikes.push({ wait: hit.far / gun.facts.velocity, at: [V.mad(hit.at, aimed, -0.03), aimed, hit.on] });
+      if (hit.on) strikes.push({ wait: hit.far / gun.facts.velocity, at: [V.mad(hit.at, aimed, -0.03), aimed, hit.on, muzzle] });
       kick = Math.min(1.6, kick + 0.55);
+      climb = Math.min(10, climb + 1);
       rumble(0.25, 0.6, 45);
     }
     const h = gun.gun;

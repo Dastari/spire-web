@@ -312,6 +312,7 @@ function createSound() {
         else loadScore();
         loadSteps();
         loadGun();
+        loadHits();
         return;
       }
       const Audio = window.AudioContext || window.webkitAudioContext;
@@ -490,19 +491,43 @@ function createSound() {
   }
 
   /** One of the cuts of that name, never the same twice in a row. */
-  function cut(name, output, level, rate = 1, delay = 0) {
-    const list = gun?.cuts[name];
+  function cut(name, output, level, rate = 1, delay = 0, bank = gun) {
+    const list = bank?.cuts[name];
     if (!list || level < 0.002) return null;
     let i = Math.floor(random() * (list.length > 1 && lastCut[name] >= 0 ? list.length - 1 : list.length));
     if (list.length > 1 && i >= lastCut[name]) i++;
     lastCut[name] = i;
     const node = ctx.createBufferSource(), volume = gain(output.input || output, level), when = ctx.currentTime + delay, [from, long] = list[i];
-    node.buffer = gun.buffer;
+    node.buffer = bank.buffer;
     node.playbackRate.value = rate;
     node.connect(volume);
-    node.start(when, from + gun.late, long);
+    node.start(when, from + bank.late, long);
     if (output.input) output.until = Math.max(output.until, when + long / rate + 0.1);
     return { node, volume };
+  }
+
+  // What is hit and what breaks. damage.js says which cut, how loud and how far it carries.
+  let hits, fetchingHits = false;
+  async function loadHits() {
+    if (hits || fetchingHits || typeof DAMAGE === "undefined") return;
+    fetchingHits = true;
+    try {
+      const embedded = window.district?.hits;
+      const response = await fetch(embedded ? "data:audio/mpeg;base64," + embedded : "data/hits.mp3");
+      if (!response.ok) return;
+      const buffer = await ctx.decodeAudioData(await response.arrayBuffer()), first = Object.values(DAMAGE.sounds)[0][0][0];
+      const a = buffer.getChannelData(0), late = a.findIndex((v) => Math.abs(v) > 0.05) / buffer.sampleRate - first;
+      hits = { cuts: DAMAGE.sounds, buffer, late: late > 0.008 && late < 0.09 ? late : 0 };
+    } catch {
+      // Silent until a later event can load it.
+    } finally {
+      fetchingHits = false;
+    }
+  }
+  function struck({ name, more, at }) {
+    if (!hits) return void loadHits();
+    const say = DAMAGE.ear(name, more), far = Math.hypot(at[0] - x, at[1] - y, at[2] - z);
+    if (say) cut(say.cut, point("struck" + (strike = (strike + 1) % 10), ...at), say.level / (1 + square(far / say.reach)), say.rate + (random() - 0.5) * 0.12, far / 343, hits);
   }
 
   function weapon({ name, more = {}, at, surface }) {
@@ -557,6 +582,7 @@ function createSound() {
       case "board":
       case "alight": latch(name === "board", 0.7, 0); break;
       case "gun": weapon(detail); break;
+      case "damage": struck(detail); break;
       case "ui": hit("sine", 705, 0.035, 0.083, 0, 0, 519); break;
     }
   }

@@ -88,13 +88,12 @@ void main(){
     vec3 T=normalize((s>.5?q-q2:q2-q)+1e-9); p=put(q+middle); tangent=aim(T); normal=aim(n); along_=s; own=seed.x*91.+seed.y*37.; tint=seed.z;
     vec3 V=toward(p),x=cross(tangent,V); float l=length(x); x/=max(l,1e-4);
     float w=wide*(kind>1.5?.55:1.)*(seed.w>.985-.10*loose?.4:1.)*min(1.,.35+s*6.)*mix(1.,.12,smoothstep(.62,1.,s)),far=size.y>0.?0.:1.,px=distance(eye.xyz,p)*sideScale();
-    cover=min(1.,w/(least*px)); w=max(w,least*px); width_=w/px; p+=x*side*w*.5+V*.0003; across=side; shade=dk;
+    cover=min(1.,w/(least*px)); w=max(w,least*px); width_=w/px; p+=x*side*w*.5*step(.015,dk)+V*.0003; across=side; shade=dk;
 #ifdef MASK
     gl_Position=lens*vec4(p,1.);
 #else
     gl_Position=clip*vec4(p,1.);
 #endif
-    if(dk<.015)gl_Position=vec4(2.,2.,2.,1.);
 #ifdef MASK
     if(kind>1.5)gl_Position=vec4(2.,2.,2.,1.); // loose hairs are too fine to throw a clear shadow
 #endif

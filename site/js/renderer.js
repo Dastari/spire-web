@@ -252,6 +252,7 @@ async function createRenderer(canvas, report = () => {}) {
    * The detail that was not waited for, a little every frame. It arrives as
    * two stacked grey images for the light, and one picture a surface.
    */
+  let lean = null;
   const chores = [];
   async function enrich() {
     const frame = () => new Promise((ok) => chores.push(ok)),
@@ -274,6 +275,7 @@ async function createRenderer(canvas, report = () => {}) {
     gl.texParameteri(ARRAY, gl.TEXTURE_BASE_LEVEL, 0);
     gl.generateMipmap(ARRAY);
     refresh();
+    lean = async () => {
     const sheet = await load(district.heading),
       w = sheet.width,
       h = sheet.height / 2,
@@ -302,7 +304,10 @@ async function createRenderer(canvas, report = () => {}) {
     sheet.close();
     gl.deleteTexture(heading);
     heading = fine;
+    heading.fine = true;
     refresh();
+    };
+    await lean();
   }
   const fluence = texture(VOLUME);
   gl.texStorage3D(VOLUME, 1, gl.RGBA16F, 128, 128, 40);
@@ -461,7 +466,8 @@ async function createRenderer(canvas, report = () => {}) {
       });
   });
   gl.activeTexture(gl.TEXTURE0 + FACES);
-  gl.bindTexture(TEX, gl.createTexture());
+  const faceSheet = gl.createTexture();
+  gl.bindTexture(TEX, faceSheet);
   gl.texParameteri(TEX, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(TEX, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texStorage2D(TEX, 1, gl.RGBA16I, FACE_WIDTH, mesh.height);
@@ -471,7 +477,7 @@ async function createRenderer(canvas, report = () => {}) {
   gl.bindVertexArray(city);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.STATIC_DRAW);
-  mesh.data = mesh.index = null; // the graphics card has them now
+  mesh.index = null; // the graphics card has it now. The faces stay, for what a shot meets
   // The houses, and an outline of each at every street it stands beside. One
   // byte a house tells the shader how far it has stepped aside.
   const houses = (district.houses || []).map(([x, y, c, s, hx, hy, low, high, plans]) => ({
@@ -697,6 +703,7 @@ async function createRenderer(canvas, report = () => {}) {
     // 0 before and after, 1 while it lasts
     sag = (u, fall, stay, rise) => ramp(u / fall) * (1 - ramp((u - fall - stay) / rise));
   function temper(i, t) {
+    if (damage?.out(i)) return 0;
     const a = chance(i * 12.9898 + 3),
       span = 15 + 17 * a,
       turn = t / span + a * 7,
@@ -1596,8 +1603,10 @@ async function createRenderer(canvas, report = () => {}) {
     gl.disable(gl.CULL_FACE);
     submit(all, 2);
     gl.enable(gl.CULL_FACE);
+    if (!simple) damage?.marks(mirror, polished);
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);
+    damage?.things(simple, mirror, polished);
     if (!simple) drawCaps();
   }
   const faces = [
@@ -1678,9 +1687,10 @@ async function createRenderer(canvas, report = () => {}) {
               }
               b.power += power;
               b.reach = Math.max(b.reach, reach);
+              b.from.push(l);
               return;
             }
-      const b = { at: l.slice(0, 3), hue: l.slice(3, 6), power, reach, temper };
+      const b = { at: l.slice(0, 3), hue: l.slice(3, 6), power, reach, temper, from: [l] };
       burners.push(b);
       const key = cell(l);
       if (temper === undefined) cells.has(key) ? cells.get(key).push(b) : cells.set(key, [b]);
@@ -1735,6 +1745,7 @@ async function createRenderer(canvas, report = () => {}) {
     gl.uniform4f(u.motion, 0, 0, 0, 0);
     submit(list, 0);
     submit(list, 1);
+    damage?.shadows(cam);
   }
   function castShades(cam, dt, time) {
     const most = Math.max(options.shadows, options.fog && options.shafts),
@@ -1911,6 +1922,8 @@ async function createRenderer(canvas, report = () => {}) {
       (cutting ? frames : "");
     const moved = key !== lastKey;
     settled = moved ? 0 : settled + 1;
+    // Something was hit or still falls: the picture is taken up again.
+    if (damage?.stirred()) settled = Math.min(settled, 1);
     lastKey = key;
     const focus = ortho ? [x, y, z] : cam.eye;
 
@@ -2096,6 +2109,7 @@ async function createRenderer(canvas, report = () => {}) {
     });
     gl.uniform1f(u.power, 1);
     gl.uniform4f(u.motion, 0, 0, 0, 0);
+    damage?.moving();
     if (rig && v.figure) drawWalker(v.figure, frame, scene, dt, time, cam);
 
     gl.disable(gl.CULL_FACE);
@@ -2174,6 +2188,7 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.fluence, fluence, VOLUME);
     gl.bindVertexArray(vents.vao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, vents.count);
+    damage?.air(ripples);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
@@ -2196,7 +2211,7 @@ async function createRenderer(canvas, report = () => {}) {
     bind(u.noises, noises, VOLUME);
     bind(u.fluence, fluence, VOLUME);
     gl.uniformMatrix4fv(u.last, false, new Float32Array(lastMatrix || clear));
-    gl.uniform1f(u.blend, !airReady ? 1 : moved ? 0.16 : 0.07);
+    gl.uniform1f(u.blend, !airReady ? 1 : damage?.clears() ? 0.45 : moved ? 0.16 : 0.07);
     bind(u.wake, wake.maps[wake.now]);
     gl.uniform4f(u.stirrer, wake.x, wake.y, wake.z, wake.on);
     bind(u.shades, shades, ARRAY);
@@ -2391,7 +2406,7 @@ async function createRenderer(canvas, report = () => {}) {
     if (!small && !sitting) sable?.detail(on ? "full" : "street").catch((e) => console.warn("Not in full:", e));
   };
   /** Make ready what she needs close up: some seconds of work with short waits in it. */
-  draw.prepare = () => !small && sable?.prepare().catch((e) => console.warn("Not in full:", e));
+  draw.prepare = () => !small && sable?.prepare().catch((e) => console.warn("Not in full:", e)).then(() => (draw.prepared = true));
   draw.set = (changes) => {
     Object.assign(options, changes);
     if (sitting) sitting.quality = options.resolution || sitting.quality;
@@ -2399,6 +2414,28 @@ async function createRenderer(canvas, report = () => {}) {
     if (to !== quality || "fog" in changes || "reflections" in changes) stale = true;
     quality = to;
     refresh();
+  };
+  // What damage.js works with: the faces of the city, its light, and places in the picture.
+  let damage = null;
+  draw.damage = (d) => (damage = d);
+  draw.city = {
+    data: mesh.data, sheet: faceSheet, index: city, count, units: district.units, batches, solid, cell: CELL, grid: [GX, GX, GZ], ranges: mesh.ranges,
+    slots, shades, burners, held, fluence, probe, maps, atlas, props, metal, block, options, hero: () => hero, cellOf,
+    get lightmap() { return lightmap; }, get heading() { return heading; }, get depths() { return targets.scene.depths; }, get size() { return [width, height]; }, get quality() { return quality; },
+    /** Everything a lit surface asks for. Units from 6 to 11 are free after it. */
+    inputs(u, mirror, polished) { surfaceInputs(u, mirror, polished, true); }, sharpAt, sharpHue, nowhere,
+    shadeSide, trust, develop, refresh, lampGrid, lights: district.lights, small, fine: () => !!heading.fine,
+    strung, strungFrom: loose.length, bulbs: bulbs.data, bulbWide: bulbs.size, airy, airyRow: AIRY,
+    /** The light of the bake as it was. */
+    async again() {
+      const img = await load(district.lighting);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(TEX, lightmap);
+      gl.texSubImage2D(TEX, 0, 0, 0, gl.RGB, gl.UNSIGNED_BYTE, img);
+      img.close();
+      await lean?.();
+      refresh();
+    },
   };
   draw.rig = rig;
   /** Settles when Sable is in the picture, or will not be. */

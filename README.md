@@ -71,6 +71,7 @@ including the tram. Settings are kept in the browser's local storage.
 | Views | The whole district, one storey at a time, the free camera, and others |
 | Components | The interface kit |
 | Ammunition | *Physicalised ammo* swaps between the two ways below. *Refill* |
+| City | *Mend what is broken* |
 | Skin | The temperature of the air, −10 to 45 °C, and wetness |
 | Time | Full, half or a tenth of the speed. The frame rate |
 
@@ -90,7 +91,8 @@ Drag her, or push the right stick, to turn her: she has weight, turns on when le
 go, and her skirt and hair follow. The wheel, + and − or a pinch bring the camera
 as near as her face. This screen is drawn in every pixel the window
 has, whatever the street has to make do with.
-Choose a place to see what fits it, or drag things about. Weapons give combat
+Choose an empty place to see what fits it, or drag things about. The right button
+puts a thing on or takes it off at once. Weapons give combat
 numbers, armour gives defence and clothing gives social skills; nothing in the
 game reads the numbers yet.
 
@@ -98,6 +100,38 @@ Everything there is to wear or carry is listed in `site/js/items.js`. For now
 that is her suit, belt and boots, which come off and go on in any mix and are
 seen on her everywhere, a hand lamp, which lights when it is in the other hand,
 and the gun with its magazines. The checks bring made-up things of their own, from `tests/items.js`.
+
+### Things from close by
+
+Choose a thing, worn or in the bag, and it is shown large in front of the blurred
+page, with its card, its buttons and what else fits the same place.
+
+| | Mouse and keys | Fingers | Controller |
+| --- | --- | --- | --- |
+| Turn | drag, or Shift and the arrows | one finger | right stick |
+| Move | right button and drag | two fingers | |
+| Nearer, farther | wheel, + and − | two fingers | RT, LT |
+| As it lay | double click, or Home | double tap | |
+| Close | Esc, a click beside it | a tap beside it | B |
+
+`site/js/stage.js` draws one thing by itself: its light, its shadows and the list of
+models (`THINGS_3D`). `site/js/lantern.js` is the model of the hand lamp.
+`site/js/showcase.js` is the view: hands, page and when to draw. While it is open and
+nothing behind it changes, the city is not drawn, and a thing that lies still is
+drawn sixteen times, each time a little differently, for one fine picture. Then
+nothing is drawn at all. When it closes, its memory goes back.
+
+The pictures in the slots are photographs of the same models in the same light,
+`site/data/item-<name>.webp`. Take them again when a model has changed:
+
+```sh
+URL=http://localhost:8000/ node pipeline/shots.cjs [name ...]
+python3 pipeline/plan.py
+```
+
+A thing in `items.js` has the picture and the model of its own key, or of the one
+its `picture` names. Without a photograph the drawing in `site/ui/icons.js` is
+shown, and without a model the large view shows the picture.
 
 Sable herself is `site/js/sable.js` and the `sable-` files in `site/data/`. They
 are put together by `python3 pipeline/sable.py [folder]` from the modules of the
@@ -142,6 +176,19 @@ one.
 
 It loads after the first picture. Through her own eyes you see her own hands.
 
+## What breaks
+
+A shot leaves a mark with depth in whatever it meets: a crater with the red brick
+showing, a pale cone in stone, a torn hole in wood, a dent with the paint off it, a
+star in glass. Crates and barrels are built of boards, hoops and nails. They come
+apart where they are hit, fall, and lie about, and she can walk where one stood.
+Lamps burst and their light goes out of the street, out of the air and out of the
+puddles. A long burst wanders, so holding the trigger opens a crate as well.
+
+It is made in [`damage/`](damage/README.md) and packed into `site/js/damage.js` by
+`python3 damage/pipeline/pack.py site`, so change it there. Everything is whole
+again with the next visit, or with *Mend what is broken* under *Developer*.
+
 ## Interface kit
 
 All of the interface is drawn in the canvas. The page holds no other element than
@@ -163,8 +210,8 @@ ui.show(() =>
 | File | What it does |
 | --- | --- |
 | `theme.js` | Colours, type sizes, spacing, radii, shadows, motion. Written by `pipeline/ui.py` |
-| `icons.js` | The icons, the marks of empty slots and the item pictures, all as paths |
-| `paint.js` | Everything on screen as one instanced draw: boxes, letters, icons |
+| `icons.js` | The icons, the marks of empty slots and drawings of items, all as paths |
+| `paint.js` | Everything on screen as one instanced draw: boxes, letters, icons, photographs of items. Pictures from the graphics card and a blur of what lies behind go in between |
 | `layout.js` | Classes in the manner of Tailwind, and flex, grid, wrap and scroll |
 | `ui.js` | What is under the pointer, focus, keys, controller, touch, drag, layers |
 | `kit.js` | Buttons, fields, lists, slots, dialogs and the rest |

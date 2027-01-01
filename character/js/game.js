@@ -9,6 +9,7 @@ import { createView } from "./view.js";
 import { skinPictures } from "./bake.js";
 import { files } from "./files.js";
 import { watch } from "./pipe.js";
+import { engine } from "./cloth.js";
 /** The places of the game, and what of the costume each thing is. */
 const THINGS = { outfit: ["Blouse", "Waistcoat", "Bands", "Skirt", "Apron"], belt: ["Belt"], shoes: ["Boots"] };
 /** How fine. maps: the skin's pictures. shade: her own shadows, in points. lamps: how many throw one. hairs, segments: strands. live: metres within which the cloth is worked out. */
@@ -174,7 +175,7 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
     if (change === 3) { if (worn.outfit && !now.outfit) garments.cloth.again(); show(worn); change = -1; return; }
     change++;
   }
-  let full = null, wanted = "street";
+  let full = null, wanted = "street", hung = null;
   const her = {
     character, view, light, worn, get level() { return level; }, get pictureOfHer() { return last; }, get detailNow() { return D === street ? "street" : "full"; },
     /** Makes the full level ready while the game goes on. Ask early; asked again it gives the same promise. */
@@ -235,6 +236,15 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
     },
     /** Air in degrees (sweat, flush, pallor), how wet she is, and sweat of her own from running, both 0 to 1. The skin is drawn afresh, so not every picture. */
     weather({ air: a, wet, sweat }) { const v = {}; if (sweat !== undefined && Math.abs(sweat - character.values.sweat) >= 0.1) v.sweat = sweat; if (a !== undefined && Math.abs(a - character.values.air) >= 1) v.air = a; if (wet !== undefined && Math.abs(wet - character.values.wet) >= 0.12) v.wet = wet; if (Object.keys(v).length) character.set(v); },
+    /** Her clothes with nobody in them, for a picture of their own: see hung() in view.js. Made when first asked for. */
+    empty() {
+      return (hung ||= engine().then((E) => {
+        const h = safe(() => view.hung(E))(), draw = h.draw;
+        h.draw = (o) => { extra.mirrorAt = -99; extra.dots = 0; extra.floor = null; draw(o); };
+        for (const k of ["place", "mask", "draw"]) h[k] = safe(h[k]);
+        return h;
+      }));
+    },
     /** Where her eyes go: "you" (the camera), "ahead", "around", or a point in the world. */
     look(at) { if (Array.isArray(at)) { character.look.follow = "point"; character.look.point = at; } else character.look.follow = at; },
   };

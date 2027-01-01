@@ -1,0 +1,364 @@
+Lowtown | what breaks and what is hit
+
+Every recording is dedicated to the public domain under CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The only derived files are hits.mp3 and hits.json. make.py rebuilds them.
+All takes were trimmed, filtered, level matched, faded and converted to mono, and some
+were laid over one another. The files are Freesound's public MP3 previews. Each below:
+title, maker, page, file, then where it is used: its start in the original -> its start
+in hits.mp3, in seconds.
+
+Barrel Break 4.wav
+kevinkace | CC0 1.0
+https://freesound.org/people/kevinkace/sounds/66772/
+66772_242154-hq.mp3
+barrel.break 1: 0.050 -> 30.025; barrel.break 2: 0.050 -> 31.095
+
+Crate Break 1.wav
+kevinkace | CC0 1.0
+https://freesound.org/people/kevinkace/sounds/66777/
+66777_242154-hq.mp3
+wood.break 1: 0.040 -> 22.225; crate.break 2: 0.040 -> 29.145
+
+Crate Break 2.wav
+kevinkace | CC0 1.0
+https://freesound.org/people/kevinkace/sounds/66778/
+66778_242154-hq.mp3
+wood.break 2: 0.000 -> 22.945
+
+Crate Break 3.wav
+kevinkace | CC0 1.0
+https://freesound.org/people/kevinkace/sounds/66779/
+66779_242154-hq.mp3
+wood.break 3: 0.010 -> 23.365; crate.break 2: 0.010 -> 29.005
+
+Crate Break 4.wav
+kevinkace | CC0 1.0
+https://freesound.org/people/kevinkace/sounds/66780/
+66780_242154-hq.mp3
+wood.break 4: 0.010 -> 24.185; barrel.break 2: 0.010 -> 31.195
+
+Rock-various hits.wav
+ra_gun | CC0 1.0
+https://freesound.org/people/ra_gun/sounds/77465/
+77465_94000-hq.mp3
+hit.stone 2: 25.690 -> 0.830; hit.plaster 1: 61.630 -> 5.750; hit.plaster 3: 61.630 -> 7.140
+
+lightbulb_smash.wav
+pillonoise | CC0 1.0
+https://freesound.org/people/pillonoise/sounds/126465/
+126465_2120176-hq.mp3
+lamp.burst 1: 1.000 -> 45.145
+
+Light Bulb - Round Halogen - Breaking.wav
+R_Auten02 | CC0 1.0
+https://freesound.org/people/R_Auten02/sounds/167695/
+167695_2799430-hq.mp3
+bulb.pop 1: 0.710 -> 48.275
+
+Gravel Impacts and Falls.wav
+lolamadeus | CC0 1.0
+https://freesound.org/people/lolamadeus/sounds/179341/
+179341_544580-hq.mp3
+hit.stone 2: 0.450 -> 0.870; hit.stone 5: 2.360 -> 2.890; hit.plaster 1: 9.930 -> 5.800; hit.plaster 3: 11.340 -> 7.180
+
+Small Rock and Stone Hits.wav
+lolamadeus | CC0 1.0
+https://freesound.org/people/lolamadeus/sounds/179365/
+179365_544580-hq.mp3
+hit.stone 3: 4.390 -> 1.490; hit.stone 5: 10.050 -> 2.840
+
+Foley bullet hit metal 02.wav
+martian | CC0 1.0
+https://freesound.org/people/martian/sounds/182263/
+182263_84709-hq.mp3
+hit.iron 1: 4.470 -> 12.285; hit.iron 2: 10.560 -> 12.905; hit.iron 3: 12.410 -> 13.445; hit.iron 4: 7.290 -> 14.115; hit.thick 3: 2.450 -> 15.695
+
+Stick dropped onto concrete.wav
+mitmy | CC0 1.0
+https://freesound.org/people/mitmy/sounds/186909/
+186909_492203-hq.mp3
+wood.knock 4: 0.240 -> 35.805; wood.knock 5: 6.640 -> 36.045; bit.wood 1: 0.470 -> 56.275; bit.wood 2: 6.880 -> 56.495; bit.wood 3: 7.860 -> 56.735
+
+Metal pole, dropping, set down, metal ring.wav
+SpliceSound | CC0 1.0
+https://freesound.org/people/SpliceSound/sounds/188206/
+188206_1480854-hq.mp3
+iron.knock 1: 29.240 -> 38.525; iron.knock 2: 31.740 -> 38.985
+
+Smashing a Wooden Container
+Kreastricon62 | CC0 1.0
+https://freesound.org/people/Kreastricon62/sounds/241601/
+241601_4336114-hq.mp3
+crate.break 1: 0.000 -> 27.385
+
+Metal Sheet Hit
+Stereo Surgeon | CC0 1.0
+https://freesound.org/people/Stereo%20Surgeon/sounds/262516/
+262516_2297168-hq.mp3
+hit.tin 2: 0.000 -> 10.255
+
+Single rock hitting wood.wav
+worthahep88 | CC0 1.0
+https://freesound.org/people/worthahep88/sounds/319226/
+319226_3443504-hq.mp3
+hit.wood 1: 0.170 -> 7.800
+
+Single Rock hitting wood 4.wav
+worthahep88 | CC0 1.0
+https://freesound.org/people/worthahep88/sounds/319227/
+319227_3443504-hq.mp3
+hit.wood 2: 0.060 -> 8.140
+
+Single Rock hitting wood 2.wav
+worthahep88 | CC0 1.0
+https://freesound.org/people/worthahep88/sounds/319228/
+319228_3443504-hq.mp3
+hit.wood 5: 0.090 -> 9.300
+
+Glass Shattering and Falling
+221Beimesche | CC0 1.0
+https://freesound.org/people/221Beimesche/sounds/336425/
+336425_4663534-hq.mp3
+hit.glass 3: 0.000 -> 17.395; glass.fall 3: 0.000 -> 43.125; lamp.burst 3: 0.760 -> 47.255; bit.glass 5: 3.010 -> 54.995
+
+Clatter wood_11.wav
+deleted_user_2104797 | CC0 1.0
+https://freesound.org/people/deleted_user_2104797/sounds/349273/
+349273_2104797-hq.mp3
+barrel.break 1: 0.620 -> 30.525; wood.knock 6: 0.450 -> 36.305
+
+Anvil - Lokomo 125 kg - Hammer on 6mm steel 1 time
+ldezem | CC0 1.0
+https://freesound.org/people/ldezem/sounds/386129/
+386129_1655965-hq.mp3
+hit.thick 2: 0.000 -> 14.975
+
+Glass Tinkle 1.mp3
+FunWithSound | CC0 1.0
+https://freesound.org/people/FunWithSound/sounds/390731/
+390731_6456158-hq.mp3
+hit.glass 2: 0.240 -> 16.875; bit.glass 1: 0.240 -> 53.155
+
+Glass Tinkle 3.mp3
+FunWithSound | CC0 1.0
+https://freesound.org/people/FunWithSound/sounds/390732/
+390732_6456158-hq.mp3
+bit.glass 2: 0.140 -> 53.625
+
+Glass Tinkle 4.mp3
+FunWithSound | CC0 1.0
+https://freesound.org/people/FunWithSound/sounds/390735/
+390735_6456158-hq.mp3
+hit.glass 1: 0.150 -> 16.355; bit.glass 3: 0.150 -> 54.245
+
+Electric Sparks.wav
+kev_durr | CC0 1.0
+https://freesound.org/people/kev_durr/sounds/396470/
+396470_5415774-hq.mp3
+crackle 1: 3.160 -> 49.695; crackle 2: 7.950 -> 51.415
+
+Dropping ring on table
+afamiliarletter | CC0 1.0
+https://freesound.org/people/afamiliarletter/sounds/399368/
+399368_5293023-hq.mp3
+iron.knock 4: 0.470 -> 39.865; bit.iron 1: 0.570 -> 56.955
+
+Wood panel board cracking snapping long
+LampEight | CC0 1.0
+https://freesound.org/people/LampEight/sounds/400645/
+400645_706234-hq.mp3
+wood.snap 5: 58.310 -> 26.785; wood.snap 6: 60.780 -> 27.065
+
+Hard Glass Impact
+deleted_user_3656686 | CC0 1.0
+https://freesound.org/people/deleted_user_3656686/sounds/418194/
+418194_3656686-hq.mp3
+hit.glass 2: 0.000 -> 16.775
+
+G26-03-Bulbs Break.wav
+craigsmith | CC0 1.0
+https://freesound.org/people/craigsmith/sounds/438320/
+438320_2524442-hq.mp3
+bulb.pop 2: 13.570 -> 48.695; bulb.pop 3: 11.130 -> 49.215
+
+glass - baby food jar - shard dropped onto concrete 07.wav
+Anthousai | CC0 1.0
+https://freesound.org/people/Anthousai/sounds/447673/
+447673_5923045-hq.mp3
+bit.glass 4: 0.000 -> 54.715
+
+Electric sparks
+ihitokage | CC0 1.0
+https://freesound.org/people/ihitokage/sounds/449719/
+449719_1675920-hq.mp3
+crackle 3: 44.270 -> 52.335
+
+metal lid drop on floor ring.flac
+kyles | CC0 1.0
+https://freesound.org/people/kyles/sounds/453341/
+453341_612689-hq.mp3
+hoop 1: 0.140 -> 32.165; hoop 2: 9.730 -> 33.135; hoop 3: 16.350 -> 34.055
+
+Planks Clattering
+Fission9 | CC0 1.0
+https://freesound.org/people/Fission9/sounds/478238/
+478238_9395330-hq.mp3
+barrel.break 2: 3.170 -> 31.545
+
+Impact: Fabric 1
+Sheyvan | CC0 1.0
+https://freesound.org/people/Sheyvan/sounds/486396/
+486396_3248005-hq.mp3
+hit.cloth 1: 4.000 -> 17.935; hit.cloth 2: 7.000 -> 18.255; hit.cloth 3: 8.000 -> 18.575
+
+Firewood.wav
+babuhr | CC0 1.0
+https://freesound.org/people/babuhr/sounds/511942/
+511942_992150-hq.mp3
+wood.knock 7: 2.790 -> 36.645
+
+sheet metal sound four: Bang.wav
+trijohnstone | CC0 1.0
+https://freesound.org/people/trijohnstone/sounds/547979/
+547979_8838719-hq.mp3
+hit.tin 1: 15.460 -> 9.685; hit.tin 5: 1.780 -> 11.685
+
+Fluorescent Lightbulb Break.wav
+sandb1ns | CC0 1.0
+https://freesound.org/people/sandb1ns/sounds/558969/
+558969_1474550-hq.mp3
+lamp.burst 2: 0.000 -> 46.215
+
+Foley_Rocks_Stones_Impacts_Mono.wav
+Nox_Sound | CC0 1.0
+https://freesound.org/people/Nox_Sound/sounds/567701/
+567701_9250976-hq.mp3
+hit.stone 1: 1.560 -> 0.060; hit.stone 4: 12.400 -> 2.260
+
+Gravel Stone Dirt Debris Falling Small 1 12
+Sheyvan | CC0 1.0
+https://freesound.org/people/Sheyvan/sounds/569745/
+569745_3248005-hq.mp3
+hit.stone 1: 1.190 -> 0.110; hit.stone 3: 1.590 -> 1.540; hit.stone 4: 2.710 -> 2.320; hit.brick 1: 0.600 -> 3.510; hit.brick 4: 0.800 -> 5.230; hit.plaster 2: 1.190 -> 6.420; bit.stone 1: 0.360 -> 55.295; bit.stone 2: 0.600 -> 55.575; bit.stone 3: 2.710 -> 55.895
+
+Wooden Planks Dropping on Concrete, Breaking Wood
+TheLittleCrow | CC0 1.0
+https://freesound.org/people/TheLittleCrow/sounds/589866/
+589866_5672786-hq.mp3
+crate.break 1: 0.670 -> 27.735; crate.break 2: 5.360 -> 29.405; wood.knock 1: 2.900 -> 34.925; wood.knock 2: 8.460 -> 35.245; wood.knock 3: 10.770 -> 35.525
+
+Throwing Brick
+georgesavic | CC0 1.0
+https://freesound.org/people/georgesavic/sounds/593473/
+593473_11182796-hq.mp3
+hit.brick 2: 0.270 -> 4.030; hit.brick 2: 0.420 -> 4.090; hit.brick 3: 0.420 -> 4.660
+
+window breaking
+RangoAnimations | CC0 1.0
+https://freesound.org/people/RangoAnimations/sounds/613879/
+613879_5713695-hq.mp3
+glass.fall 2: 0.250 -> 41.505
+
+Tearing pieces of wood
+melle_teich | CC0 1.0
+https://freesound.org/people/melle_teich/sounds/628398/
+628398_12013381-hq.mp3
+hit.wood 1: 18.360 -> 7.815; hit.wood 4: 7.190 -> 8.980; wood.snap 3: 7.190 -> 25.895; wood.snap 4: 14.530 -> 26.265
+
+emergency button glass smash.wav
+vestibule-door | CC0 1.0
+https://freesound.org/people/vestibule-door/sounds/669721/
+669721_14100561-hq.mp3
+hit.glass 1: 0.500 -> 16.265; lamp.burst 3: 0.500 -> 47.135
+
+S31-17 Bullets hitting water.wav
+craigsmith | CC0 1.0
+https://freesound.org/people/craigsmith/sounds/675947/
+675947_2524442-hq.mp3
+hit.water 1: 4.220 -> 19.995; hit.water 2: 6.890 -> 20.565; hit.water 3: 8.580 -> 21.185; hit.water 4: 11.090 -> 21.655
+
+S09-05 Wooden barrel drop; several.wav
+craigsmith | CC0 1.0
+https://freesound.org/people/craigsmith/sounds/675975/
+675975_2524442-hq.mp3
+crate.knock 1: 1.370 -> 37.165; crate.knock 2: 18.580 -> 37.605; crate.knock 3: 30.980 -> 38.085
+
+Chopping a tree trunk with an Axe. OWI.wav
+JesterWhoo | CC0 1.0
+https://freesound.org/people/JesterWhoo/sounds/706978/
+706978_14781925-hq.mp3
+hit.wood 3: 4.460 -> 8.560
+
+Hitting a brick with a sledgehammer. OWI.wav
+JesterWhoo | CC0 1.0
+https://freesound.org/people/JesterWhoo/sounds/706979/
+706979_14781925-hq.mp3
+hit.brick 1: 0.990 -> 3.460
+
+bricks
+mono832 | CC0 1.0
+https://freesound.org/people/mono832/sounds/735273/
+735273_11938538-hq.mp3
+hit.brick 3: 15.300 -> 4.610; hit.brick 4: 5.110 -> 5.180; hit.plaster 2: 19.110 -> 6.370
+
+Glass panel shattering
+LukaCafuka | CC0 1.0
+https://freesound.org/people/LukaCafuka/sounds/758207/
+758207_16236894-hq.mp3
+glass.fall 1: 0.060 -> 40.285
+
+CLOTHRip-Rip quick_JvZ_OwSFX
+Joshua_van_Zyl | CC0 1.0
+https://freesound.org/people/Joshua_van_Zyl/sounds/764888/
+764888_16528747-hq.mp3
+hit.cloth 3: 2.560 -> 18.585
+
+WOODImpt_Large Axe Chopping Small Log_HvD_OwSFX
+Hano_van_Dalen | CC0 1.0
+https://freesound.org/people/Hano_van_Dalen/sounds/767326/
+767326_15758192-hq.mp3
+hit.wood 4: 4.440 -> 8.960
+
+Metal Plate Hit 5
+loganzsound | CC0 1.0
+https://freesound.org/people/loganzsound/sounds/784156/
+784156_16682330-hq.mp3
+hit.thick 1: 0.000 -> 14.635
+
+Sheet Metal Impacts
+rosshutton | CC0 1.0
+https://freesound.org/people/rosshutton/sounds/806649/
+806649_14713830-hq.mp3
+hit.tin 3: 31.180 -> 10.625
+
+rings falling
+siohf.b | CC0 1.0
+https://freesound.org/people/siohf.b/sounds/816513/
+816513_17433103-hq.mp3
+iron.knock 3: 2.100 -> 39.345; bit.iron 2: 2.560 -> 57.275
+
+DESTRCrsh_ sledgehammer hitting drywall stonewall variation construction debris hard continous_GABR_FCS2
+jerry.berumen | CC0 1.0
+https://freesound.org/people/jerry.berumen/sounds/827432/
+827432_6753194-hq.mp3
+hit.plaster 1: 16.060 -> 5.750; hit.plaster 2: 12.750 -> 6.370; hit.plaster 3: 9.630 -> 7.140
+
+tin_can_empty
+j1987 | CC0 1.0
+https://freesound.org/people/j1987/sounds/829242/
+829242_367313-hq.mp3
+hit.tin 4: 41.420 -> 11.195
+
+Paper impacts indoor
+pushkin | CC0 1.0
+https://freesound.org/people/pushkin/sounds/855035/
+855035_336074-hq.mp3
+hit.paper 1: 23.750 -> 19.005; hit.paper 2: 3.420 -> 19.375; hit.paper 3: 27.500 -> 19.695
+
+WOODBrk_Layered Cracking Thin Plywood Board Splinters x 7
+harrisonlace | CC0 1.0
+https://freesound.org/people/harrisonlace/sounds/873248/
+873248_9839964-hq.mp3
+hit.wood 2: 4.750 -> 8.150; hit.wood 5: 11.540 -> 9.315; wood.snap 1: 4.750 -> 24.805; wood.snap 2: 13.110 -> 25.175

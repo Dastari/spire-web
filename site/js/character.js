@@ -21,7 +21,7 @@ const PLACES = Object.fromEntries([
 
 const pictureOf = (id) => ITEMS[id]?.picture || id;
 
-function createCharacter({ input, me, wall, lamp, wears, loaded, physical }) {
+function createCharacter({ input, me, wall, lamp, wears, loaded, physical, showcase }) {
   const STORE = "lowtown.worn", SEEN = "lowtown.things", // what she wears, and what there was when that was kept
     KIND = { Weapons: "weapon", Armour: "armour", Clothing: "clothing", Pockets: "use" },
     ARM = ["Damage", "Speed", "Range"], GUARD = ["Cuts", "Blows", "Heat"],
@@ -198,16 +198,17 @@ function createCharacter({ input, me, wall, lamp, wears, loaded, physical }) {
   const free = (yaw) => wall(me.x, me.y, me.z + 1.1, -Math.sin(yaw), -Math.cos(yaw), 0, FAR + SHY) - SHY;
   /** The camera while the screen is open. It stands in front of her and stays there; she turns. */
   function look(dt) {
-    const pull = input.holding.has(7) - input.holding.has(6);
+    // While a thing is shown large, triggers and stick are for that.
+    const stick = showcase.shown ? { x: 0, y: 0 } : input.look, pull = showcase.shown ? 0 : input.holding.has(7) - input.holding.has(6);
     if (pull) closer(Math.exp(pull * dt * 1.7));
-    if (input.look.y) near.y -= input.look.y * dt * 0.9;
+    if (stick.y) near.y -= stick.y * dt * 0.9;
     const want = aimed();
     if (!shot) {
       // Straight ahead of her, or as near to that as there is room.
       from = me.yaw + Math.PI + ([0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3].find((a) => free(me.yaw + Math.PI + a) >= FAR - 0.1) ?? 0);
       shot = { at: [...want], far: Math.max(1.6, free(from)) };
     }
-    turn.step(dt, input.look.x);
+    turn.step(dt, stick.x);
     const k = 1 - Math.exp(-dt * 9);
     shot.at.forEach((v, i) => (shot.at[i] += (want[i] - v) * k));
     const yaw = from,
@@ -245,6 +246,22 @@ function createCharacter({ input, me, wall, lamp, wears, loaded, physical }) {
   } });
   /** Rounds in a magazine or a box, and in the gun. */
   const holds = (id) => (id === "skorpion" ? loaded?.() : ammo.of(id));
+  /** What the large view of a thing shows with it. More buttons go into `acts`. */
+  const about = (id) => {
+    // What lies in a place that is not shown is neither offered nor taken off.
+    const lies = (o) => Object.keys(worn).find((p) => worn[p] === o), hidden = (o) => lies(o) && !PLACES[lies(o)].group,
+      it = ITEMS[id], on = lies(id), to = on || home(id), alike = (o) => (to ? PLACES[to].fits.includes(ITEMS[o].fits) : ITEMS[o].fits === it.fits),
+      swap = (o) => (lies(o) ? change(lies(o), null) : home(o) && change(home(o), o));
+    return {
+      name: it.name, thing: pictureOf(id), rounds: holds(id), card: card(id, to),
+      acts: [
+        to && !hidden(id) && { label: on ? "Unequip" : "Equip", onPress: () => swap(id) },
+        ammo.room(id) > 0 && { label: "Fill", onPress: () => { while (ammo.press(id)); ui.update(); } },
+      ].filter(Boolean),
+      others: Object.keys(ITEMS).filter((o) => alike(o) && !hidden(o)).map((o) => ({ id: o, thing: pictureOf(o), kind: kindOf(ITEMS[o]), label: ITEMS[o].name, count: holds(o), worn: !!lies(o), onContext: () => swap(o) })),
+    };
+  };
+  const inspect = (id) => ((choosing = trying = null), showcase.open(id, about));
   /** What else would go there. */
   const spare = (p) => loose().filter((id) => p.fits.includes(ITEMS[id].fits));
   /** A place on her, with whatever is in it. */
@@ -254,7 +271,7 @@ function createCharacter({ input, me, wall, lamp, wears, loaded, physical }) {
       key: p.id, place: p.id, size, fill, label: /^(Armour|Clothing)$/.test(p.group) ? `${p.label}, ${p.group.toLowerCase()}` : p.label, value: (two ? ITEMS[worn.main] : it)?.name || "empty", tipTo,
       thing: pictureOf(two ? worn.main : id), count: holds(id), kind: KIND[p.group], empty: p.empty, lifted: two || (moving && moving.id === id), on: choosing === p.id,
       state: moving ? (fits(moving.id, p.id) ? "allowed" : moving.over === p.id ? "invalid" : "barred") : undefined, over: moving?.over === p.id,
-      onPress: () => (choosing = choosing === p.id || !(id || spare(p).length) ? null : p.id), onContext: () => change(p.id, null),
+      onPress: () => (id ? inspect(id) : (choosing = choosing === p.id || !spare(p).length ? null : p.id)), onContext: () => change(p.id, null),
       onKey: (e) => /^(Delete|Backspace)$/.test(e.code) && (change(p.id, null), true),
       tip: moving || choosing ? undefined : it ? beside(id, p.id) : named ? undefined : p.label, drag: it ? drag(id, size) : undefined,
     });
@@ -319,7 +336,7 @@ function createCharacter({ input, me, wall, lamp, wears, loaded, physical }) {
       const to = home(id);
       return kit.slot({
         key: id, size: "md", fill: true, thing: pictureOf(id), count: holds(id), kind: kindOf(ITEMS[id]), label: ITEMS[id].name, lifted: kit.carried?.id === id, tipTo: "right",
-        tip: kit.carried ? undefined : beside(id, to), drag: drag(id, "md"), onPress: () => to && change(to, id), onContext: () => to && change(to, id),
+        tip: kit.carried ? undefined : beside(id, to), drag: drag(id, "md"), onPress: () => inspect(id), onContext: () => to && change(to, id),
         onHover: (over) => !kit.carried && (trying = over && to ? [to, id] : null), onFocus: (on) => ui.seen && (trying = on && to ? [to, id] : null),
       });
     };
@@ -397,7 +414,7 @@ function createCharacter({ input, me, wall, lamp, wears, loaded, physical }) {
     ui.update();
   }
   return {
-    view, close, look, change, ammo,
+    view, close, look, inspect, change, ammo,
     get open() { return open; },
     get worn() { return { ...worn }; },
     /** How near the camera has come, 1 for all of her. */
@@ -413,6 +430,7 @@ function createCharacter({ input, me, wall, lamp, wears, loaded, physical }) {
       open = true;
       tab = "Character";
       from = me.yaw + Math.PI;
+      showcase.warm();
       ui.seen = ui.keyed;
       input.clear();
       ui.update();

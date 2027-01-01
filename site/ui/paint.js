@@ -284,19 +284,28 @@ function createPainter(gl) {
   const STRIDE = 24;
   let floats = new Float32Array(STRIDE * 1024),
     words = new Uint32Array(floats.buffer),
-    n = 0;
+    n = 0,
+    marks = [], // where the list is interrupted: { at, picture } for one with a texture of its own, { at, blur }
+    first = 0; // the instance the attributes start at
   const vao = gl.createVertexArray(),
     buffer = gl.createBuffer();
   gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   for (let i = 0; i < 9; i++) {
     gl.enableVertexAttribArray(i);
-    if (i < 5) gl.vertexAttribPointer(i, 4, gl.FLOAT, false, STRIDE * 4, i * 16);
-    else if (i < 8) gl.vertexAttribPointer(i, 4, gl.UNSIGNED_BYTE, true, STRIDE * 4, 80 + (i - 5) * 4);
-    else gl.vertexAttribPointer(8, 1, gl.FLOAT, false, STRIDE * 4, 92);
     gl.vertexAttribDivisor(i, 1);
   }
+  /** WebGL cannot start in the middle of a list of instances, but its attributes can. */
+  function startAt(i) {
+    const o = (first = i) * STRIDE * 4;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for (let i = 0; i < 9; i++)
+      if (i < 5) gl.vertexAttribPointer(i, 4, gl.FLOAT, false, STRIDE * 4, o + i * 16);
+      else if (i < 8) gl.vertexAttribPointer(i, 4, gl.UNSIGNED_BYTE, true, STRIDE * 4, o + 80 + (i - 5) * 4);
+      else gl.vertexAttribPointer(8, 1, gl.FLOAT, false, STRIDE * 4, o + 92);
+  }
+  startAt(0);
   gl.bindVertexArray(null);
+  let glass = null; // what blurs the page, see blurring()
 
   let scale = 1, // canvas pixels for a page pixel
     k = 1, ox = 0, oy = 0; // what a node being scaled or moved adds
@@ -305,6 +314,9 @@ function createPainter(gl) {
     clip: null, // [x0, y0, x1, y1, corner] on the page
     get round() { return round; },
     get count() { return n; },
+    held: false, // while this is true, what lies behind the blur is kept as it is and need not be drawn
+    /** Whether there is something to keep. */
+    get kept() { return !!glass?.full && glass.w === gl.canvas.width && glass.h === gl.canvas.height; },
   };
   const NONE = [0, 0, 0, 0];
   const pack = (c, alpha = p.alpha) =>
@@ -351,6 +363,7 @@ function createPainter(gl) {
       if (to !== scale) wipe();
       scale = to;
       n = 0;
+      marks = [];
       p.alpha = 1;
       p.clip = null;
       k = 1;
@@ -430,9 +443,30 @@ function createPainter(gl) {
       const s = snap(x, y, size, size);
       if (c) put(LETTER, s[0], s[1], k === 1 ? px : s[2], k === 1 ? px : s[3], [c.u0, c.v0, c.u1, c.v1], NONE, 0, turn, color, null, null, 0);
     },
-    /** An item picture in its materials. */
+    /** The picture of an item: its photograph, or a drawing where there is none. */
     thing(name, x, y, size) {
-      this.picture("t " + name, x, y, size, size, (ink) => drawThing(ink, name, size));
+      const photo = PICTURES.of(name);
+      if (!photo) return this.picture("t " + name, x, y, size, size, (ink) => drawThing(ink, name, size));
+      this.picture("i " + name, x, y, size, size, (ink) => {
+        ink.scale(1 / scale, 1 / scale);
+        ink.drawImage(PICTURES.sized(photo, Math.ceil(size * scale)), 0, 0);
+      });
+    },
+    /** A picture that is on the graphics card, its first row at the bottom, premultiplied. `of` gives its texture when it is shown. */
+    texture(of, x, y, w, h) {
+      if (!of()) return;
+      marks.push({ at: n, picture: of });
+      put(IMAGE, ...snap(x, y, w, h), [0, 1, 1, 0], NONE, 0, 0, paintOf("white"), null, null, 0);
+    },
+    /** Blurs and darkens everything painted so far, the game too. Both from 0 to 1. */
+    blur(amount, dark) {
+      marks.push({ at: n, blur: [amount, dark] });
+    },
+    /** Gives back the memory of the blur. */
+    unblur() {
+      p.held = false;
+      glass?.drop();
+      glass = null;
     },
     /** The mark of an empty slot, in one colour. */
     mark(name, x, y, size, color) {
@@ -458,23 +492,40 @@ function createPainter(gl) {
       upload();
     },
     /** Show the list. It stays as it is until the next `begin`. */
-    show(first = 0, count = n, opacity = 1) {
-      if (!count) return;
-      const { canvas } = gl;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.disable(gl.DEPTH_TEST);
-      gl.disable(gl.CULL_FACE);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(program);
+    show(opacity = 1) {
+      const { canvas } = gl, before = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+      // What is hidden behind a blur that is kept is left out.
+      const keep = p.held && p.kept, veil = keep ? marks.findLastIndex((m) => m.blur) : -1;
+      let i = Math.max(0, veil), from = veil < 0 ? 0 : marks[veil].at;
+      const run = (to, picture) => {
+        if (to <= from) return;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.CULL_FACE);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(program);
+        bindSheet();
+        if (picture) gl.bindTexture(gl.TEXTURE_2D, picture);
+        gl.uniform1i(at.atlas, 0);
+        gl.uniform2f(at.size, canvas.width, canvas.height);
+        gl.uniform4f(at.shift, 0, 0, opacity, 0);
+        gl.bindVertexArray(vao);
+        if (first !== from) startAt(from);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, to - from);
+        from = to;
+      };
+      for (; i < marks.length; i++) {
+        const m = marks[i];
+        run(m.at);
+        if (m.blur) {
+          glass ||= blurring(gl);
+          glass.show(...m.blur, keep);
+        } else run(m.at + 1, m.picture());
+      }
+      run(n);
       bindSheet();
-      gl.uniform1i(at.atlas, 0);
-      gl.uniform2f(at.size, canvas.width, canvas.height);
-      gl.uniform4f(at.shift, 0, 0, opacity, 0);
-      const before = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
-      gl.bindVertexArray(vao);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
       gl.bindVertexArray(before);
       gl.disable(gl.BLEND);
     },
@@ -504,6 +555,146 @@ function createPainter(gl) {
   }
   return p;
 }
+
+/**
+ * Blurs the canvas as it is: half its size, then smaller and smaller and back up, a few points each time. That costs
+ * about as much as drawing the page once, and nothing at all when the last one is kept.
+ */
+function blurring(gl) {
+  const VS = `#version 300 es
+out vec2 uv; void main() { uv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.; gl_Position = vec4(uv * 2. - 1., 0., 1.); }`,
+    HEAD = "#version 300 es\nprecision highp float; uniform sampler2D from; uniform vec2 px; uniform vec4 how; in vec2 uv; out vec4 o;\nvec3 t(float x, float y) { return texture(from, uv + vec2(x, y) * px).rgb; }\n",
+    programs = [
+      "o = vec4(t(0., 0.) * .5 + (t(1., 1.) + t(-1., 1.) + t(1., -1.) + t(-1., -1.)) * .125, 1.);",
+      "o = vec4((t(-1., 0.) + t(1., 0.) + t(0., 1.) + t(0., -1.) + 2. * (t(.5, .5) + t(-.5, .5) + t(.5, -.5) + t(-.5, -.5))) / 12., 1.);",
+      // On the page: darker, more so at its edges, and with a little noise, or dark colours would show in steps.
+      "vec2 q = uv * 2. - 1.; float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5; vec3 c = t(0., 0.) * (1. - how.y) * (1. - .3 * how.y * dot(q, q)) + n / 255.; o = vec4(max(c, 0.) * how.x, how.x);",
+    ].map((body) => {
+      const q = gl.createProgram();
+      for (const [kind, source] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, HEAD + `void main() { ${body} }`]]) {
+        const s = gl.createShader(kind);
+        gl.shaderSource(s, source);
+        gl.compileShader(s);
+        gl.attachShader(q, s);
+      }
+      gl.linkProgram(q);
+      return { q, ...Object.fromEntries(["from", "px", "how"].map((k) => [k, gl.getUniformLocation(q, k)])) };
+    });
+  const empty = gl.createVertexArray();
+  let rooms = [];
+  function room(w, h, format) {
+    const t = gl.createTexture(), f = gl.createFramebuffer();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h);
+    for (const [k, v] of [["MIN_FILTER", "LINEAR"], ["MAG_FILTER", "LINEAR"], ["WRAP_S", "CLAMP_TO_EDGE"], ["WRAP_T", "CLAMP_TO_EDGE"]]) gl.texParameteri(gl.TEXTURE_2D, gl["TEXTURE_" + k], gl[v]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    return { t, f, w, h };
+  }
+  function pass({ q, from, px, how }, source, to, amount = 0, dark = 0) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to?.f || null);
+    gl.viewport(0, 0, to?.w || gl.canvas.width, to?.h || gl.canvas.height);
+    gl.useProgram(q);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, source.t);
+    gl.bindSampler(0, null);
+    gl.uniform1i(from, 0);
+    gl.uniform2f(px, 1 / source.w, 1 / source.h);
+    gl.uniform4f(how, amount, dark, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  const me = {
+    w: 0, h: 0, full: false,
+    drop() {
+      for (const r of rooms) gl.deleteTexture(r.t), gl.deleteFramebuffer(r.f);
+      rooms = [];
+      me.full = false;
+    },
+    show(amount, dark, keep) {
+      const { width, height } = gl.canvas, [down, up, onto] = programs;
+      for (const k of ["DEPTH_TEST", "CULL_FACE", "BLEND", "SCISSOR_TEST"]) gl.disable(gl[k]);
+      gl.bindVertexArray(empty);
+      if (!keep) {
+        if (me.w !== width || me.h !== height || !rooms.length) {
+          me.drop();
+          [me.w, me.h] = [width, height];
+          // The same width on a page of twice as many points needs one step more.
+          rooms = (width / innerWidth > 1.5 ? [2, 4, 8, 16] : [2, 4, 8]).map((k, i) => room(Math.ceil(width / k), Math.ceil(height / k), i ? gl.RGB10_A2 : gl.RGBA8));
+        }
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, rooms[0].f);
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, rooms[0].w, rooms[0].h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+        for (let i = 1; i < rooms.length; i++) pass(down, rooms[i - 1], rooms[i]);
+        for (let i = rooms.length - 1; i > 1; i--) pass(up, rooms[i], rooms[i - 1]);
+        me.full = true;
+      }
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      pass(onto, rooms[1], null, amount, dark);
+    },
+  };
+  return me;
+}
+
+/**
+ * Photographs of the items, by the name of their picture. pipeline/shots.cjs takes them of the real models, and they
+ * come with the first files of the page.
+ */
+const PICTURES = (() => {
+  const all = new Map(), sizes = new Map();
+  /** How much of its neighbours a point of a smaller picture takes, by their distance. */
+  const near = (x) => (x = Math.abs(x)) < 1e-6 ? 1 : x >= 2 ? 0 : (2 * Math.sin(Math.PI * x) * Math.sin((Math.PI * x) / 2)) / (Math.PI * x) ** 2;
+  /** One direction, turned on its side, so that twice gives both. Four numbers a point, colours by their cover. */
+  function thinner(from, w, h, to) {
+    const out = new Float32Array(to * h * 4), step = w / to, wide = Math.max(1, step);
+    for (let x = 0; x < to; x++) {
+      const mid = (x + 0.5) * step - 0.5, a = Math.max(0, Math.ceil(mid - wide * 2)), b = Math.min(w - 1, Math.floor(mid + wide * 2)), part = [];
+      let sum = 0;
+      for (let i = a; i <= b; i++) sum += (part[i - a] = near((i - mid) / wide));
+      for (let y = 0; y < h; y++) for (let k = 0; k < 4; k++) {
+        let v = 0;
+        for (let i = a; i <= b; i++) v += from[(y * w + i) * 4 + k] * part[i - a];
+        out[(x * h + y) * 4 + k] = v / sum;
+      }
+    }
+    return out;
+  }
+  const sheet = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+  return {
+    of: (name) => all.get(name),
+    /** Those among the page's files: item-<name>.webp. */
+    fetch(files) {
+      for (const key in files) {
+        const [, name] = key.match(/^item-(.+)\.webp$/) || [];
+        if (name) files[key].then((blob) => this.add(name, blob)).catch(() => {}); // then its drawing stays
+      }
+    },
+    async add(name, blob) {
+      const image = await createImageBitmap(blob), { width: w, height: h } = image, ink = sheet(w, h).getContext("2d", { willReadFrequently: true });
+      ink.drawImage(image, 0, 0);
+      image.close();
+      const { data } = ink.getImageData(0, 0, w, h), points = Float32Array.from(data);
+      for (let i = 0; i < points.length; i += 4) for (let k = 0; k < 3; k++) points[i + k] *= points[i + 3] / 255;
+      all.set(name, { name, w, h, points });
+      ui.update();
+    },
+    /** One as a square of so many points. Browsers differ in how well they make a picture smaller, so it is done here. */
+    sized({ name, w, h, points }, px) {
+      const key = name + px, old = sizes.get(key);
+      if (old) return old;
+      const small = thinner(thinner(points, w, h, px), h, px, px), c = sheet(px, px), ink = c.getContext("2d"), image = ink.createImageData(px, px);
+      for (let i = 0; i < small.length; i += 4) {
+        const a = (image.data[i + 3] = Math.max(0, Math.min(255, small[i + 3])));
+        for (let k = 0; k < 3; k++) image.data[i + k] = a > 0.5 ? (small[i + k] * 255) / a : 0;
+      }
+      ink.putImageData(image, 0, 0);
+      if (sizes.size > 60) sizes.clear();
+      sizes.set(key, c);
+      return c;
+    },
+  };
+})();
 
 function drawThing(ink, name, px) {
   const [[x, y, s], ...parts] = THINGS[name] || [[0, 0, 1]]; // without a picture the slot stays empty

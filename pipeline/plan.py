@@ -14,7 +14,7 @@ site = Path(__file__).resolve().parents[1] / "site/data"
 output = Path(os.environ.get("SPIRE_OUT") or site)
 SMALL = 64
 # What the first picture needs. The rest arrives while one looks around.
-FIRST = ["mesh", "lighting", "fog", "figure", "preview", "sable-"]
+FIRST = ["mesh", "lighting", "fog", "figure", "preview", "sable-", "item-"]
 
 
 def refresh():
@@ -30,7 +30,7 @@ def refresh():
     sheet.save(output / "preview.webp", quality=88, method=6, exact=True)
     files = plan["files"]
     files["preview"] = "preview.webp"
-    files.update({f.name: f.name for kind in ("sable-*", "arms-*") for f in sorted(site.glob(kind))})  # see sable.py and arms.py
+    files.update({f.name: f.name for kind in ("sable-*", "arms-*", "item-*") for f in sorted(site.glob(kind))})  # see sable.py, arms.py and shots.cjs
     names = [n for n in [*files.values(), *(n for _, n in plan["surfaces"])] if (output / n).exists()]
     plan["first"] = [k for first in FIRST for k in files if k == first or (first[-1] == "-" and k.startswith(first))]
     plan["sizes"] = {n: (output / n).stat().st_size for n in names}

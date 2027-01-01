@@ -62,18 +62,20 @@ const cityNav = (() => {
       }
     }
     if (best === null) return null;
-    for (const [cx, cy, c, s, hx, hy, lo, hi] of walls.get(k) || []) {
-      if (hi < best + 0.2 || lo > best + 1.7) continue;
-      const dx = x - cx,
-        dy = y - cy;
-      if (
-        Math.abs(c * dx + s * dy) < hx + 0.26 &&
-        Math.abs(c * dy - s * dx) < hy + 0.26
-      )
-        return null;
-    }
+    for (const w of walls.get(k) || [])
+      if (w.left ? w.left.some((t) => bars(t, x, y, best)) : bars(w, x, y, best)) return null;
     return best;
   }
+  /** Does that wall stand in the way of someone on a floor at z? */
+  function bars([cx, cy, c, s, hx, hy, lo, hi], x, y, z) {
+    const dx = x - cx,
+      dy = y - cy;
+    return hi >= z + 0.2 && lo <= z + 1.7 && Math.abs(c * dx + s * dy) < hx + 0.26 && Math.abs(c * dy - s * dx) < hy + 0.26;
+  }
+  // Crates and barrels, written like walls. Several that stand close together are one
+  // wall in the plan, and when one of them goes the others stand for themselves.
+  let small = [];
+  const over = (w, [x, y, , , , , lo]) => w[4] < 1.3 && w[5] < 1.3 && Math.abs(w[2] * (x - w[0]) + w[3] * (y - w[1])) < w[4] && Math.abs(w[2] * (y - w[1]) - w[3] * (x - w[0])) < w[5] && lo > w[6] - 0.3 && lo < w[7];
 
   // ------------------------------------------------------------- timetable
   // Six stops round the promenade. The clock decides where the train is, so
@@ -447,6 +449,19 @@ const cityNav = (() => {
   }
   return {
     stand,
+    /** What of the small things can go: [x, y, cos, sin, half its width, half its depth, bottom, top] each. */
+    loose: (things) => (small = things),
+    /** Such a thing that stood there is gone, or is back. */
+    clear(x, y, z, gone = true) {
+      const t = small.find((t) => Math.hypot(t[0] - x, t[1] - y, t[6] - z) < 0.05);
+      if (!t) return;
+      t.gone = gone;
+      for (const w of new Set([...walls.values()].flat())) {
+        if (!over(w, t)) continue;
+        const all = small.filter((o) => over(w, o)), left = all.filter((o) => !o.gone);
+        w.left = left.length < all.length ? left : null;
+      }
+    },
     stairs: () => onStairs,
     /** What the floor last stood on is made of: stone, brick, metal, timber. */
     ground: () => ["stone", "brick", "metal", "timber"][under],

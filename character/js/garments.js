@@ -82,16 +82,19 @@ export async function createGarments(gl, body, url, art) {
   const make = (data, use = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, use); return b; },
     link = (at, b, wide, kind = gl.FLOAT, unit = false, whole = false) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(at); whole ? gl.vertexAttribIPointer(at, wide, kind, 0, 0) : gl.vertexAttribPointer(at, wide, kind, unit, 0, 0); };
   const vao = gl.createVertexArray(), bufP = make(pos, gl.DYNAMIC_DRAW), bufN = make(nor, gl.DYNAMIC_DRAW);
-  gl.bindVertexArray(vao);
-  link(0, bufP, 3); link(1, bufN, 3); link(2, make(uv), 2); link(3, make(a.bone), 4, gl.UNSIGNED_BYTE, false, true); link(4, make(a.weight), 4, gl.UNSIGNED_BYTE, true); link(5, make(home), 3); link(6, make(what), 2, gl.UNSIGNED_BYTE, false, true); gl.disableVertexAttribArray(7);
+  const fixed = [make(uv), make(a.bone), make(a.weight), make(home), make(what)], order = gl.createBuffer();
+  const wire = (P, N) => { link(0, P, 3); link(1, N, 3); link(2, fixed[0], 2); link(3, fixed[1], 4, gl.UNSIGNED_BYTE, false, true); link(4, fixed[2], 4, gl.UNSIGNED_BYTE, true); link(5, fixed[3], 3); link(6, fixed[4], 2, gl.UNSIGNED_BYTE, false, true); gl.disableVertexAttribArray(7); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order); };
+  gl.bindVertexArray(vao); wire(bufP, bufN);
   const all = new Uint16Array(a.index0.length + a.index1.length + a.index2.length); all.set(a.index0); all.set(a.index1, a.index0.length); all.set(a.index2, a.index0.length + a.index1.length);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, all, gl.STATIC_DRAW); gl.bindVertexArray(null);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, all, gl.STATIC_DRAW); gl.bindVertexArray(null);
   { let at = 0; for (let l = 0; l < 3; l++) for (const p of plan.pieces) { (p.first ||= [])[l] = at; at += p.count[l]; } }
   // ---- nets
   const nets = plan.nets, cloth = createCloth(nets, a["net position"], a["net bone"], a["net weight"], await settings.pause(engine())), WIDE = 64, rows = nets.reduce((s, m) => s + m.rows, 0), netT = texture(gl, gl.RGBA32F, WIDE, rows, { min: gl.NEAREST, mag: gl.NEAREST }), netData = new Float32Array(WIDE * rows * 4);
   const GRID = { under: [193, 20], skirt: [289, 22], apron: [25, 26], flap: [25, 22], tail_left: [9, 40], tail_right: [9, 40] }; let W = 289, Hh = 0, row = 0, tall = 0;
   for (const m of nets) { m.open = m.part || 0; m.row = row; row += m.rows; const [w, h] = GRID[m.name]; m.region = [0, tall, w, h]; tall += h; } Hh = tall;
-  const places = texture(gl, gl.RGBA32F, W, Hh, { min: gl.NEAREST, mag: gl.NEAREST }), facing = texture(gl, gl.RGBA16F, W, Hh, { min: gl.NEAREST, mag: gl.NEAREST }), placesF = target(gl, [places]), facingF = target(gl, [facing]);
+  /** Where the hanging sheets are worked out. */
+  const sheetRoom = () => { const places = texture(gl, gl.RGBA32F, W, Hh, { min: gl.NEAREST, mag: gl.NEAREST }), facing = texture(gl, gl.RGBA16F, W, Hh, { min: gl.NEAREST, mag: gl.NEAREST }); return { places, facing, placesF: target(gl, [places]), facingF: target(gl, [facing]) }; },
+    mine = { ...sheetRoom(), vao }, { placesF, facingF } = mine;
   // The sheet: which texel, where on the pattern, how far from the edges.
   const S = { cell: [], at: [], rest: [], what: [], rim: [], index: [[], [], []], bone: [], weight: [] };
   for (const m of nets) {
@@ -130,25 +133,125 @@ export async function createGarments(gl, body, url, art) {
   const gather = (at, by, count, out, piece) => { const B = body.base, Q = body.shaped; for (let i = 0; i < count; i++) { const C = piece && beneath[piece[i]] ? body.cutFor : body.lacedFor; let x = 0, y = 0, z = 0; for (let k = 0; k < 8; k++) { const w = by[i * 8 + k] / 255, j = at[i * 8 + k] * 3; if (!w) continue; x += w * (Q[j] - B[j] - C[j]); y += w * (Q[j + 1] - B[j + 1] - C[j + 1]); z += w * (Q[j + 2] - B[j + 2] - C[j + 2]); } out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z; } return out; };
   const smooth = (p) => { const s = new Float32Array(n * 3), I = a.index0; for (let t = 0; t < I.length; t += 3) { const i = I[t] * 3, j = I[t + 1] * 3, k = I[t + 2] * 3, ax = p[j] - p[i], ay = p[j + 1] - p[i + 1], az = p[j + 2] - p[i + 2], bx = p[k] - p[i], by = p[k + 1] - p[i + 1], bz = p[k + 2] - p[i + 2], x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const q of [i, j, k]) { s[q] += x; s[q + 1] += y; s[q + 2] += z; } } for (let i = 0; i < n * 3; i += 3) { const l = Math.hypot(s[i], s[i + 1], s[i + 2]) || 1; s[i] /= l; s[i + 1] /= l; s[i + 2] /= l; } return s; };
   let flatN = null, netShift = new Float32Array(cloth.count * 3);
-  /** Cut every garment to the body as it is now shaped. */
-  function fit() {
+  /** Cut every garment to the body as it is now shaped: places, directions, and how far the nets move. */
+  function cut(pos, nor, netShift) {
     deltas = gather(a.fitAt, a.fitBy, n, deltas || new Float32Array(n * 3), a.piece); let far = 0; for (let i = 0; i < n * 3; i++) { pos[i] = base[i] + deltas[i]; far = Math.max(far, Math.abs(deltas[i])); }
     if (far > 1e-5) { flatN ||= smooth(base); const s = smooth(pos); for (let i = 0; i < n * 3; i += 3) { const v = [0, 1, 2].map((k) => baseN[i + k] + s[i + k] - flatN[i + k]), l = Math.hypot(...v) || 1; nor[i] = v[0] / l; nor[i + 1] = v[1] / l; nor[i + 2] = v[2] / l; } } else nor.set(baseN);
-    gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, bufP); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos); gl.bindBuffer(gl.ARRAY_BUFFER, bufN); gl.bufferSubData(gl.ARRAY_BUFFER, 0, nor);
     gather(a["net fitAt"], a["net fitBy"], cloth.count, netShift);
     for (const m of nets) for (let c = 0; c < m.cols; c++) for (let r = 1; r < m.rows; r++) { const i = (m.first + r * m.cols + c) * 3, j = (m.first + Math.min(r, 3) * m.cols + c) * 3, t = r / (m.rows - 1); netShift[i + 1] *= 1 - t; void j; }
+  }
+  function fit() {
+    cut(pos, nor, netShift);
+    gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, bufP); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos); gl.bindBuffer(gl.ARRAY_BUFFER, bufN); gl.bufferSubData(gl.ARRAY_BUFFER, 0, nor);
     cloth.fit(netShift); stale = true;
   }
+  /**
+   * The same clothes a second time, cut to the body as it is now and standing still, with cloth of their own: for a
+   * large picture of them with nobody inside. The bones are used up here: what is left are three parts, the middle
+   * and her two feet. bones: 88 rows of 12 numbers.
+   */
+  function again(E, bones) {
+    const own = { ...sheetRoom(), cloth: createCloth(nets, a["net position"], a["net bone"], a["net weight"], E), vao: gl.createVertexArray(), pieces: [] }, P2 = new Float32Array(n * 3), N2 = new Float32Array(n * 3), shift = new Float32Array(cloth.count * 3), all = { place: [], way: [], uv: [], home: [], what: [], bone: [], index: [] };
+    cut(P2, N2, shift); own.cloth.fit(shift);
+    const carried = (v, i, turn, to) => { for (let k = 0; k < 3; k++) { let s = 0; for (let b = 0; b < 4; b++) { const w = a.weight[i * 4 + b] / 255, o = a.bone[i * 4 + b] * 12 + k * 4; if (w) s += w * (bones[o] * v[i * 3] + bones[o + 1] * v[i * 3 + 1] + bones[o + 2] * v[i * 3 + 2] + (turn ? 0 : bones[o + 3])); } to.push(s); } };
+    const belts = [], ready_ = [];
+    // Nothing pulls at a belt that nobody wears: it is level as it was made, and only as wide as it is on her.
+    const waist = (v) => { const p = plan.pieces.find((q) => q.name === "belt"); let s = 0; for (let i = p.first[0]; i < p.first[0] + p.count[0]; i++) { const j = index0[i] * 3; s += Math.hypot(v[j], v[j + 2]); } return s; }, wide = waist(P2) / waist(base);
+    const hip = (() => { const v = index0[plan.pieces.find((q) => q.name === "belt").first[0]] * 4; let b = 0; for (let k = 1; k < 4; k++) if (a.weight[v + k] > a.weight[v + b]) b = k; return a.bone[v + b] * 12; })();
+    const level = (v, i, turn, to) => { const x = v[i * 3] * (turn ? 1 : wide), y = v[i * 3 + 1], z = v[i * 3 + 2] * (turn ? 1 : wide); for (let k = 0; k < 3; k++) { const o = hip + k * 4; to.push(bones[o] * x + bones[o + 1] * y + bones[o + 2] * z + (turn ? 0 : bones[o + 3])); } };
+    for (const piece of plan.pieces) {
+      if (piece.of === "Underwear") continue;
+      const part = piece.of !== "Boots" ? 0 : piece.name.endsWith("left") ? 1 : 2, seen = new Map(), m = { place: [], way: [], more: [], index: [] };
+      for (let i = piece.first[0]; i < piece.first[0] + piece.count[0]; i++) { const v = index0[i]; if (!seen.has(v)) { seen.set(v, seen.size); if (piece.of === "Belt") { level(base, v, false, m.place); level(baseN, v, true, m.way); } else { carried(P2, v, false, m.place); carried(N2, v, true, m.way); } m.more.push(uv[v * 2], uv[v * 2 + 1], home[v * 3], home[v * 3 + 1], home[v * 3 + 2]); } m.index.push(seen.get(v)); }
+      if (piece.of === "Boots") rounder(m);
+      if (piece.name.startsWith("boot_")) unlid(m); if (piece.of === "Belt") belts.push(m); ready_.push([piece, part, m]);
+    }
+    roundLoop(belts);
+    for (const [piece, part, m] of ready_) {
+      const first = all.place.length / 3, from = all.index.length;
+      const [stuff, cutter] = what.subarray(piece0(piece) * 2, piece0(piece) * 2 + 2); for (const v of m.place) all.place.push(v); for (const v of m.way) all.way.push(v);
+      for (let i = 0; i < m.more.length; i += 5) { all.uv.push(m.more[i], m.more[i + 1]); all.home.push(m.more[i + 2], m.more[i + 3], m.more[i + 4]); all.what.push(stuff, cutter); all.bone.push(part, 0, 0, 0); }
+      for (const i of m.index) all.index.push(i + first); own.pieces.push({ of: piece.of, part, first: from, count: m.index.length, at: [first, all.place.length / 3] });
+    }
+    gl.bindVertexArray(own.vao); link(0, make(new Float32Array(all.place)), 3); link(1, make(new Float32Array(all.way)), 3); link(2, make(new Float32Array(all.uv)), 2); link(3, make(new Uint8Array(all.bone)), 4, gl.UNSIGNED_BYTE, false, true); link(5, make(new Float32Array(all.home)), 3); link(6, make(new Uint8Array(all.what)), 2, gl.UNSIGNED_BYTE, false, true);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(all.index), gl.STATIC_DRAW); gl.bindVertexArray(null);
+    /** The box round those that are on, where the three parts are: [least, most]. */
+    own.span = (rows, on) => {
+      const lo = [9, 9, 9], hi = [-9, -9, -9], take = (v, k) => { if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; };
+      for (const q of own.pieces) if (on[q.of]) for (let i = q.at[0] * 3; i < q.at[1] * 3; i += 3) for (let k = 0; k < 3; k++) { const o = q.part * 12 + k * 4; take(rows[o] * all.place[i] + rows[o + 1] * all.place[i + 1] + rows[o + 2] * all.place[i + 2] + rows[o + 3], k); }
+      for (const m of nets) if (on[m.of]) for (let i = m.first * 3; i < (m.first + m.rows * m.cols) * 3; i++) take(own.cloth.p[i], i % 3);
+      return [lo, hi];
+    };
+    return own;
+  }
+  const index0 = a.index0, piece0 = (p) => index0[p.first[0]];
+  /** A boot is closed on top, where her leg would be. Here it is cut open just below that, and its edge is as thick as leather is. */
+  function unlid(m) {
+    const { place: p, way, more, index } = m, high = (i) => more[i * 5 + 3], kept = [], rim = [], cuts = new Map(), lines = new Map(); let top = -9;
+    for (let i = 0; i < more.length / 5; i++) top = Math.max(top, high(i)); top -= 0.008;
+    const put = (at, n_, from) => { p.push(...at); const l = Math.hypot(...n_) || 1; way.push(...n_.map((v) => v / l)); more.push(...from); return p.length / 3 - 1; };
+    /** The point where the edge from i, below, to j, above, is cut. */
+    const cut_ = (i, j) => { const key = i * 65536 + j; if (!cuts.has(key)) { const t = (top - high(i)) / (high(j) - high(i)), mix = (v, n_, k) => v[i * n_ + k] * (1 - t) + v[j * n_ + k] * t; cuts.set(key, put([0, 1, 2].map((k) => mix(p, 3, k)), [way[i * 3], way[i * 3 + 1], 0.05], [0, 1, 2, 3, 4].map((k) => mix(more, 5, k)))); } return cuts.get(key); };
+    for (let t = 0; t < index.length; t += 3) {
+      let q = [index[t], index[t + 1], index[t + 2]]; const over = q.filter((i) => high(i) > top).length; if (over === 3) continue; if (!over) { kept.push(...q); continue; }
+      while (high(q[0]) > top || (over === 1 && high(q[1]) > top)) q = [q[1], q[2], q[0]]; // the first is below, and with one above it is the last
+      const [i, j, k] = q; if (over === 1) { const x = cut_(j, k), y = cut_(i, k); kept.push(i, j, x, i, x, y); rim.push([x, y]); } else { const x = cut_(i, j), y = cut_(i, k); kept.push(i, x, y); rim.push([x, y]); }
+    }
+    m.index = kept; if (!rim.length) return; const middle = [0, 1].map((k) => rim.reduce((sum, e) => sum + p[e[0] * 3 + k], 0) / rim.length), spot = (i) => [0, 1, 2].map((k) => Math.round(p[i * 3 + k] * 2e4)).join();
+    // Over the edge, rounded, and a little way down inside: how far in, how far up, and where it faces.
+    const steps_ = [[0, 0, 1, 0.1], [0.0005, 0.0009, 0.6, 1], [0.0019, 0.0009, -0.6, 1], [0.0024, 0, -1, 0.1], [0.003, -0.03, -1, 0]];
+    const line = (i) => { const key = spot(i); if (!lines.has(key)) { const d = [p[i * 3] - middle[0], p[i * 3 + 1] - middle[1]], l = Math.hypot(...d) || 1, x = d[0] / l, y = d[1] / l, at = [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]], from = more.slice(i * 5, i * 5 + 5); lines.set(key, steps_.map(([inward, up, out, z]) => put([at[0] - x * inward, at[1] - y * inward, at[2] + up], [x * out, y * out, z], from))); } return lines.get(key); };
+    for (const [i, j] of rim) { const x = line(j), y = line(i); for (let k = 0; k + 1 < x.length; k++) kept.push(x[k], y[k], x[k + 1], y[k], y[k + 1], x[k + 1]); }
+  }
+  /** A belt is a loop of few corners. Its parts are divided along the even curve that goes through those corners. */
+  function roundLoop(list) {
+    const lo = [9, 9], hi = [-9, -9], WAVES = 7, wide = WAVES * 2 + 1, { place: q, way: w } = list[0]; // the band itself lies under everything else
+    for (let i = 0; i < q.length; i += 3) for (const k of [0, 1]) { lo[k] = Math.min(lo[k], q[i + k]); hi[k] = Math.max(hi[k], q[i + k]); }
+    const x = (lo[0] + hi[0]) / 2, y = (lo[1] + hi[1]) / 2, waves = (a_) => Array.from({ length: wide }, (_, k) => (k % 2 ? Math.sin(((k + 1) / 2) * a_) : Math.cos((k / 2) * a_)));
+    // The curve: the nearest one of a few waves to the outer side's points.
+    const M = Array.from({ length: wide }, () => new Float64Array(wide + 1));
+    for (let i = 0; i < q.length; i += 3) { const a_ = Math.atan2(q[i + 1] - y, q[i] - x), r = Math.hypot(q[i] - x, q[i + 1] - y); if (w[i] * Math.cos(a_) + w[i + 1] * Math.sin(a_) < 0.6) continue; const f = waves(a_); for (let j = 0; j < wide; j++) { for (let k = 0; k < wide; k++) M[j][k] += f[j] * f[k]; M[j][wide] += f[j] * r; } }
+    for (let j = 0; j < wide; j++) { M[j][j] += 1e-6; for (let k = 0; k < wide; k++) if (k !== j) { const by = M[k][j] / M[j][j]; for (let l = j; l <= wide; l++) M[k][l] -= by * M[j][l]; } }
+    const far = (a_, most = wide) => waves(a_).reduce((sum, v, k) => sum + (k < most ? (v * M[k][wide]) / M[k][k] : 0), 0), TURN = Math.PI * 2;
+    for (const m of list) {
+      const { place: p, way, more } = m;
+      for (let i = 0; i < p.length; i += 3) { const a_ = Math.atan2(p[i + 1] - y, p[i] - x), r = Math.hypot(p[i] - x, p[i + 1] - y); p[i] = a_; p[i + 1] = far(a_) - r; }
+      for (let times = 0; times < 2; times++) {
+        const mids = new Map(), out = [], { index } = m;
+        const mid = (i, j) => { const key = i < j ? i * 65536 + j : j * 65536 + i; let v = mids.get(key); if (v === undefined) { v = p.length / 3; mids.set(key, v); const d = p[j * 3] - p[i * 3]; p.push(p[i * 3] + (d - Math.round(d / TURN) * TURN) / 2, (p[i * 3 + 1] + p[j * 3 + 1]) / 2, (p[i * 3 + 2] + p[j * 3 + 2]) / 2); const n_ = [0, 1, 2].map((k) => way[i * 3 + k] + way[j * 3 + k]), L = Math.hypot(...n_) || 1; way.push(...n_.map((c) => c / L)); for (let k = 0; k < 5; k++) more.push((more[i * 5 + k] + more[j * 5 + k]) / 2); } return v; };
+        for (let t = 0; t < index.length; t += 3) { const [i, j, k] = [index[t], index[t + 1], index[t + 2]], x_ = mid(i, j), y_ = mid(j, k), z_ = mid(k, i); out.push(i, x_, z_, x_, j, y_, z_, y_, k, x_, y_, z_); }
+        m.index = out;
+      }
+      // Laid down, it no longer has the narrow turns it has at her sides.
+      for (let i = 0; i < p.length; i += 3) { const a_ = p[i], r = far(a_, 7) - p[i + 1]; p[i] = x + Math.cos(a_) * r; p[i + 1] = y + Math.sin(a_) * r; }
+    }
+  }
+  /** Four triangles for each. The new points lie on a curve through the edges before and after, so an outline of a few corners becomes round. */
+  function rounder(m) {
+    const { place: p, way, more, index } = m, spot = new Map(), same = [], next = new Map(), count = p.length / 3, mids = new Map(), moves = new Map(), out = [], at = [];
+    for (let i = 0; i < count; i++) { const key = [0, 1, 2].map((k) => Math.round(p[i * 3 + k] * 3e4)).join(); if (!spot.has(key)) { spot.set(key, i); at.push(i); } same.push(spot.get(key)); }
+    const near = (i, j) => { if (!next.has(i)) next.set(i, new Set()); next.get(i).add(j); };
+    for (let t = 0; t < index.length; t += 3) for (let k = 0; k < 3; k++) { const i = same[index[t + k]], j = same[index[t + ((k + 1) % 3)]]; near(i, j); near(j, i); }
+    const P = (i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]], less = (x, y) => [x[0] - y[0], x[1] - y[1], x[2] - y[2]], l = (v) => Math.hypot(v[0], v[1], v[2]) || 1e-9;
+    /** The point after j, for who comes from i, where the edge goes on: or nothing at a corner. */
+    const on = (i, j) => { const d = less(P(j), P(i)), L = l(d); let best = null, most = 0.8; for (const k of next.get(j)) { const e = less(P(k), P(j)), M = l(e), c = (d[0] * e[0] + d[1] * e[1] + d[2] * e[2]) / L / M; if (c > most && M < L * 3 && M > L / 3) { most = c; best = e.map((v) => (v * L) / M); } } return best && [best, d]; };
+    const move = (i, j) => { const key = i < j ? i * 65536 + j : j * 65536 + i; let v = moves.get(key); if (!v) { const x = on(i, j), y = on(j, i); v = [0, 1, 2].map((k) => ((x ? x[1][k] - x[0][k] : 0) + (y ? y[1][k] - y[0][k] : 0)) / 16); moves.set(key, v); } return v; };
+    const mid = (i, j) => { const key = i < j ? i * 65536 + j : j * 65536 + i; let v = mids.get(key); if (v === undefined) { const d = move(same[i], same[j]), n_ = [0, 1, 2].map((k) => way[i * 3 + k] + way[j * 3 + k]), L = l(n_); v = p.length / 3; mids.set(key, v); for (let k = 0; k < 3; k++) { p.push((p[i * 3 + k] + p[j * 3 + k]) / 2 + d[k]); way.push(n_[k] / L); } for (let k = 0; k < 5; k++) more.push((more[i * 5 + k] + more[j * 5 + k]) / 2); } return v; };
+    for (let t = 0; t < index.length; t += 3) { const [i, j, k] = [index[t], index[t + 1], index[t + 2]], x = mid(i, j), y = mid(j, k), z = mid(k, i); out.push(i, x, z, x, j, y, z, y, k, x, y, z); }
+    m.index = out;
+  }
   let stale = true;
-  function sheetOf(points, look, c_ = 1, s_ = 0) {
-    for (const m of nets) for (let r = 0; r < m.rows; r++) for (let c = 0; c < m.cols; c++) { const i = (m.first + r * m.cols + c) * 3, o = ((m.row + r) * WIDE + c) * 4; netData[o] = c_ * points[i] + s_ * points[i + 1]; netData[o + 1] = c_ * points[i + 1] - s_ * points[i]; netData[o + 2] = points[i + 2]; }
+  /** to: whose sheets. at: twelve numbers, row by row, that take every point on to where it is drawn. */
+  function sheetOf(points, look, c_ = 1, s_ = 0, to = mine, at = null) {
+    if (at) for (const m of nets) for (let r = 0; r < m.rows; r++) for (let c = 0; c < m.cols; c++) { const i = (m.first + r * m.cols + c) * 3, o = ((m.row + r) * WIDE + c) * 4, x = points[i], y = points[i + 1], z = points[i + 2]; for (let k = 0; k < 3; k++) netData[o + k] = at[k * 4] * x + at[k * 4 + 1] * y + at[k * 4 + 2] * z + at[k * 4 + 3]; }
+    else for (const m of nets) for (let r = 0; r < m.rows; r++) for (let c = 0; c < m.cols; c++) { const i = (m.first + r * m.cols + c) * 3, o = ((m.row + r) * WIDE + c) * 4; netData[o] = c_ * points[i] + s_ * points[i + 1]; netData[o + 1] = c_ * points[i + 1] - s_ * points[i]; netData[o + 2] = points[i + 2]; }
     gl.activeTexture(gl.TEXTURE0 + settings.unit); gl.bindTexture(gl.TEXTURE_2D, netT); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WIDE, rows, gl.RGBA, gl.FLOAT, netData);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.SCISSOR_TEST); gl.viewport(0, 0, W, Hh);
-    gl.useProgram(round.program); gl.bindFramebuffer(gl.FRAMEBUFFER, placesF); bind(gl, round, "net", netT);
+    gl.useProgram(round.program); gl.bindFramebuffer(gl.FRAMEBUFFER, to.placesF); bind(gl, round, "net", netT);
     for (const m of nets) { const [x, y, w, h] = m.region, k = h / (1 - m.from) || h; gl.scissor(x, y, w, h); void k;
       // A net that shows only its hem is drawn from part way down.
       const full = (h - 1) / (1 - m.from); gl.uniform4f(round.region, x, y - full * m.from, w, full + 1); gl.uniform4i(round.grid, m.row, m.rows, m.cols, m.closed); gl.uniform4f(round.full, m.wide ? m.wide[0] : 1, m.wide ? m.wide.at(-1) * look.fullness : 1, m.layer ? 17 : 23, look.folds); gl.uniform1f(round.part, m.open); gl.uniform1i(round.layer, m.layer); screen(gl); }
-    gl.useProgram(face.program); gl.bindFramebuffer(gl.FRAMEBUFFER, facingF); bind(gl, face, "places", places); for (const m of nets) { gl.scissor(...m.region); gl.uniform4f(face.region, ...m.region); gl.uniform1i(face.closed, m.closed); screen(gl); }
+    gl.useProgram(face.program); gl.bindFramebuffer(gl.FRAMEBUFFER, to.facingF); bind(gl, face, "places", to.places); for (const m of nets) { gl.scissor(...m.region); gl.uniform4f(face.region, ...m.region); gl.uniform1i(face.closed, m.closed); screen(gl); }
     gl.disable(gl.SCISSOR_TEST);
   }
   /** Bake the hanging layers into the plain meshes for the middle and far distance. */
@@ -170,7 +273,7 @@ export async function createGarments(gl, body, url, art) {
   for (const [k, w] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, w);
   const garments = { beneath: beneathSkin,
     plan, nets, cloth, triangles: (l) => ({ pieces: plan.pieces.reduce((s, p) => s + p.count[l], 0) / 3, sheets: nets.reduce((s, m) => s + m.part[l][1], 0) / 3 }), /** For checks: the fitted points in the resting pose, and which of them a piece owns. */
-    fitted: () => pos, span: (p) => { const k = plan.pieces.indexOf(p); return [a.piece.indexOf(k), a.piece.lastIndexOf(k) + 1]; }, get stitches() { return sewn?.stitches; }, fit,
+    fitted: () => pos, span: (p) => { const k = plan.pieces.indexOf(p); return [a.piece.indexOf(k), a.piece.lastIndexOf(k) + 1]; }, get stitches() { return sewn?.stitches; }, fit, again, sheetOf, /** The fine material is built. */ get fine() { return P.full.hang !== undefined; },
     /** Once all programs are built. */
     async start(cut = true) { await sewAll(); if (cut) fit(); },
     /** One step of time. o: { level, look, bones, limbs, middle, wind, touch } */
@@ -178,19 +281,20 @@ export async function createGarments(gl, body, url, art) {
       looks = o.look; if (o.idle) return; if (stale && o.level > 0) bake(o.look); if (o.level > 0) { cloth.again(); return; }
       cloth.step(dt, o.bones, o.limbs, { live: o.look.live, wind: o.wind || [0, 0], touch: o.touch, middle: o.middle, ride: o.ride, loose: o.loose, settle: o.settle, rounds: o.coarse ? 2 : 4 }); if (o.ride?.thrown) cloth.again(); sheetOf(cloth.p, o.look, o.ride?.c ?? 1, o.ride?.s ?? 0);
     },
-    /** mode: full, light or mask. o: { level, rig, lens, soil, mudColour } */
+    /** mode: full, light or mask. o: { level, rig, lens, soil, mudColour, of: those from again(), on: which clothes, for them alone } */
     draw(mode, o, lamps) {
-      const u = P[mode], look = looks, level = Math.max(o.level, o.thin || 0), live = o.level === 0; // thin: fewer triangles, the cloth as live as ever
+      const u = P[mode], look = o.on ? { ...COSTUME, ...looks, on: o.on } : looks, whose = o.of || mine, level = Math.max(o.level, o.thin || 0), live = o.level === 0; // thin: fewer triangles, the cloth as live as ever
       {
         gl.useProgram(u.program); gl.uniform1i(u.hang, 0); if (u.rig) bind(gl, u, "rig", o.rig); if (u.lens) gl.uniformMatrix4fv(u.lens, false, o.lens); if (mode !== "mask") {
         KINDS.forEach((k, i) => { const c = CLOTHS[k]; dye.set([...look.colour[k], look.rough?.[k] ?? c.rough], i * 4); making.set([WEAVES.indexOf(c.weave), c.tile, c.depth, c.nap], i * 4); coat.set([c.shine, c.metal || 0, k === "leather" ? 1 : 0.3, c.floats || 0], i * 4); last.set([c.finish ? finishOf(c.finish) : -1, FINISHES[c.finish] || 1, c.tone || 0, c.relief || 0], i * 4); });
         lamps(u); bind(gl, u, "weaves", weaves, gl.TEXTURE_2D_ARRAY); bind(gl, u, "stitches", sewn.texture); bind(gl, u, "finish", finish, gl.TEXTURE_2D_ARRAY); gl.uniform4fv(u.last, last); gl.uniform4fv(u.dye, dye); gl.uniform4fv(u.make, making); gl.uniform4fv(u.coat, coat); gl.uniform4fv(u.frames, sewn.frames); gl.uniform4f(u.thread, ...look.thread, look.shine); gl.uniform4fv(u.soil, o.soil || [0, 0, 0, 0]); gl.uniform3fv(u.mudColour, o.mudColour || [0.27, 0.185, 0.12]); }
       }
       const spans = (list) => { let run = null; for (const [f, c] of [...list, [-1, 0]]) { if (run && run[0] + run[1] === f) run[1] += c; else { if (run && run[1]) gl.drawElements(gl.TRIANGLES, run[1], gl.UNSIGNED_SHORT, run[0] * 2); run = [f, c]; } } };
-      gl.bindVertexArray(vao); gl.vertexAttrib3f(7, 1, 1, 0); const only = o.only, shown = (p) => look.on[p.of] && (only ? p.of === only : !BENEATH[p.name] || !look.on[BENEATH[p.name]]);
-      spans(plan.pieces.filter((p) => shown(p) && p.count[level]).map((p) => [p.first[level], p.count[level]]));
+      gl.bindVertexArray(whose.vao); gl.vertexAttrib3f(7, 1, 1, 0); const only = o.only, shown = (p) => look.on[p.of] && (only ? p.of === only : !BENEATH[p.name] || !look.on[BENEATH[p.name]]);
+      if (o.of) { gl.vertexAttrib4f(4, 1, 0, 0, 0); for (const p of whose.pieces) if (look.on[p.of]) gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, p.first * 4); }
+      else spans(plan.pieces.filter((p) => shown(p) && p.count[level]).map((p) => [p.first[level], p.count[level]]));
       const parts = nets.filter((m) => !only && look.on[m.of]).map((m) => [starts[level] + m.part[level][0], m.part[level][1]]);
-      if (!live) { gl.bindVertexArray(still); spans(parts); } else { gl.uniform1i(u.hang, 1); bind(gl, u, "places", places); bind(gl, u, "facing", facing); gl.bindVertexArray(sheet); spans(parts); }
+      if (!live) { gl.bindVertexArray(still); spans(parts); } else { gl.uniform1i(u.hang, 1); bind(gl, u, "places", whose.places); bind(gl, u, "facing", whose.facing); gl.bindVertexArray(sheet); spans(parts); }
       gl.bindVertexArray(null);
     },
   };

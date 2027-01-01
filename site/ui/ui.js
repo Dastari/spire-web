@@ -1027,6 +1027,8 @@ const ui = (() => {
     set seen(v) { shown = v; moved = true; },
     get size() { return size; },
     get pointer() { return pointer; },
+    /** What puts it on the canvas. Whoever holds what lies behind (see paint.js) asks it. */
+    get painter() { return P; },
     get stats() { return { instances: P.count, layers: layers.length }; },
     focus(what, seen) {
       if (dirty) build();

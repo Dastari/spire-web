@@ -65,6 +65,7 @@ const LEVELS = [
 ];
 const districtView = {};
 const touches = new Map();
+let damage = null; // what shots do to the city, see damage.js
 let arms = null, // the gun in her hands, see arms.js
   mouseAim = false,
   mouseFire = false,
@@ -1358,6 +1359,7 @@ const menu = createMenu({
     me: () => me,
     gun: () => (arms?.ready ? { drawn: arms.drawn, both: arms.gun.gun.hold === "two", stock: arms.gun.gun.stock > 0.5, draw: (on) => arms.draw(on), play: (name) => arms.play(name) } : null),
     refill: () => (character?.ammo.fill(), ui.update()),
+    mend: () => damage?.reset(),
     character: () => character?.show(),
     components: showGuide,
     play(steps) {
@@ -1366,11 +1368,13 @@ const menu = createMenu({
     },
   },
 });
-let character = null; // as soon as she is there
+let character = null, showcase = null; // as soon as she is there
+PICTURES.fetch(district);
 front.views.push(
   { name: "hud", view: hud },
   { name: "menu", view: menu.view },
   { name: "character", view: () => character?.view() },
+  { name: "showcase", view: () => showcase?.view() },
   { name: "guide", view: () => guideShown && guide.view(() => (guideShown = false)) },
   { name: "carried", view: kit.carrying },
 );
@@ -1392,13 +1396,15 @@ createRenderer(canvas)
     drawing = draw;
     me = createWalker(draw.rig, (x, y, z) => cityNav.stand(x, y, z, 0.6));
     me.heard = heard;
-    arms = createArms({ draw, me, ammo: () => character.ammo, stand: (x, y, z) => cityNav.stand(x, y, z, 0.6), heard: (name, more, at) => gunHeard(name, more, at), rumble: (...a) => settings.rumble && input.rumble(...a) });
-    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp, wears: carries, loaded: () => arms.gun?.gun.loaded, physical: () => settings.physical });
+    arms = createArms({ draw, me, damage: () => damage, ammo: () => character.ammo, stand: (x, y, z) => cityNav.stand(x, y, z, 0.6), heard: (name, more, at) => gunHeard(name, more, at), rumble: (...a) => settings.rumble && input.rumble(...a) });
+    showcase = createShowcase({ gl: draw.gl, input, arms, her: draw.sable, there: () => character.open });
+    character = createCharacter({ input, me, wall: draw.wall, lamp: carryLamp, wears: carries, loaded: () => arms.gun?.gun.loaded, physical: () => settings.physical, showcase });
     draw.standing = (x, y, z) => cityNav.stand(x, y, z, 0.7) !== null;
     apply(settings);
     reset();
     switchCamera();
     jump(0);
+    let trod = [me.x, me.y];
     let last = performance.now(),
       counted = [last, 0],
       ready = false, close = false, whole = false, quiet = 0, waited = 0, stood = "";
@@ -1449,10 +1455,14 @@ createRenderer(canvas)
         v.figure.held = arms.arms;
       }
       if (v.figure) v.figure.ring = facing || flying || riding || (!overhead && ownEyes()) ? 0 : overhead ? 1.5 : 0.42;
-      draw(v, t);
+      if (!showcase.tick(delta)) {
+        damage?.step(delta, { x: me.x, y: me.y, z: me.ground, vx: (me.x - trod[0]) / delta, vy: (me.y - trod[1]) / delta });
+        draw(v, t);
+      }
+      trod = [me.x, me.y];
       if (gunShown !== (gunShown = gunState())) ui.update();
       ui.frame(now);
-      draw.pace(now - last, Math.max(16.7, least));
+      if (!showcase.shown) draw.pace(now - last, Math.max(16.7, least));
       listen(delta, v, t);
       warm(delta);
       last = now;
@@ -1480,7 +1490,17 @@ createRenderer(canvas)
     counted = [last, 0];
     frame(last);
     front.enter();
-    draw.whole = draw.enrich().catch((e) => console.error(e)).then(() => (whole = true));
+    draw.whole = draw.enrich().catch((e) => console.error(e)).then(() => {
+      whole = true;
+      if (typeof DAMAGE === "undefined") return;
+      const made = DAMAGE.create(draw, { nav: cityNav });
+      cityNav.loose(made.props.list.map(({ kind, at: [x, y, z], size: [w, d, h] }, i) => {
+        const yaw = DAMAGE.props[i][4], k = kind === "barrel" ? 0.44 : 0.5;
+        return [x, y, Math.cos(yaw), Math.sin(yaw), w * k, d * k, z, z + h];
+      }));
+      made.on((name, more, at) => sound.event("damage", { name, more, at }));
+      return made.ready.then(() => draw.damage((damage = made)));
+    });
     setTimeout(cityNav.prepare, 400);
   })
   .catch((e) => {

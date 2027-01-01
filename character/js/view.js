@@ -106,8 +106,7 @@ export async function createView(canvas, body, biology, character, gameBase, opt
   const headBone = body.plan.dj.indexOf(body.plan.joints.indexOf("head"));
   let headRows = null, eyeState = null, clipNow = null, eyeW = null, first = true;
   const mesh = (g) => { const { first: f, count } = body.group[g]; gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, f * 2); };
-  function lamps(u) {
-    const s = light.state;
+  function lamps(u, s = light.state) {
     gl.uniform3fv(u.lampDir, s.dir); if (u.lampHue) gl.uniform3fv(u.lampHue, s.hue); if (u.lampSoft) gl.uniform1fv(u.lampSoft, s.soft); if (u.lampSize) gl.uniform1fv(u.lampSize, s.size); if (u.lamps) gl.uniform1i(u.lamps, s.count);
     if (u.shadeClip) gl.uniformMatrix4fv(u.shadeClip, false, s.clip); if (u.shadeSpan) gl.uniform2fv(u.shadeSpan, s.extent); if (u.sh) gl.uniform3fv(u.sh, s.sh);
     bind(gl, u, "around", s.around, gl.TEXTURE_CUBE_MAP); bind(gl, u, "split", split);
@@ -369,7 +368,46 @@ export async function createView(canvas, body, biology, character, gameBase, opt
   function fitted() { garments.fit(); if (!character.dirty.brows) brows.fit(); recut = false; }
   /** Finer pictures of the skin while a game goes on. */
   async function refine(fine) { growing = true; job = null; try { await bake.grow({ ...character.now }, fine, settings.breath); } finally { growing = false; } }
+  // ---- her clothes with nobody in them, for a picture of their own
+  const HANGING = { relax: { amount: 1, swing: 0, middle: 0, lean: 0.02, out: 0.34, bend: 0.2, wrist: 0, turn: 0.3, curl: 1 } };
+  /** They hang as they would on her: the body takes the shape they are cut for and stands still for a moment, and then everything is as it was. E: an engine() of their own. */
+  function hung(E) {
+    const { rig } = game, held = [rig.world.slice(), rig.bones.slice()], was = [character.laced, character.heelNow], other = was[0] !== 1 || was[1] !== 0.062;
+    const shape = (laced, heel) => { character.laced = laced; character.heelNow = heel; body.shape(character.shapeWeights()); };
+    if (other) shape(1, 0.062);
+    rig.clear(); rig.mix("Idle_Loop", 0, 1); rig.settle(); rig.chain(); bearing(HANGING, character.look, 0); rig.skin();
+    const bones = body.pose(rig.bones).slice(), legs = limbs().filter((l) => l[4]), middle = body.frame("hips").at.slice(), feet = ["left", "right"].map((s) => body.frame(s + "_foot").at.slice()), own = garments.again(E, bones);
+    if (other) { shape(...was); again = true; }
+    rig.world.set(held[0]); rig.bones.set(held[1]);
+    const T = texture(gl, gl.RGBA32F, 3, 3, { min: gl.NEAREST, mag: gl.NEAREST }), rows = new Float32Array(36), look = character.costume, clean = [0, 0, 0, 0], one = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], before = own.cloth.p.slice(),
+      fall = (dt, rate, settle) => own.cloth.step(dt, bones, legs, { live: true, wind: [0, 0], middle, ride: { vx: 0, vy: 0, w: rate }, settle, rounds: 4 }),
+      onto = (x, y) => [0, 1, 2].flatMap((r) => [0, 1, 2, 3].map((c) => x[r * 4] * y[c] + x[r * 4 + 1] * y[4 + c] + x[r * 4 + 2] * y[8 + c] + (c === 3 ? x[r * 4 + 3] : 0))),
+      carry = (at, each) => [one, ...(each || [one, one])].forEach((m, i) => rows.set(onto(at, m), i * 12));
+    fall(0, 0, 240);
+    return {
+      /** Where her feet stood, left and right. */
+      feet,
+      /** The skirt swings when the whole is turned. rate: radians a second. Answers how far its points went, in metres. */
+      swing(dt, rate) { before.set(own.cloth.p); fall(dt, rate); let far = 0; for (let i = 0; i < before.length; i++) far = Math.max(far, Math.abs(before[i] - own.cloth.p[i])); return far; },
+      /** The box round some of them as they hang: [least, most]. */
+      span(on, each) { carry(one, each); return own.span(rows, on); },
+      /** Where they are seen: twelve numbers, row by row, and the same for what belongs to each foot. */
+      place(at, each) {
+        carry(at, each);
+        gl.activeTexture(gl.TEXTURE0 + settings.unit); gl.bindTexture(gl.TEXTURE_2D, T); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 3, 3, gl.RGBA, gl.FLOAT, rows);
+        garments.sheetOf(own.cloth.p, look, 1, 0, own, at);
+      },
+      get fine() { return garments.fine; },
+      /** Into the depth buffer that is bound. on: which of the clothes. */
+      mask(lens, on) { garments.draw("mask", { on, of: own, level: 0, rig: T, lens }); },
+      /** Into the frame buffer that is bound. o: { on, block: as in draw(), light: a state as light.js keeps it, fine } */
+      draw(o) {
+        gl.bindBuffer(gl.UNIFORM_BUFFER, ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, o.block); gl.bindBufferBase(gl.UNIFORM_BUFFER, settings.block, ubo);
+        garments.draw(o.fine && garments.fine ? "full" : "light", { on: o.on, of: own, level: 0, rig: T, soil: clean }, (u) => lamps(u, o.light));
+      },
+    };
+  }
   /** Gives back the memory of the pictures she was drawn into. */
   function release() { for (const s of sets.values()) s.drop(); sets.clear(); }
-  return { refine, release, get samples() { return most(); }, outline, shapeFor, fitted, paint, hips: () => ride.toWorld(body.frame("hips").at), brow: () => add(eyeW.mid, eyeW.frame.front, -0.045), headMatrix: () => headRows, garments, hair, brows, gl, timer, light, bake, game, step, shadows, draw, stand, body, triangles: () => ({ now: Object.values(body.plan.counts).reduce((a, b) => a + b, 0), body: body.plan.counts, game: game.triangles }), eyeState: () => eyeState, lookAt, sub, norm, cross, dot };
+  return { hung, refine, release, get samples() { return most(); }, outline, shapeFor, fitted, paint, hips: () => ride.toWorld(body.frame("hips").at), brow: () => add(eyeW.mid, eyeW.frame.front, -0.045), headMatrix: () => headRows, garments, hair, brows, gl, timer, light, bake, game, step, shadows, draw, stand, body, triangles: () => ({ now: Object.values(body.plan.counts).reduce((a, b) => a + b, 0), body: body.plan.counts, game: game.triangles }), eyeState: () => eyeState, lookAt, sub, norm, cross, dot };
 }

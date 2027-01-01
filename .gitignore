@@ -5,3 +5,11 @@ build/
 .env
 # beside the painting she was made after, which is not ours to give away
 character/shots/*-beside-original.jpg
+# the recordings as they came, 19 MB. damage/sounds/CREDITS.txt says where each is
+damage/sounds/originals/
+damage/game/
+damage/patches/
+damage/shots/
+damage/data/damage.js
+damage/pipeline/patch.py
+damage/pipeline/edits.py

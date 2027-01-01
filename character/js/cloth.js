@@ -40,7 +40,7 @@ export function createCloth(nets, rest, bone, weight, E = null) {
   const lies = [], found = new Map(); let LI = new Int32Array(0), LF = new Float32Array(0);
   function layers() {
     lies.length = 0;
-    for (const [over, under] of [["skirt", "under"], ["apron", "skirt"], ["flap", "skirt"], ["flap", "apron"], ["tail_left", "skirt"], ["tail_right", "skirt"], ["tail_left", "apron"], ["tail_right", "apron"], ["tail_left", "flap"], ["tail_right", "flap"]]) {
+    for (const [over, under] of [["skirt", "under"], ["apron", "under"], ["apron", "skirt"], ["flap", "skirt"], ["flap", "apron"], ["tail_left", "skirt"], ["tail_right", "skirt"], ["tail_left", "apron"], ["tail_right", "apron"], ["tail_left", "flap"], ["tail_right", "flap"]]) {
       const a = nets[netOf(over)], b = nets[netOf(under)]; if (!a || !b) continue;
       for (let i = a.first + a.cols; i < a.first + a.rows * a.cols; i++) {
         const pair = over + ">" + under; let k = found.get(pair)?.[i - a.first]; if (k === undefined) { let best = 1e9; for (let j = b.first; j < b.first + b.rows * b.cols; j++) { const d = (X0[i * 3] - X0[j * 3]) ** 2 + (X0[i * 3 + 1] - X0[j * 3 + 1]) ** 2 + (X0[i * 3 + 2] - X0[j * 3 + 2]) ** 2; if (d < best) { best = d; k = j; } } if (!found.has(pair)) found.set(pair, []); found.get(pair)[i - a.first] = k; }

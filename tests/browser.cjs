@@ -1,5 +1,6 @@
 // Opens the page in Chromium for the checks in this folder.
-// PLAYWRIGHT: path of playwright-core, CHROME: a Chromium binary, URL: the page.
+// PLAYWRIGHT: path of playwright-core, CHROME: a Chromium binary, URL: the page,
+// PATIENCE: milliseconds a busy machine may take to show the city, 60000 without it.
 const { chromium } = require(process.env.PLAYWRIGHT || "playwright-core");
 exports.launch = async ({ prepare, before, items, capture, ...options } = {}) => {
   const browser = await chromium.launch({
@@ -10,6 +11,7 @@ exports.launch = async ({ prepare, before, items, capture, ...options } = {}) =>
     errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  if (process.env.PATIENCE) page.setDefaultNavigationTimeout(+process.env.PATIENCE);
   if (prepare) await page.addInitScript(prepare);
   // Most checks drag. A captured mouse is for those that ask for it.
   if (!capture) await page.addInitScript(() => { if (!localStorage.getItem("lowtown.settings")) localStorage.setItem("lowtown.settings", JSON.stringify({ settings: { capture: false } })); });
@@ -26,7 +28,7 @@ exports.open = async (options) => {
 };
 /** The title is gone and the city can be seen. */
 exports.entered = (page) =>
-  page.waitForFunction(() => { try { return front.there; } catch { return false; } }, null, { timeout: 60000, polling: 100 });
+  page.waitForFunction(() => { try { return front.there; } catch { return false; } }, null, { timeout: +process.env.PATIENCE || 60000, polling: 100 });
 /** Hands for an interface that is drawn: it is asked where things are. */
 exports.hands = (page) => {
   const at = (name, role) => page.evaluate(([name, flags, role]) => {
