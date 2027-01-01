@@ -2,7 +2,7 @@ name: Publish site
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/pages.yml]
+    paths: [forward/**, .github/workflows/pages.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,12 +19,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      # Scripts and city plan carry the commit in their address, so a browser
-      # never mixes files of two versions.
-      - run: sed -i -E "s/([a-z]+)\.js\"/\1.js?v=${GITHUB_SHA::10}\"/" site/index.html site/ui/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: forward
       - id: deployment
         uses: actions/deploy-pages@v4

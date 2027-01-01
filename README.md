@@ -1,5 +1,7 @@
 # Spire Arcana
 
+**The demo has moved to <https://spire.dastari.net/>.** This repository is no longer worked on.
+
 A technical demo: Lowtown, a lower band of the Spire, as a WebGL 2 page. You can
 look down on the whole district or walk it: canal quays, a covered concourse, a
 tram promenade, galleries, terraces and high bridges round a central power column.
@@ -24,7 +26,6 @@ cd site && python3 -m http.server 8000
 Open <http://localhost:8000>. To get one HTML file that opens without a server,
 run `python3 pipeline/portable.py`. It writes `build/Lowtown.html`.
 
-A push to `main` that touches `site/` publishes the page through GitHub Pages.
 
 ## Controls
 
