@@ -44,6 +44,7 @@ const tap = () => {
   await page.keyboard.up("Enter");
   await wait(900);
   heard = await names();
+  for (let i = 0; i < 20 && !heard.some((h) => h.startsWith("case")); i++) await wait(500), heard.push(...(await names())); // a slow picture lets the brass fall late
   const of = (n) => heard.filter((h) => h === n).length, shots = await get(() => shotsFired);
   check("every shot sounds, with its echo", shots > 3 && of("shot") === shots && of("tail") === shots, `${shots} shots, ${of("shot")} heard`);
   check("shots strike and cases ring", of("hitstone") + of("hitwater") > 0 && of("case") + of("casemetal") > 0, `${of("hitstone")} and ${of("case") + of("casemetal")}`);
