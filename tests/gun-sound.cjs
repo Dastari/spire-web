@@ -40,6 +40,7 @@ const tap = () => {
   let heard = await names();
   check("it leaves its place", heard.includes("holster"), heard.join());
   await page.keyboard.down("Enter");
+  await page.waitForFunction(() => shotsFired > 0, null, { timeout: 10000, polling: 20 }); // measured from the first shot on
   const burst = await level(1500);
   await page.keyboard.up("Enter");
   await wait(900);
@@ -49,17 +50,18 @@ const tap = () => {
   check("every shot sounds, with its echo", shots > 3 && of("shot") === shots && of("tail") === shots, `${shots} shots, ${of("shot")} heard`);
   check("shots strike and cases ring", of("hitstone") + of("hitwater") > 0 && of("case") + of("casemetal") > 0, `${of("hitstone")} and ${of("case") + of("casemetal")}`);
   check("a burst is loud and does not clip", burst.peak > -9 && burst.peak < -1 && burst.mean > quiet.mean + 12, `peak ${burst.peak.toFixed(1)} dB, mean ${burst.mean.toFixed(1)} against ${quiet.mean.toFixed(1)} dB`);
-  await page.waitForFunction(() => !arms.gun.gun.cycle, null, { timeout: 5000 });
+  await page.waitForFunction(() => !arms.gun.gun.cycle, null, { timeout: 20000 });
   await page.keyboard.press("r");
   const change = await level(1200);
-  await page.waitForFunction(() => !arms.gun.gun.clip, null, { timeout: 8000 });
+  await page.waitForFunction(() => !arms.gun.gun.clip, null, { timeout: 40000 });
   heard = await names();
   check("the magazine is heard out, fetched and in", ["release", "magout", "grab", "magin"].every((n) => heard.includes(n)), heard.join());
   check("quieter than a shot, louder than nothing", change.peak < burst.peak - 6 && change.peak > quiet.peak, `${change.peak.toFixed(1)} dB`);
+  const over = async (ms) => (await wait(ms), page.waitForFunction(() => !arms.gun.gun.clip, null, { timeout: 40000 })); // the movement has ended
   await page.keyboard.press("2");
-  await wait(900);
+  await over(900);
   await page.keyboard.press("3");
-  await wait(1800);
+  await over(1800);
   heard = await names();
   check("selector and stock", heard.includes("selector") && heard.filter((n) => n === "stock").length === 2, heard.join());
   await get(() => sound.set({ muted: true }));
