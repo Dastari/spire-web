@@ -365,8 +365,8 @@ export const TILE_METRES = 0.02, HIDE_METRES = 0.036;
 /** The pictures that came with her body, one after the other onto the card. Before any program is built: afterwards they would have to wait for it. */
 export async function skinPictures(gl, body) {
   const pictures = {};
-  for (const [name, bitmap] of Object.entries(body.images)) {
-    const raw = name === "sculpt", t = texture(gl, gl.RGBA8, bitmap.width, bitmap.height, { levels: raw ? 1 : 8, min: raw ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR, mag: raw ? gl.NEAREST : gl.LINEAR });
+  for (const [name, unpack] of Object.entries(body.images)) {
+    const bitmap = await settings.pause(unpack()), raw = name === "sculpt", t = texture(gl, gl.RGBA8, bitmap.width, bitmap.height, { levels: raw ? 1 : 8, min: raw ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR, mag: raw ? gl.NEAREST : gl.LINEAR });
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap); bitmap.close();
     if (!raw) gl.generateMipmap(gl.TEXTURE_2D);

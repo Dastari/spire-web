@@ -8,6 +8,7 @@ import { settings } from "../js/gl.js"; if (location.search.includes("count")) s
 if (location.search.includes("probe")) { let t = performance.now(), px = new Uint8Array(4); window.probes = []; settings.probe = () => { const a = performance.now(); const f = gl.getParameter(gl.FRAMEBUFFER_BINDING); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.bindFramebuffer(gl.FRAMEBUFFER, f); const b = performance.now(); probes.push([Math.round(a - t), Math.round(b - a), new Error().stack.split("\n").slice(3, 5).map((l) => l.replace(/.*js\//, "").replace(/\)$/, "").replace(/\?.*?:/, ":")).join(" < ")]); t = performance.now(); }; }
 if (location.search.includes("trace")) { window.probes = []; settings.probe = () => probes.push([Math.round(performance.now()), new Error().stack.split("\n").slice(3, 6).map((l) => l.replace(/.*js\//, "").replace(/\)$/, "").replace(/\?.*?:/, ":")).join(" < ")]); }
 import { lookAt, perspective, multiply, cross, norm, sub } from "../js/gl.js";
+if (location.search.includes("nowasm")) window.WebAssembly = undefined; // the cloth without it
 const lab = (window.lab = { ready: false, log: [] }), q = new URLSearchParams(location.search), canvas = document.getElementById("c");
 const gl = (lab.gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true }));
 gl.getExtension("EXT_color_buffer_float"); gl.getExtension("OES_texture_float_linear"); gl.getExtension("KHR_parallel_shader_compile"); const timer = gl.getExtension("EXT_disjoint_timer_query_webgl2");

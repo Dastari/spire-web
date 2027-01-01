@@ -97,7 +97,9 @@ her.wear({ outfit: true, belt: false, shoes: true }); // keys are the places
 ```
 
 Off shows at once. On takes four pictures, and the cloth has settled when it
-appears. The undergarments are part of her and always stay on.
+appears. The belt is different: the suit hangs loose without it and is drawn in
+by it, in about a second, while she stands or walks. Beyond 14 m it is so at
+once. The undergarments are part of her and always stay on.
 
     her.look("you" | "ahead" | "around" | [x, y, z])
     her.weather({ air: 20, wet: 0, sweat: 0 })   degrees, and 0 to 1
@@ -110,6 +112,7 @@ the weave, smooth edges.
 
 ```js
 her.prepare();                 // early, when there is time: 1.4 to 3.4 s in the background
+her.programs();                // only the programs of that, behind a title for instance
 await her.detail("full");      // when the screen opens; until it is ready she stays as she was
 await her.detail("street");    // when it closes; gives back the memory of her large pictures
 ```
@@ -177,7 +180,9 @@ card: skin pictures about 420 MB at `maps: 1`, a quarter of that at 0.5; her
 large picture up to 500 MB at 3840 × 2160.
 
 Weaker cards were not measured. To turn down: `detail: "low"`, no `mirror`,
-or an object such as `{ live: 6, hairs: 2000, lamps: 1 }`.
+or an object such as `{ live: 6, hairs: 2000, lamps: 1 }`. Where memory is short,
+give `lean: 1` as well and load the body from `site/data/small/`, which
+`pipeline/small.py` makes: her pictures then take about a third.
 
 Loading, measured with the stand-in on the same busy machine in a browser that
 had never seen her: 6.0 s at "high", 6.5 s at "medium", while the game goes on.

@@ -34,6 +34,7 @@ async function start() {
   function clips(dt) {
     blend += ((lab.pose === "Walk" ? 1 : 0) - blend) * Math.min(1, dt * 5 + (dt === 0 ? 1 : 0));
     RELAXED.swing = 0.12 + 0.68 * blend; RELAXED.out = lab.wear === "plain" ? 0.13 : 0.24;
+    if (lab.play) return lab.play(lab.time); // any of the game's movements, for tests
     if (lab.pose === "Still") return [["Idle_Loop", 0, 1]];
     if (lab.pose === "Arms out") return [["A_TPose", 0, 1]];
     const a = clip("Idle_Loop", lab.time), b = clip("Walk_Formal_Loop", lab.time);

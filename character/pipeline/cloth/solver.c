@@ -72,11 +72,11 @@ static inline void threads(void) {
 static void legs(void) { /* thighs and shins: every point stays on its own side of them, however fast they pass */
   const float dead = o[18];
   for (int g = 0; g < c[3]; g++) {
-    const Limb *q = limb + g; if (q->leg == 0) continue; const float ax = q->a[0], ay = q->a[1], az = q->a[2], dx = q->b[0] - ax, dy = q->b[1] - ay, dz = q->b[2] - az, k_ = 1 / (dx * dx + dy * dy + dz * dz), z0 = MIN(az, q->b[2]) - .02f, z1 = MAX(az, q->b[2]) + .02f, ra = q->ra, rd = q->rb - q->ra; const int steep = __builtin_fabsf(dz) * SQRT(k_) > .5f;
+    const Limb *q = limb + g; if (q->leg == 0) continue; const float ax = q->a[0], ay = q->a[1], az = q->a[2], dx = q->b[0] - ax, dy = q->b[1] - ay, dz = q->b[2] - az, k_ = 1 / (dx * dx + dy * dy + dz * dz), z0 = MIN(az, q->b[2]) - .02f, top = MAX(az, q->b[2]), z1 = top + .04f, ra = q->ra, rd = q->rb - q->ra; const int steep = __builtin_fabsf(dz) * SQRT(k_) > .5f;
     for (int i = 0, k = 0; i < c[0]; i++, k += 3) {
       const float pz = p[k + 2]; if (pz < z0 || pz > z1 || mass[i] == 0) continue;
       const float px = p[k], py = p[k + 1]; float t = steep ? (pz - az) / dz : ((px - ax) * dx + (py - ay) * dy + (pz - az) * dz) * k_; t = MAX(0, MIN(1, t));
-      const float r = ra + rd * t, x = px - ax - dx * t, y = py - ay - dy * t, ox = away[i * 2], oy = away[i * 2 + 1], side = x * oy - y * ox; if (side >= r || side <= -r) continue;
+      const float e = MAX(0, pz - top) * 25, r = (ra + rd * t) * (1 - .3f * e * e), x = px - ax - dx * t, y = py - ay - dy * t, ox = away[i * 2], oy = away[i * 2 + 1], side = x * oy - y * ox; if (side >= r || side <= -r) continue;
       const float s = SQRT(r * r - side * side) - x * ox - y * oy; if (s <= 0) continue; const float m = MIN(s, .03f); p[k] += ox * m; p[k + 1] += oy * m; was[k] += ox * m * dead; was[k + 1] += oy * m * dead;
     }
   }

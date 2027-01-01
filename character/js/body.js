@@ -13,9 +13,7 @@ export async function loadBody(url) {
     a = {};
   for (const [name, [kind, at, count]] of Object.entries(plan.arrays)) a[name] = new KIND[kind](raw, 4 + size + at, count);
   const image = async (name) => createImageBitmap(new Blob([a["image " + name]], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none" }),
-    names = Object.keys(plan.images),
-    bitmaps = await Promise.all(names.map(image)),
-    images = Object.fromEntries(names.map((n, i) => [n, bitmaps[i]]));
+    images = Object.fromEntries(Object.keys(plan.images).map((n) => [n, () => image(n)])); // unpacked one by one: together they would be 100 MB
   const n = a.position.length / 3,
     skins = plan.skins,
     base = Float32Array.from(a.position, (v) => v / 16000),
@@ -111,7 +109,7 @@ export async function loadBody(url) {
     });
     if (a.chest) for (let i = 0, k = (weights.chest ?? 1) * 2e-6; i < skins * 3; i++) shaped[i] += k * a.chest[i];
     if (a.stays && weights.stays) for (let i = 0, k = weights.stays * 2e-6; i < skins * 3; i++) shaped[i] += k * a.stays[i]; // laced in under the dress
-    sink(shaped, base, n, weights.sag || 0, eyes);
+    body_.laced = weights.stays || 0; sink(shaped, base, n, weights.sag || 0, eyes);
     if (weights.sculpt) carve(shaped, base, n, weights.sculpt, eyes);
     if (weights.earSet) seat(shaped, base, skins, weights.earSet);
     Object.assign(stretch, { legs: 0.05 * (weights.legs || 0), heel: weights.heel || 0, foot: 0.1 * (weights.foot ?? 1) });

@@ -67,8 +67,12 @@ float groove(float d,float w){return exp(-sq(d/w));}
 /** a row of stitches: d away from the row, s along it */
 float row(float d,float s,float pitch){float a=abs(fract(s/pitch)-.5)*2.; return .00030*exp(-sq(d/.00050))*smoothstep(.98,.55,a)-.00020*exp(-sq(d/.0011));}
 /** How high the cloth stands from its cut, in metres. h: where on the pattern, q: along the threads, e: from the side edge and from the hem */
-float cut(vec3 h,vec2 q,vec2 e){
+float cut(vec3 h,vec2 q,vec2 e,vec2 g){
     float x=abs(h.x),y=h.y,s=0.,front=smoothstep(.0,.03,h.z);
+    if(g.y>.00002){ // cloth that has no room, drawn in by what is worn over it: folds at right angles to that, each of its own depth
+        vec3 z=vec3(h.x*15.,h.y*5.,h.z*15.); float a=g.x/.028+.55*(value(z,71)*2.-1.)+.10*(value(z*3.,72)*2.-1.),b=a*1.87+.37; vec2 side=g.x<-.5?vec2(0.):vec2(sign(h.x),sign(h.z))*3.;
+        float e1=.35+1.2*value(vec3(floor(a+.5)*1.7,side),73),e2=value(vec3(floor(b+.5)*1.3,side+9.),74); s+=g.y*(e1*(pow(.5+.5*cos(6.2831853*a),.62)-.6)+.45*e2*(pow(.5+.5*cos(6.2831853*b),.62)-.6));
+    }
     if(cutter<7||cutter>=10){ // soft creases of worn cloth
         float w=cutter==1||cutter==2||cutter==3?1.:cutter==5?.45:cutter==4?.2:.55; vec3 z=h*vec3(24.,17.,24.); 
         if(cutter>=10)z=vec3(q*vec2(16.,7.),float(cutter)); if(cutter==2)z=vec3(q.x*30.+q.y*9.,q.y*34.,float(cutter)); 
@@ -83,6 +87,7 @@ float cut(vec3 h,vec2 q,vec2 e){
         s+=.0016*(1.-low_*.6)*(1.-abs(f1*2.-1.)-.55)*smoothstep(.0,.05,q.y)+.0014*low_*(1.-abs(f2*2.-1.)-.55);
     }else if(cutter==4){ s+=row(y-1.5385,atan(h.x,h.z)*.06,.0026);
     }else if(cutter==5){
+        { float d=y-1.1500; s+=.0006*sqrt(max(0.,1.-sq(min(0.,(d-.0009)/.0009))))*smoothstep(.0085,.0070,d)+row(d-.0060,atan(h.x,h.z-.02)*.13,.0028); }
         float a=.056+.62*max(0.,y-1.235)*max(0.,y-1.235)*4.+.05*max(0.,1.20-y),b=.052+.30*max(0.,y-1.20); float d=x-mix(b,a,front); s-=.0011*groove(d,.0011); s+=.00022*smoothstep(-.004,-.001,d)*smoothstep(.004,.001,d);
         s-=(1.-front)*.0011*groove(h.x,.0011); s+=front*(.0007*smoothstep(-.0105,-.0095,h.x)+row(h.x+.0075,y,.0026)*step(y,1.31)); s+=(1.-smoothstep(.0,.0015,abs(h.z+.004)))*-.0005; { vec2 o=vec2(h.x,y-1.3105); float r=length(o),t=atan(o.y,abs(o.x)); s+=front*.0016*exp(-r/.045)*smoothstep(.004,.016,r)*(pow(abs(cos(t*4.3+.5*sin(r*90.))),.8)-.6); }
     }else if(cutter==6||cutter==14){ s+=.00030*smoothstep(.0,.002,e.x-.0062)*0.; s+=row(e.x-.0052,q.y,.0030); if(cutter==14){ s+=row(e.y-.0090,q.x,.0030); float d=min(e.x,e.y); s+=.0007*sqrt(max(0.,1.-sq((d-.0008)/.0008))); }
@@ -110,7 +115,7 @@ float cut(vec3 h,vec2 q,vec2 e){
     return s;
 }`;
 export const clothFragment = VIEW + OUTPUTS + LAMPS + NOISE + `
-in vec3 p,normal,home; in vec2 uv; in vec2 edge; in float pleat; flat in ivec2 stuff;
+in vec3 p,normal,home; in vec2 uv; in vec2 edge,fold; in float pleat; flat in ivec2 stuff;
 uniform highp sampler2DArray weaves; uniform sampler2D stitches; uniform highp sampler2DArray finish; uniform vec4 dye[16],make[16],coat[16],last[16]; /* last: picture, metres of one repeat, tone, relief */ uniform vec4 frames[2]; uniform vec4 thread; uniform vec4 soil; uniform vec3 mudColour; // frames: left, top, 1/width, 1/height; thread: colour, roughness; soil: wet, mud, soot, dust
 int cutter;
 ` + TAILORING + `
@@ -137,7 +142,8 @@ void main(){
     }
 #endif
     // ---- seams, gathers, creases
-    float s0,s1,s2; { vec3 hx=dFdx(home),hy=dFdy(home); vec2 ex=dFdx(edge),ey=dFdy(edge); for(int i=0;i<3+none;i++){ float x=i==1?1.:0.,y=i==2?1.:0.,s=cut(home+hx*x+hy*y,q+ux*x+uy*y,edge+ex*x+ey*y); if(i==0)s0=s; else if(i==1)s1=s; else s2=s; } } vec4 z=vec4(.5,.5,0.,.5); vec2 rise=vec2(0.); if(Q.x>=0.){ vec2 zx=ux/Q.y,zy=uy/Q.y; z=textureGrad(finish,vec3(q/Q.y,Q.x),zx,zy); float d=max(.6,foot/Q.y*512.); rise=vec2(textureGrad(finish,vec3((q+ux/foot*d*Q.y/512.)/Q.y,Q.x),zx,zy).g-z.g,textureGrad(finish,vec3((q+uy/foot*d*Q.y/512.)/Q.y,Q.x),zx,zy).g-z.g)*Q.w*foot/(d*Q.y/512.); }
+    float s0,s1,s2; { vec3 hx=dFdx(home),hy=dFdy(home); vec2 ex=dFdx(edge),ey=dFdy(edge),gx=dFdx(fold),gy=dFdy(fold),fo=fold; float jump=1.-smoothstep(1.6,2.4,max(abs(gx.x)/(length(hx)+1e-7),abs(gy.x)/(length(hy)+1e-7))); fo.y*=jump; gx.y*=jump; gy.y*=jump; // where one direction of the folds ends and another begins there is none
+      for(int i=0;i<3+none;i++){ float x=i==1?1.:0.,y=i==2?1.:0.,s=cut(home+hx*x+hy*y,q+ux*x+uy*y,edge+ex*x+ey*y,fo+gx*x+gy*y); if(i==0)s0=s; else if(i==1)s1=s; else s2=s; } } vec4 z=vec4(.5,.5,0.,.5); vec2 rise=vec2(0.); if(Q.x>=0.){ vec2 zx=ux/Q.y,zy=uy/Q.y; z=textureGrad(finish,vec3(q/Q.y,Q.x),zx,zy); float d=max(.6,foot/Q.y*512.); rise=vec2(textureGrad(finish,vec3((q+ux/foot*d*Q.y/512.)/Q.y,Q.x),zx,zy).g-z.g,textureGrad(finish,vec3((q+uy/foot*d*Q.y/512.)/Q.y,Q.x),zx,zy).g-z.g)*Q.w*foot/(d*Q.y/512.); }
     vec3 n=bump(N,px,py,s1-s0+rise.x,s2-s0+rise.y); if(inner)n=N; float over=z.b*K.w;
     vec4 w=layer<5?textureGrad(weaves,vec3(q/size,M.x),wx,wy):vec4(.5,.5,.5,.667); vec2 sl=(w.gb-.5)*4.*512.*.5/size*deep*.5; vec4 t=vec4(0.); vec2 way=vec2(1.,0.); float cover=0.;
     if(sews){ t=sewn(q,ux,uy); cover=t.a; float e=max(.00026,foot*.7); float hx=sewn(q+vec2(e,0.),ux,uy).r-t.r,hy=sewn(q+vec2(0.,e),ux,uy).r-t.r; sl=sl*(1.-cover)+vec2(hx,hy)*TALL/e*.9; float l=length(t.gb); way=l>.02?t.gb/l:way; float a=.5*atan(way.y,way.x); way=vec2(cos(a),sin(a)); }

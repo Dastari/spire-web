@@ -277,13 +277,53 @@ same for everyone. `cloth/build.sh` makes `js/solver.js`.
 I have not run this order from an empty folder in one go. Some steps read files
 that were made by hand along the way, such as the camera of the picture.
 
+## How garments act on each other
+
+`js/layers.js` says what each garment is and what a worn thing does to the cloth
+beneath it. There is no rule for a belt in particular.
+
+```js
+Waistcoat: { layer: 2, sewn: "suit", stiff: 0.45 },
+Apron: { layer: 4, sewn: "suit", stiff: 0.6, keeps: "width", tucked: 2 },
+Belt: { layer: 8, stiff: 1, over: "suit", presses: { at: [1.152, 1.206], reach: [0.3, 0.36], deep: 0 } },
+```
+
+1. The pieces are cut close, as they lie when something holds them.
+2. A sewn group has **slack**: her own width at the waist, which lacing takes
+   away, and half of the hollow between chest and hips, which loose cloth
+   bridges. `slackOf` works it out from the body it is worn on.
+3. What presses takes slack away: all of it where it lies, less and less over
+   its `reach`. `at` is for what goes round her, `line` for a strap along a path.
+   A taut strap goes straight over a hollow, and the cloth comes in no further
+   than to it. `firm` below 1 is for a coat that only lies over the rest.
+4. The cloth does not become less. What has no room lies in folds: their depth
+   comes from the length left over, they stand at right angles to what presses,
+   and stiff cloth has fewer. They are drawn in the material, not in the mesh.
+5. All layers move by one smooth rule, so none can go through another.
+   Embroidered bands keep their width, buttons and brass move as one.
+
+Something else over the suit, such as a strap, is one call. Nothing in the game
+uses it yet:
+
+```js
+garments.over("strap", { layer: 9, over: "suit", presses: { line, closed: true, wide: 0.036, reach: [0.003, 0.05], deep: 0.005 } });
+garments.over("strap", null);
+```
+
+Two states are on the card and she is between them: 1.1 s when something is put
+on, 1.5 s when it is taken off. The live cloth keeps going: its rest shape
+changes with it, and what each point lies on is handed over in the same time.
+At rest this costs nothing. The state one change away is worked out while
+nothing else happens, so the first picture of a change takes 3 to 9 ms more.
+
+Round the waistcoat at its narrowest: 63 cm with the belt on and 83 without, at
+the height of the belt itself 70 and 84. With the belt on every piece lies where
+it did before there was any slack.
+
 ## What comes next for the clothes
 
 Asked for, not built:
 
-- **The belt should gather the dress, not the dress itself.** Today the waist is
-  cut narrow, so the dress stays drawn in with the belt off. The next version
-  should cut the dress looser and let the belt pull it in as a load of its own.
 - **Clothes that fit any body by themselves.** Refitting works today for changes
   of build on this mesh, by the eight nearest points. Larger bodies need the cut
   worked out anew: a garment stored as edges, ease and seams on the body's own

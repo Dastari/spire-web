@@ -9,6 +9,7 @@ import { CLOTHS, CUTS, WEAVES, clothFragment, weaveTiles } from "./fabric.js";
 import { createMachine, readLines, sew } from "./embroidery.js";
 import { createCloth, engine } from "./cloth.js";
 import { FINISHES, createFinish, finishOf } from "./finish.js";
+import { GARMENTS, SEWN, HARD, RIDES, slackOf, pressOf, laid, hidden, angle, soft, clamp, AXIS } from "./layers.js";
 const KINDS = ["cotton", "worsted", "umber", "leather", "brass", "satin", "wool", "drill", "horn", "bronze", "sole", "bootleather", "lining", "cord", "jersey", "elastic"], KIND = { i2: Int16Array, u2: Uint16Array, i1: Int8Array, u1: Uint8Array, f4: Float32Array, i4: Int32Array };
 /** What each net is made of, and how it is cut. */
 const NETS = { under: ["lining", "under"], skirt: ["wool", "skirt"], apron: ["drill", "apron"], flap: ["drill", "flap"], tail_left: ["umber", "tail"], tail_right: ["umber", "tail"] };
@@ -36,9 +37,11 @@ void follow(uvec4 bone,vec4 weight,vec3 q,vec3 d,out vec3 p,out vec3 n){vec4 r0=
 const PIECE = VIEW + BONES + `
 uniform highp sampler2D places,facing; uniform int hang;
 layout(location=0) in vec3 position; layout(location=1) in vec3 direction; layout(location=2) in vec2 at; layout(location=3) in uvec4 bone; layout(location=4) in vec4 weight; layout(location=5) in vec3 rest; layout(location=6) in uvec2 what; layout(location=7) in vec3 rim;
-uniform mat4 lens; out vec3 p,normal,home; out vec2 uv,edge; out float pleat; flat out ivec2 stuff;
-void main(){home=rest;uv=at;edge=rim.xy;pleat=rim.z;stuff=ivec2(what);
-    if(hang==1){ivec2 c=ivec2(position.xy+.5); p=texelFetch(places,c,0).xyz; vec4 f=texelFetch(facing,c,0); normal=f.xyz; pleat=f.w;}else follow(bone,weight,position,direction,p,normal);
+// The same place when other things are worn over it, and its folds: where on what presses, how deep.
+layout(location=8) in vec3 position1; layout(location=9) in vec3 direction1; layout(location=10) in vec2 fold0; layout(location=11) in vec2 fold1; uniform float turning;
+uniform mat4 lens; out vec3 p,normal,home; out vec2 uv,edge,fold; out float pleat; flat out ivec2 stuff;
+void main(){home=rest;uv=at;edge=rim.xy;pleat=rim.z;stuff=ivec2(what);fold=mix(fold0,fold1,turning);
+    if(hang==1){ivec2 c=ivec2(position.xy+.5); p=texelFetch(places,c,0).xyz; vec4 f=texelFetch(facing,c,0); normal=f.xyz; pleat=f.w; fold=vec2(0.);}else follow(bone,weight,mix(position,position1,turning),mix(direction,direction1,turning),p,normal);
 #ifdef MASK
     gl_Position=lens*vec4(p,1.);
 #else
@@ -77,14 +80,14 @@ export async function createGarments(gl, body, url, art) {
     P = { full: program(gl, PIECE, clothFragment, FULL), light: program(gl, PIECE, clothFragment), mask: program(gl, PIECE, nothing, MASK) }, b1 = await settings.breath(),
     round = program(gl, SCREEN, ROUND), face = program(gl, SCREEN, FACE), machine = createMachine(gl), weaveFinish = createFinish(gl);
   await settings.easy();
-  const n = a.position.length / 3, base = Float32Array.from(a.position, (v) => v / 16000), baseN = Float32Array.from(a.normal, (v) => v / 127), uv = Float32Array.from(a.uv, (v) => v / 20000), home = Float32Array.from(a.home, (v) => v / 16000), pos = base.slice(), nor = baseN.slice(), what = new Uint8Array(n * 2);
+  const n = a.position.length / 3, base = Float32Array.from(a.position, (v) => v / 16000), baseN = Float32Array.from(a.normal, (v) => v / 127), uv = Float32Array.from(a.uv, (v) => v / 20000), home = Float32Array.from(a.home, (v) => v / 16000), what = new Uint8Array(n * 2);
   for (let i = 0; i < n; i++) { const piece = plan.pieces[a.piece[i]], stem = piece.name.split("_")[0]; what[i * 2] = piece.name.startsWith("piping_coat") ? 1 : piece.kind; what[i * 2 + 1] = Math.max(0, CUTS.indexOf(stem)); }
   const make = (data, use = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, use); return b; },
     link = (at, b, wide, kind = gl.FLOAT, unit = false, whole = false) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(at); whole ? gl.vertexAttribIPointer(at, wide, kind, 0, 0) : gl.vertexAttribPointer(at, wide, kind, unit, 0, 0); };
-  const vao = gl.createVertexArray(), bufP = make(pos, gl.DYNAMIC_DRAW), bufN = make(nor, gl.DYNAMIC_DRAW);
+  const vao = gl.createVertexArray(), bufs2 = [0, 1].map(() => ({ pos: make(base, gl.DYNAMIC_DRAW), nor: make(baseN, gl.DYNAMIC_DRAW), fold: make(new Float32Array(n * 2), gl.DYNAMIC_DRAW) }));
   const fixed = [make(uv), make(a.bone), make(a.weight), make(home), make(what)], order = gl.createBuffer();
-  const wire = (P, N) => { link(0, P, 3); link(1, N, 3); link(2, fixed[0], 2); link(3, fixed[1], 4, gl.UNSIGNED_BYTE, false, true); link(4, fixed[2], 4, gl.UNSIGNED_BYTE, true); link(5, fixed[3], 3); link(6, fixed[4], 2, gl.UNSIGNED_BYTE, false, true); gl.disableVertexAttribArray(7); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order); };
-  gl.bindVertexArray(vao); wire(bufP, bufN);
+  const wire = () => { link(0, bufs2[0].pos, 3); link(1, bufs2[0].nor, 3); link(8, bufs2[1].pos, 3); link(9, bufs2[1].nor, 3); link(10, bufs2[0].fold, 2); link(11, bufs2[1].fold, 2); link(2, fixed[0], 2); link(3, fixed[1], 4, gl.UNSIGNED_BYTE, false, true); link(4, fixed[2], 4, gl.UNSIGNED_BYTE, true); link(5, fixed[3], 3); link(6, fixed[4], 2, gl.UNSIGNED_BYTE, false, true); gl.disableVertexAttribArray(7); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order); };
+  gl.bindVertexArray(vao); wire();
   const all = new Uint16Array(a.index0.length + a.index1.length + a.index2.length); all.set(a.index0); all.set(a.index1, a.index0.length); all.set(a.index2, a.index0.length + a.index1.length);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, all, gl.STATIC_DRAW); gl.bindVertexArray(null);
   { let at = 0; for (let l = 0; l < 3; l++) for (const p of plan.pieces) { (p.first ||= [])[l] = at; at += p.count[l]; } }
@@ -130,9 +133,9 @@ export async function createGarments(gl, body, url, art) {
   let deltas = null;
   const beneath = plan.pieces.map((p) => WARDROBE.Underwear.includes(p.name.split("_")[0]));
   // The first layer is cut on the body itself, the dress on the body laced in.
-  const gather = (at, by, count, out, piece) => { const B = body.base, Q = body.shaped; for (let i = 0; i < count; i++) { const C = piece && beneath[piece[i]] ? body.cutFor : body.lacedFor; let x = 0, y = 0, z = 0; for (let k = 0; k < 8; k++) { const w = by[i * 8 + k] / 255, j = at[i * 8 + k] * 3; if (!w) continue; x += w * (Q[j] - B[j] - C[j]); y += w * (Q[j + 1] - B[j + 1] - C[j + 1]); z += w * (Q[j + 2] - B[j + 2] - C[j + 2]); } out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z; } return out; };
-  const smooth = (p) => { const s = new Float32Array(n * 3), I = a.index0; for (let t = 0; t < I.length; t += 3) { const i = I[t] * 3, j = I[t + 1] * 3, k = I[t + 2] * 3, ax = p[j] - p[i], ay = p[j + 1] - p[i + 1], az = p[j + 2] - p[i + 2], bx = p[k] - p[i], by = p[k + 1] - p[i + 1], bz = p[k + 2] - p[i + 2], x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const q of [i, j, k]) { s[q] += x; s[q + 1] += y; s[q + 2] += z; } } for (let i = 0; i < n * 3; i += 3) { const l = Math.hypot(s[i], s[i + 1], s[i + 2]) || 1; s[i] /= l; s[i + 1] /= l; s[i + 2] /= l; } return s; };
-  let flatN = null, netShift = new Float32Array(cloth.count * 3);
+  const gather = (at, by, count, out, piece) => { const B = body.base, Q = body.shaped, slackened = 1 - (body.state.laced || 0); for (let i = 0; i < count; i++) { const C = piece && beneath[piece[i]] ? body.cutFor : body.lacedFor; let x = 0, y = 0, z = 0; for (let k = 0; k < 8; k++) { const w = by[i * 8 + k] / 255, j = at[i * 8 + k] * 3; if (!w) continue; if (C === body.lacedFor && slackened) { x += w * slackened * (C[j] - body.cutFor[j]); y += w * slackened * (C[j + 1] - body.cutFor[j + 1]); z += w * slackened * (C[j + 2] - body.cutFor[j + 2]); } x += w * (Q[j] - B[j] - C[j]); y += w * (Q[j + 1] - B[j + 1] - C[j + 1]); z += w * (Q[j + 2] - B[j + 2] - C[j + 2]); } out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z; } return out; };
+  const smooth = (p, only) => { const s = new Float32Array(n * 3), I = a.index0; for (let t = 0; t < I.length; t += 3) { if (only && !only[I[t]] && !only[I[t + 1]] && !only[I[t + 2]]) continue; const i = I[t] * 3, j = I[t + 1] * 3, k = I[t + 2] * 3, ax = p[j] - p[i], ay = p[j + 1] - p[i + 1], az = p[j + 2] - p[i + 2], bx = p[k] - p[i], by = p[k + 1] - p[i + 1], bz = p[k + 2] - p[i + 2], x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const q of [i, j, k]) { s[q] += x; s[q + 1] += y; s[q + 2] += z; } } for (let i = 0; i < n * 3; i += 3) { const l = Math.hypot(s[i], s[i + 1], s[i + 2]) || 1; s[i] /= l; s[i + 1] /= l; s[i + 2] /= l; } return s; };
+  let flatN = null;
   /** Cut every garment to the body as it is now shaped: places, directions, and how far the nets move. */
   function cut(pos, nor, netShift) {
     deltas = gather(a.fitAt, a.fitBy, n, deltas || new Float32Array(n * 3), a.piece); let far = 0; for (let i = 0; i < n * 3; i++) { pos[i] = base[i] + deltas[i]; far = Math.max(far, Math.abs(deltas[i])); }
@@ -140,11 +143,97 @@ export async function createGarments(gl, body, url, art) {
     gather(a["net fitAt"], a["net fitBy"], cloth.count, netShift);
     for (const m of nets) for (let c = 0; c < m.cols; c++) for (let r = 1; r < m.rows; r++) { const i = (m.first + r * m.cols + c) * 3, j = (m.first + Math.min(r, 3) * m.cols + c) * 3, t = r / (m.rows - 1); netShift[i + 1] *= 1 - t; void j; }
   }
-  function fit() {
-    cut(pos, nor, netShift);
-    gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, bufP); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos); gl.bindBuffer(gl.ARRAY_BUFFER, bufN); gl.bufferSubData(gl.ARRAY_BUFFER, 0, nor);
-    cloth.fit(netShift); stale = true;
+  // ---- what is worn acts on what lies beneath: see layers.js
+  const ofPoint = (i) => plan.pieces[a.piece[i]], tightP = new Float32Array(n * 3), tightN = new Float32Array(n * 3), tightNet = new Float32Array(cloth.count * 3), lace = gatherOf(a.fitAt, a.fitBy, n), netLace = gatherOf(a["net fitAt"], a["net fitBy"], cloth.count), X = a["net position"];
+  function gatherOf(at, by, count) { const L = body.lacedFor, C = body.cutFor, out = new Float32Array(count * 3); for (let i = 0; i < count; i++) for (let k = 0; k < 8; k++) { const w = by[i * 8 + k] / 255, j = at[i * 8 + k] * 3; if (w) for (let c = 0; c < 3; c++) out[i * 3 + c] += w * (L[j + c] - C[j + c]); } return out; }
+  /** For a flat strip: how far a point is from its middle line, to her left. What rides on another piece goes with its nearest point. Hard things: all points of one. */
+  const across = new Float32Array(n), rides = new Int32Array(n).fill(-1), lumps = [], netAcross = new Float32Array(cloth.count);
+  for (let q = 0; q < plan.pieces.length; q++) {
+    const p = plan.pieces[q], from = a.piece.indexOf(q), to = a.piece.lastIndexOf(q) + 1, stem = Object.keys(RIDES).find((k) => p.name.startsWith(k));
+    if (stem) { p.rides = true; const on = []; for (let i = 0; i < n; i++) if (ofPoint(i).name.startsWith(RIDES[stem])) on.push(i); for (let i = from; i < to; i++) { let best = 1e9; for (const j of on) { const d = (base[i * 3] - base[j * 3]) ** 2 + (base[i * 3 + 1] - base[j * 3 + 1]) ** 2 + (base[i * 3 + 2] - base[j * 3 + 2]) ** 2; if (d < best) { best = d; rides[i] = j; } } } await settings.easy(); }
+    else if (GARMENTS[p.of].keeps === "width") for (const way of [1, -1]) { let sum = 0, mid = 0, many = 0; for (let i = from; i < to; i++) if ((base[i * 3 + 2] - AXIS) * way > 0) { mid += angle(base[i * 3] * way, AXIS + Math.abs(base[i * 3 + 2] - AXIS)); many++; } mid /= many || 1; for (let i = from; i < to; i++) if ((base[i * 3 + 2] - AXIS) * way > 0) sum += (angle(base[i * 3] * way, AXIS + Math.abs(base[i * 3 + 2] - AXIS)) - mid) * uv[i * 2]; for (let i = from; i < to; i++) if ((base[i * 3 + 2] - AXIS) * way > 0) across[i] = uv[i * 2] * Math.sign(sum); }
+    if (HARD.some((h) => p.name.startsWith(h))) { // found by the triangles that join them
+      const up = new Map(), root = (i) => { while (up.get(i) !== i) { up.set(i, up.get(up.get(i))); i = up.get(i); } return i; }, whole = p.name.startsWith("brass"); for (let i = from; i < to; i++) up.set(i, i);
+      for (let t = p.first[0]; t < p.first[0] + p.count[0]; t += 3) { const r = root(a.index0[t]); up.set(root(a.index0[t + 1]), r); up.set(root(a.index0[t + 2]), r); }
+      if (whole) for (let i = from; i < to; i++) up.set(root(i), root(from)); const by = new Map(); for (let i = from; i < to; i++) { const r = root(i); by.has(r) ? by.get(r).push(i) : by.set(r, [i]); } lumps.push(...by.values());
+    }
   }
+  for (const m of nets) if (GARMENTS[m.of].keeps === "width") for (let r = 0; r < m.rows; r++) { const f = m.first + r * m.cols, mid = (m.cols - 1) / 2; let run = 0; const at = [0]; for (let c = 1; c < m.cols; c++) at.push((run += Math.hypot(...[0, 1, 2].map((k) => X[(f + c) * 3 + k] - X[(f + c - 1) * 3 + k])))); const way = Math.sign(X[(f + m.cols - 1) * 3] - X[f * 3]); for (let c = 0; c < m.cols; c++) netAcross[f + c] = (at[c] - at[mid]) * way; }
+  const slacks = {}, others = new Map(), worn_ = (k) => GARMENTS[k] || others.get(k);
+  /** How much room every sewn garment has on the body it is now cut to. */
+  function measure(P, netP) {
+    for (const [name, sewn] of Object.entries(SEWN)) {
+      const mine_ = Object.keys(GARMENTS).filter((k) => GARMENTS[k].sewn === name);
+      slacks[name] = slackOf((take) => {
+        for (let i = 0; i < n; i++) if (ofPoint(i).name === sewn.by) take(base[i * 3], base[i * 3 + 1], base[i * 3 + 2], P[i * 3], P[i * 3 + 2], lace[i * 3], lace[i * 3 + 2]);
+        for (const m of nets) if (m.closed && mine_.includes(m.of)) for (let i = m.first; i < m.first + m.rows * m.cols; i++) take(X[i * 3], X[i * 3 + 1], X[i * 3 + 2], X[i * 3] + netP[i * 3], X[i * 3 + 2] + netP[i * 3 + 2], netLace[i * 3], netLace[i * 3 + 2]);
+      }, sewn);
+    }
+  }
+  const spot = {};
+  /** One point, moved to where it lies with these things worn over it. */
+  function put(P, i, x, y, z, garment, presses, off) {
+    const k = i * 3, dx = P[k], dz = P[k + 2] - AXIS, r = Math.hypot(dx, dz); laid(spot, x, y, z, r, garment, slacks[garment.sewn || garment.over], presses);
+    if (spot.out) { const t = Math.atan2(dx, dz), t1 = off ? t - off / r + off / (r + spot.out) : t; P[k] = Math.sin(t1) * (r + spot.out); P[k + 2] = AXIS + Math.cos(t1) * (r + spot.out); }
+    P[k] += spot.x; P[k + 1] += spot.y; P[k + 2] += spot.z; return spot;
+  }
+  /** How much of a point of the nets is to be seen, 0 to 1: what a belt lies on is not. */
+  const bare = (i, presses) => 1 - hidden(X[i * 3], X[i * 3 + 1], X[i * 3 + 2], presses);
+  /** Under a belt nobody sees how the upper edge of a sheet lies, and it lies as it was cut. Without one it is tucked under the bodice, one layer inside the other, … */
+  function tuck(m, g, P, presses) {
+    for (let c = 0; c < m.cols; c++) for (let r = 0; r < 3; r++) { const i = m.first + r * m.cols + c, k = i * 3, w = 1 - soft(0.004, 0.06, X[(m.first + c) * 3 + 1] - X[k + 1]); if (w <= 0) continue; const x = P[k], z = P[k + 2] - AXIS, l = Math.hypot(x, z), f = 1 - ((0.0022 + 0.0011 * (4 - m.layer)) * w * bare(m.first + c, presses)) / l; P[k] = x * f; P[k + 2] = AXIS + z * f; }
+  }
+  /** … or it goes on where a piece ends, as wide as that is there. */
+  function join(m, g, P, pos, presses) {
+    const [stem, side] = m.name.split("_"), from = g.joins[stem], q = plan.pieces.findIndex((p) => p.name === `${from}_${side}`); if (!from || q < 0) return;
+    const f0 = a.piece.indexOf(q), f1 = a.piece.lastIndexOf(q) + 1, ends = (m.ends ||= (() => { let low = 9; const list = []; for (let i = f0; i < f1; i++) if (base[i * 3 + 2] > AXIS) low = Math.min(low, base[i * 3 + 1]); for (let i = f0; i < f1; i++) if (base[i * 3 + 2] > AXIS && base[i * 3 + 1] < low + 0.003) list.push(i); return list.sort((i, j) => base[i * 3] - base[j * 3]); })());
+    const e = ends.map((i) => [angle(pos[i * 3], pos[i * 3 + 2]), Math.hypot(pos[i * 3], pos[i * 3 + 2] - AXIS), pos[i * 3 + 1]]), at = (t) => { let k = 0; while (k < e.length - 2 && e[k + 1][0] < t) k++; const [u, v] = [e[k], e[k + 1]], s = clamp((t - u[0]) / (v[0] - u[0])); return [u[1] + (v[1] - u[1]) * s, u[2] + (v[2] - u[2]) * s]; }, mid = (e[0][0] + e.at(-1)[0]) / 2, wide = (e.at(-1)[0] - e[0][0]) * at(mid)[0];
+    const free = bare(m.first + (m.cols - 1) / 2, presses); if (!free) return;
+    const top = []; for (let r = 0; r < 7; r++) {
+      const near = free * (1 - soft(0, 4, r)), narrow = free * (1 - soft(0, 7, r)), f = m.first + r * m.cols, last = f + m.cols - 1, middle = (netAcross[last] + netAcross[f]) / 2, core = f + (m.cols - 1) / 2, c0 = angle(P[core * 3], P[core * 3 + 2]) + middle / Math.hypot(P[core * 3], P[core * 3 + 2] - AXIS), own = netAcross[last] - netAcross[f], s = 1 + (wide / Math.abs(own) - 1) * narrow;
+      for (let c = 0; c < m.cols; c++) { const k = (f + c) * 3, R = Math.hypot(P[k], P[k + 2] - AXIS), A0 = c0 + (mid - c0) * near, o = netAcross[f + c] - middle, off = (o + (own * (c / (m.cols - 1) - 0.5) - o) * near) * s, to = at(A0 + off / R); if (!r) top[c] = [to[0] + 0.0007 - R, to[1] + 0.002 - P[k + 1]]; const R1 = R + top[c][0] * near, A = A0 + off / R1; P[k] = Math.sin(A) * R1; P[k + 1] += top[c][1] * near; P[k + 2] = AXIS + Math.cos(A) * R1; }
+    }
+  }
+  /** All clothes as they lie with these things worn: { pos, nor, fold, net }. P0, N0, net0: how they were cut. */
+  function lay(on, P0 = tightP, N0 = tightN, net0 = tightNet) {
+    const presses = on.map(worn_).filter((g) => g?.presses).map((g) => pressOf(g.presses, g.layer, slacks[g.over])), lists = new Map(), over = (g) => { if (!lists.has(g)) lists.set(g, presses.filter((p) => p.layer > g.layer || (g.presses && p.layer === g.layer))); return lists.get(g); },
+      pos = P0.slice(), nor = N0.slice(), fold = new Float32Array(n * 2), moved = new Uint8Array(n); let any = false;
+    for (let i = 0; i < n; i++) {
+      if (rides[i] >= 0) continue; const g = GARMENTS[ofPoint(i).of], k = i * 3; if (!g.layer || base[k + 1] < 0.5) continue;
+      const q = put(pos, i, base[k], base[k + 1], base[k + 2], g, over(g), across[i]); fold[i * 2] = q.along; fold[i * 2 + 1] = q.fold; if (pos[k] !== P0[k] || pos[k + 1] !== P0[k + 1] || pos[k + 2] !== P0[k + 2]) moved[i] = any = 1;
+    }
+    for (const p of plan.pieces) { const g = GARMENTS[p.of]; if (g.down && !p.rides) sewDown(p, g, pos, moved, over(g)); }
+    for (let i = 0; i < n; i++) { const j = rides[i]; if (j >= 0 && moved[j]) { moved[i] = 1; for (let k = 0; k < 3; k++) pos[i * 3 + k] += pos[j * 3 + k] - P0[j * 3 + k]; } }
+    for (const list of lumps) { const d = [0, 0, 0]; let s = 0; for (const i of list) { s += moved[i]; for (let k = 0; k < 3; k++) d[k] += (pos[i * 3 + k] - P0[i * 3 + k]) / list.length; } if (s) for (const i of list) { moved[i] = 1; fold[i * 2 + 1] = 0; for (let k = 0; k < 3; k++) pos[i * 3 + k] = P0[i * 3 + k] + d[k]; } }
+    if (any) { const u = smooth(P0, moved), v = smooth(pos, moved); for (let i = 0; i < n * 3; i += 3) { if (!moved[i / 3]) continue; const x = N0[i] + v[i] - u[i], y = N0[i + 1] + v[i + 1] - u[i + 1], z = N0[i + 2] + v[i + 2] - u[i + 2], l = Math.sqrt(x * x + y * y + z * z) || 1; nor[i] = x / l; nor[i + 1] = y / l; nor[i + 2] = z / l; } }
+    const P = new Float32Array(cloth.count * 3); for (let i = 0; i < P.length; i++) P[i] = X[i] + net0[i];
+    for (const m of nets) { const g = GARMENTS[m.of]; for (let i = m.first; i < m.first + m.rows * m.cols; i++) put(P, i, X[i * 3], X[i * 3 + 1], X[i * 3 + 2], g, over(g), netAcross[i]); if (g.tucked) tuck(m, g, P, over(g)); if (g.joins) join(m, g, P, pos, over(g)); }
+    for (let i = 0; i < P.length; i++) P[i] -= X[i];
+    return { pos, nor, fold, net: P };
+  }
+  /** An open end that no belt covers reaches down to the hem and is sewn there. */
+  function sewDown(p, g, pos, moved, presses) {
+    const [all, rim] = (p.ends ||= (() => { const q = plan.pieces.indexOf(p), by = []; for (let i = a.piece.indexOf(q), t = a.piece.lastIndexOf(q) + 1; i < t; i++) if (base[i * 3 + 2] < AXIS && base[i * 3 + 1] < g.down + 0.14) by.push(i); const last = Math.max(...by.map((i) => uv[i * 2 + 1])); return [by, by.filter((i) => uv[i * 2 + 1] > last - 0.002).sort((i, j) => uv[i * 2] - uv[j * 2])]; })());
+    for (const i of all) { const x = uv[i * 2]; let k = 0; while (k < rim.length - 2 && uv[rim[k + 1] * 2] < x) k++; const u = rim[k], v = rim[k + 1], low = base[u * 3 + 1] + (base[v * 3 + 1] - base[u * 3 + 1]) * clamp((x - uv[u * 2]) / (uv[v * 2] - uv[u * 2] || 1)), d = (1 - hidden(base[u * 3], low, base[u * 3 + 2], presses)) * (low - g.down) * (1 - soft(0, 0.11, base[i * 3 + 1] - low)); if (d) { pos[i * 3 + 1] -= d; moved[i] = 1; } }
+  }
+  // Two states are on the card, and she is somewhere between them: 0 the first, 1 the second. All that were worked out for this body are kept.
+  const press = { on: null, x: 0, from: 0, to: 0, t: 1, long: 1 }, sides = [null, null]; let known = new Map();
+  const stateOf = (on) => { const key = on.join(); if (!known.has(key)) known.set(key, lay(on)); return known.get(key); };
+  const send = (q, now) => { if (sides[q] === now) return; sides[q] = now; gl.bindVertexArray(null); for (const k of ["pos", "nor", "fold"]) { gl.bindBuffer(gl.ARRAY_BUFFER, bufs2[q][k]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, now[k]); } };
+  const pressing = Object.keys(GARMENTS).filter((k) => GARMENTS[k].presses), wornNow = () => [...pressing.filter((k) => looks?.on[k] !== false), ...others.keys()];
+  /** Something else that she has on and that presses on her clothes, such as a strap: a description as in layers.js, or null to take it off. */
+  function over(name, garment) { for (const key of [...known.keys()]) if (key.split(",").includes(name)) known.delete(key); if (press.on?.split(",").includes(name)) press.on += ",-"; if (garment) others.set(name, garment); else others.delete(name); }
+  function fit() { cut(tightP, tightN, tightNet); measure(tightP, tightNet); known = new Map(); at_once(wornNow()); }
+  /** The states one change away from this one, so that nothing waits when it comes. One of them, and whether there are more. */
+  function ahead() { const on = press.on ? press.on.split(",") : []; const all = [...pressing, ...others.keys()]; for (const k of all) { const other = all.filter((q) => on.includes(q) !== (q === k)); if (!known.has(other.join())) { stateOf(other); return true; } } return false; }
+  function at_once(on) { press.on = on.join(); const now = stateOf(on); send(press.to, now); Object.assign(press, { x: press.to, from: press.to, t: 1 }); cloth.fit(now.net); stale = true; }
+  /** Something that presses was put on or taken off: the cloth gives way, or falls back, in its own time. */
+  function change(on) {
+    const now = press.to, next = 1 - now;
+    if (press.t < 1) { const x = press.x, [p, q] = sides, half = {}; for (const k of ["pos", "nor", "fold", "net"]) half[k] = p[k].map((v, i) => v + (q[k][i] - v) * x); send(now, half); }
+    const tighter = on.length > press.on.split(",").filter(Boolean).length; send(next, stateOf(on)); Object.assign(press, { on: on.join(), x: now, from: now, to: next, t: 0, long: tighter ? 1.1 : 1.5 }); cloth.toward(sides[now].net, sides[next].net); stale = true;
+  }
+  const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
   /**
    * The same clothes a second time, cut to the body as it is now and standing still, with cloth of their own: for a
    * large picture of them with nobody inside. The bones are used up here: what is left are three parts, the middle
@@ -152,7 +241,7 @@ export async function createGarments(gl, body, url, art) {
    */
   function again(E, bones) {
     const own = { ...sheetRoom(), cloth: createCloth(nets, a["net position"], a["net bone"], a["net weight"], E), vao: gl.createVertexArray(), pieces: [] }, P2 = new Float32Array(n * 3), N2 = new Float32Array(n * 3), shift = new Float32Array(cloth.count * 3), all = { place: [], way: [], uv: [], home: [], what: [], bone: [], index: [] };
-    cut(P2, N2, shift); own.cloth.fit(shift);
+    { cut(P2, N2, shift); measure(P2, shift); const T_ = lay([], P2, N2, shift); P2.set(T_.pos); N2.set(T_.nor); own.cloth.fit(T_.net); measure(tightP, tightNet); }
     const carried = (v, i, turn, to) => { for (let k = 0; k < 3; k++) { let s = 0; for (let b = 0; b < 4; b++) { const w = a.weight[i * 4 + b] / 255, o = a.bone[i * 4 + b] * 12 + k * 4; if (w) s += w * (bones[o] * v[i * 3] + bones[o + 1] * v[i * 3 + 1] + bones[o + 2] * v[i * 3 + 2] + (turn ? 0 : bones[o + 3])); } to.push(s); } };
     const belts = [], ready_ = [];
     // Nothing pulls at a belt that nobody wears: it is level as it was made, and only as wide as it is on her.
@@ -265,36 +354,41 @@ export async function createGarments(gl, body, url, art) {
   async function sewAll() {
     finish = weaveFinish(art_["upper-vine"].slice(0, 40)); await settings.breath();
     const t = { left: -tailW / 2, top: 0, wide: tailW, tall: tailH }, b = { left: -bandW / 2, top: 0, wide: bandW, tall: bandH };
-    sewn = machine([{ stitches: threads[0], ...t }, { stitches: threads[1], ...b }], 512, 4096); sewn.frames = new Float32Array([t.left, t.top, 1 / t.wide, 1 / t.tall, b.left, b.top, 1 / b.wide, 1 / b.tall]);
+    sewn = machine([{ stitches: threads[0], ...t }, { stitches: threads[1], ...b }], ...(settings.lean ? [256, 2048] : [512, 4096])); sewn.frames = new Float32Array([t.left, t.top, 1 / t.wide, 1 / t.tall, b.left, b.top, 1 / b.wide, 1 / b.tall]);
   }
   const [dye, making, coat, last] = [0, 0, 0, 0].map(() => new Float32Array(KINDS.length * 4)); let looks = null;
   // Where the first layer covers the skin: distance to its hem, on the picture of the trunk.
   const beneathSkin = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + settings.unit); gl.bindTexture(gl.TEXTURE_2D, beneathSkin); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, plan.hide[0], plan.hide[1], 0, gl.RG, gl.UNSIGNED_BYTE, a.hide); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   for (const [k, w] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, w);
+  const SUIT = Object.keys(GARMENTS).filter((k) => GARMENTS[k].sewn); let suited = false;
   const garments = { beneath: beneathSkin,
     plan, nets, cloth, triangles: (l) => ({ pieces: plan.pieces.reduce((s, p) => s + p.count[l], 0) / 3, sheets: nets.reduce((s, m) => s + m.part[l][1], 0) / 3 }), /** For checks: the fitted points in the resting pose, and which of them a piece owns. */
-    fitted: () => pos, span: (p) => { const k = plan.pieces.indexOf(p); return [a.piece.indexOf(k), a.piece.lastIndexOf(k) + 1]; }, get stitches() { return sewn?.stitches; }, fit, again, sheetOf, /** The fine material is built. */ get fine() { return P.full.hang !== undefined; },
+    fitted: () => sides[press.to].pos, /** How the belt and whatever else presses stands: what is on, and how far the cloth has come, 0 to 1. */ get pressed() { return { on: press.on, done: press.t }; }, span: (p) => { const k = plan.pieces.indexOf(p); return [a.piece.indexOf(k), a.piece.lastIndexOf(k) + 1]; }, get stitches() { return sewn?.stitches; }, arrays: a, over, fit, again, sheetOf, /** The fine material is built. */ get fine() { return P.full.hang !== undefined; },
     /** Once all programs are built. */
-    async start(cut = true) { await sewAll(); if (cut) fit(); },
+    async start(cut = true) { await sewAll(); if (cut) fit(); }, /** More to work out before the next change? */ ahead,
     /** One step of time. o: { level, look, bones, limbs, middle, wind, touch } */
     step(dt, o) {
-      looks = o.look; if (o.idle) return; if (stale && o.level > 0) bake(o.look); if (o.level > 0) { cloth.again(); return; }
+      looks = o.look; if (o.idle) return; const had = suited; suited = SUIT.some((k) => looks.on[k]);
+      { const on = wornNow(); if (on.join() !== press.on) { if (!had || !suited || o.level > 0 || !o.look.live) at_once(on); else change(on); } }
+      if (press.t < 1) { press.t = o.level > 0 ? 1 : Math.min(1, press.t + dt / press.long); press.x = press.from + (press.to - press.from) * ease(press.t); cloth.turn(Math.abs(press.x - press.from)); }
+      else if (o.level === 0 && press.on !== null) ahead();
+      if (stale && o.level > 0) bake(o.look); if (o.level > 0) { cloth.again(); return; }
       cloth.step(dt, o.bones, o.limbs, { live: o.look.live, wind: o.wind || [0, 0], touch: o.touch, middle: o.middle, ride: o.ride, loose: o.loose, settle: o.settle, rounds: o.coarse ? 2 : 4 }); if (o.ride?.thrown) cloth.again(); sheetOf(cloth.p, o.look, o.ride?.c ?? 1, o.ride?.s ?? 0);
     },
     /** mode: full, light or mask. o: { level, rig, lens, soil, mudColour, of: those from again(), on: which clothes, for them alone } */
     draw(mode, o, lamps) {
       const u = P[mode], look = o.on ? { ...COSTUME, ...looks, on: o.on } : looks, whose = o.of || mine, level = Math.max(o.level, o.thin || 0), live = o.level === 0; // thin: fewer triangles, the cloth as live as ever
       {
-        gl.useProgram(u.program); gl.uniform1i(u.hang, 0); if (u.rig) bind(gl, u, "rig", o.rig); if (u.lens) gl.uniformMatrix4fv(u.lens, false, o.lens); if (mode !== "mask") {
+        gl.useProgram(u.program); gl.uniform1i(u.hang, 0); gl.uniform1f(u.turning, whose === mine ? press.x : 0); if (u.rig) bind(gl, u, "rig", o.rig); if (u.lens) gl.uniformMatrix4fv(u.lens, false, o.lens); if (mode !== "mask") {
         KINDS.forEach((k, i) => { const c = CLOTHS[k]; dye.set([...look.colour[k], look.rough?.[k] ?? c.rough], i * 4); making.set([WEAVES.indexOf(c.weave), c.tile, c.depth, c.nap], i * 4); coat.set([c.shine, c.metal || 0, k === "leather" ? 1 : 0.3, c.floats || 0], i * 4); last.set([c.finish ? finishOf(c.finish) : -1, FINISHES[c.finish] || 1, c.tone || 0, c.relief || 0], i * 4); });
         lamps(u); bind(gl, u, "weaves", weaves, gl.TEXTURE_2D_ARRAY); bind(gl, u, "stitches", sewn.texture); bind(gl, u, "finish", finish, gl.TEXTURE_2D_ARRAY); gl.uniform4fv(u.last, last); gl.uniform4fv(u.dye, dye); gl.uniform4fv(u.make, making); gl.uniform4fv(u.coat, coat); gl.uniform4fv(u.frames, sewn.frames); gl.uniform4f(u.thread, ...look.thread, look.shine); gl.uniform4fv(u.soil, o.soil || [0, 0, 0, 0]); gl.uniform3fv(u.mudColour, o.mudColour || [0.27, 0.185, 0.12]); }
       }
       const spans = (list) => { let run = null; for (const [f, c] of [...list, [-1, 0]]) { if (run && run[0] + run[1] === f) run[1] += c; else { if (run && run[1]) gl.drawElements(gl.TRIANGLES, run[1], gl.UNSIGNED_SHORT, run[0] * 2); run = [f, c]; } } };
-      gl.bindVertexArray(whose.vao); gl.vertexAttrib3f(7, 1, 1, 0); const only = o.only, shown = (p) => look.on[p.of] && (only ? p.of === only : !BENEATH[p.name] || !look.on[BENEATH[p.name]]);
+      gl.bindVertexArray(whose.vao); gl.vertexAttrib3f(7, 1, 1, 0); gl.vertexAttrib2f(10, 0, 0); gl.vertexAttrib2f(11, 0, 0); const only = o.only, shown = (p) => look.on[p.of] && (only ? p.of === only : !BENEATH[p.name] || !look.on[BENEATH[p.name]]);
       if (o.of) { gl.vertexAttrib4f(4, 1, 0, 0, 0); for (const p of whose.pieces) if (look.on[p.of]) gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, p.first * 4); }
       else spans(plan.pieces.filter((p) => shown(p) && p.count[level]).map((p) => [p.first[level], p.count[level]]));
       const parts = nets.filter((m) => !only && look.on[m.of]).map((m) => [starts[level] + m.part[level][0], m.part[level][1]]);
-      if (!live) { gl.bindVertexArray(still); spans(parts); } else { gl.uniform1i(u.hang, 1); bind(gl, u, "places", whose.places); bind(gl, u, "facing", whose.facing); gl.bindVertexArray(sheet); spans(parts); }
+      if (!live) { gl.uniform1f(u.turning, 0); gl.bindVertexArray(still); spans(parts); } else { gl.uniform1i(u.hang, 1); bind(gl, u, "places", whose.places); bind(gl, u, "facing", whose.facing); gl.bindVertexArray(sheet); spans(parts); }
       gl.bindVertexArray(null);
     },
   };

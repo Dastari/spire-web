@@ -341,9 +341,7 @@ async function loadBody(url) {
     a = {};
   for (const [name, [kind, at, count]] of Object.entries(plan.arrays)) a[name] = new KIND[kind](raw, 4 + size + at, count);
   const image = async (name) => createImageBitmap(new Blob([a["image " + name]], { type: "image/webp" }), { colorSpaceConversion: "none", premultiplyAlpha: "none" }),
-    names = Object.keys(plan.images),
-    bitmaps = await Promise.all(names.map(image)),
-    images = Object.fromEntries(names.map((n, i) => [n, bitmaps[i]]));
+    images = Object.fromEntries(Object.keys(plan.images).map((n) => [n, () => image(n)])); // unpacked one by one: together they would be 100 MB
   const n = a.position.length / 3,
     skins = plan.skins,
     base = Float32Array.from(a.position, (v) => v / 16000),
@@ -439,7 +437,7 @@ async function loadBody(url) {
     });
     if (a.chest) for (let i = 0, k = (weights.chest ?? 1) * 2e-6; i < skins * 3; i++) shaped[i] += k * a.chest[i];
     if (a.stays && weights.stays) for (let i = 0, k = weights.stays * 2e-6; i < skins * 3; i++) shaped[i] += k * a.stays[i]; // laced in under the dress
-    sink(shaped, base, n, weights.sag || 0, eyes);
+    body_.laced = weights.stays || 0; sink(shaped, base, n, weights.sag || 0, eyes);
     if (weights.sculpt) carve(shaped, base, n, weights.sculpt, eyes);
     if (weights.earSet) seat(shaped, base, skins, weights.earSet);
     Object.assign(stretch, { legs: 0.05 * (weights.legs || 0), heel: weights.heel || 0, foot: 0.1 * (weights.foot ?? 1) });
@@ -1899,8 +1897,8 @@ const TILE_METRES = 0.02, HIDE_METRES = 0.036;
 /** The pictures that came with her body, one after the other onto the card. Before any program is built: afterwards they would have to wait for it. */
 async function skinPictures(gl, body) {
   const pictures = {};
-  for (const [name, bitmap] of Object.entries(body.images)) {
-    const raw = name === "sculpt", t = texture(gl, gl.RGBA8, bitmap.width, bitmap.height, { levels: raw ? 1 : 8, min: raw ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR, mag: raw ? gl.NEAREST : gl.LINEAR });
+  for (const [name, unpack] of Object.entries(body.images)) {
+    const bitmap = await settings.pause(unpack()), raw = name === "sculpt", t = texture(gl, gl.RGBA8, bitmap.width, bitmap.height, { levels: raw ? 1 : 8, min: raw ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR, mag: raw ? gl.NEAREST : gl.LINEAR });
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap); bitmap.close();
     if (!raw) gl.generateMipmap(gl.TEXTURE_2D);
@@ -2746,8 +2744,12 @@ float groove(float d,float w){return exp(-sq(d/w));}
 /** a row of stitches: d away from the row, s along it */
 float row(float d,float s,float pitch){float a=abs(fract(s/pitch)-.5)*2.; return .00030*exp(-sq(d/.00050))*smoothstep(.98,.55,a)-.00020*exp(-sq(d/.0011));}
 /** How high the cloth stands from its cut, in metres. h: where on the pattern, q: along the threads, e: from the side edge and from the hem */
-float cut(vec3 h,vec2 q,vec2 e){
+float cut(vec3 h,vec2 q,vec2 e,vec2 g){
     float x=abs(h.x),y=h.y,s=0.,front=smoothstep(.0,.03,h.z);
+    if(g.y>.00002){ // cloth that has no room, drawn in by what is worn over it: folds at right angles to that, each of its own depth
+        vec3 z=vec3(h.x*15.,h.y*5.,h.z*15.); float a=g.x/.028+.55*(value(z,71)*2.-1.)+.10*(value(z*3.,72)*2.-1.),b=a*1.87+.37; vec2 side=g.x<-.5?vec2(0.):vec2(sign(h.x),sign(h.z))*3.;
+        float e1=.35+1.2*value(vec3(floor(a+.5)*1.7,side),73),e2=value(vec3(floor(b+.5)*1.3,side+9.),74); s+=g.y*(e1*(pow(.5+.5*cos(6.2831853*a),.62)-.6)+.45*e2*(pow(.5+.5*cos(6.2831853*b),.62)-.6));
+    }
     if(cutter<7||cutter>=10){ // soft creases of worn cloth
         float w=cutter==1||cutter==2||cutter==3?1.:cutter==5?.45:cutter==4?.2:.55; vec3 z=h*vec3(24.,17.,24.); 
         if(cutter>=10)z=vec3(q*vec2(16.,7.),float(cutter)); if(cutter==2)z=vec3(q.x*30.+q.y*9.,q.y*34.,float(cutter)); 
@@ -2762,6 +2764,7 @@ float cut(vec3 h,vec2 q,vec2 e){
         s+=.0016*(1.-low_*.6)*(1.-abs(f1*2.-1.)-.55)*smoothstep(.0,.05,q.y)+.0014*low_*(1.-abs(f2*2.-1.)-.55);
     }else if(cutter==4){ s+=row(y-1.5385,atan(h.x,h.z)*.06,.0026);
     }else if(cutter==5){
+        { float d=y-1.1500; s+=.0006*sqrt(max(0.,1.-sq(min(0.,(d-.0009)/.0009))))*smoothstep(.0085,.0070,d)+row(d-.0060,atan(h.x,h.z-.02)*.13,.0028); }
         float a=.056+.62*max(0.,y-1.235)*max(0.,y-1.235)*4.+.05*max(0.,1.20-y),b=.052+.30*max(0.,y-1.20); float d=x-mix(b,a,front); s-=.0011*groove(d,.0011); s+=.00022*smoothstep(-.004,-.001,d)*smoothstep(.004,.001,d);
         s-=(1.-front)*.0011*groove(h.x,.0011); s+=front*(.0007*smoothstep(-.0105,-.0095,h.x)+row(h.x+.0075,y,.0026)*step(y,1.31)); s+=(1.-smoothstep(.0,.0015,abs(h.z+.004)))*-.0005; { vec2 o=vec2(h.x,y-1.3105); float r=length(o),t=atan(o.y,abs(o.x)); s+=front*.0016*exp(-r/.045)*smoothstep(.004,.016,r)*(pow(abs(cos(t*4.3+.5*sin(r*90.))),.8)-.6); }
     }else if(cutter==6||cutter==14){ s+=.00030*smoothstep(.0,.002,e.x-.0062)*0.; s+=row(e.x-.0052,q.y,.0030); if(cutter==14){ s+=row(e.y-.0090,q.x,.0030); float d=min(e.x,e.y); s+=.0007*sqrt(max(0.,1.-sq((d-.0008)/.0008))); }
@@ -2789,7 +2792,7 @@ float cut(vec3 h,vec2 q,vec2 e){
     return s;
 }`;
 const clothFragment = VIEW + OUTPUTS + LAMPS + NOISE + `
-in vec3 p,normal,home; in vec2 uv; in vec2 edge; in float pleat; flat in ivec2 stuff;
+in vec3 p,normal,home; in vec2 uv; in vec2 edge,fold; in float pleat; flat in ivec2 stuff;
 uniform highp sampler2DArray weaves; uniform sampler2D stitches; uniform highp sampler2DArray finish; uniform vec4 dye[16],make[16],coat[16],last[16]; /* last: picture, metres of one repeat, tone, relief */ uniform vec4 frames[2]; uniform vec4 thread; uniform vec4 soil; uniform vec3 mudColour; // frames: left, top, 1/width, 1/height; thread: colour, roughness; soil: wet, mud, soot, dust
 int cutter;
 ` + TAILORING + `
@@ -2816,7 +2819,8 @@ void main(){
     }
 #endif
     // ---- seams, gathers, creases
-    float s0,s1,s2; { vec3 hx=dFdx(home),hy=dFdy(home); vec2 ex=dFdx(edge),ey=dFdy(edge); for(int i=0;i<3+none;i++){ float x=i==1?1.:0.,y=i==2?1.:0.,s=cut(home+hx*x+hy*y,q+ux*x+uy*y,edge+ex*x+ey*y); if(i==0)s0=s; else if(i==1)s1=s; else s2=s; } } vec4 z=vec4(.5,.5,0.,.5); vec2 rise=vec2(0.); if(Q.x>=0.){ vec2 zx=ux/Q.y,zy=uy/Q.y; z=textureGrad(finish,vec3(q/Q.y,Q.x),zx,zy); float d=max(.6,foot/Q.y*512.); rise=vec2(textureGrad(finish,vec3((q+ux/foot*d*Q.y/512.)/Q.y,Q.x),zx,zy).g-z.g,textureGrad(finish,vec3((q+uy/foot*d*Q.y/512.)/Q.y,Q.x),zx,zy).g-z.g)*Q.w*foot/(d*Q.y/512.); }
+    float s0,s1,s2; { vec3 hx=dFdx(home),hy=dFdy(home); vec2 ex=dFdx(edge),ey=dFdy(edge),gx=dFdx(fold),gy=dFdy(fold),fo=fold; float jump=1.-smoothstep(1.6,2.4,max(abs(gx.x)/(length(hx)+1e-7),abs(gy.x)/(length(hy)+1e-7))); fo.y*=jump; gx.y*=jump; gy.y*=jump; // where one direction of the folds ends and another begins there is none
+      for(int i=0;i<3+none;i++){ float x=i==1?1.:0.,y=i==2?1.:0.,s=cut(home+hx*x+hy*y,q+ux*x+uy*y,edge+ex*x+ey*y,fo+gx*x+gy*y); if(i==0)s0=s; else if(i==1)s1=s; else s2=s; } } vec4 z=vec4(.5,.5,0.,.5); vec2 rise=vec2(0.); if(Q.x>=0.){ vec2 zx=ux/Q.y,zy=uy/Q.y; z=textureGrad(finish,vec3(q/Q.y,Q.x),zx,zy); float d=max(.6,foot/Q.y*512.); rise=vec2(textureGrad(finish,vec3((q+ux/foot*d*Q.y/512.)/Q.y,Q.x),zx,zy).g-z.g,textureGrad(finish,vec3((q+uy/foot*d*Q.y/512.)/Q.y,Q.x),zx,zy).g-z.g)*Q.w*foot/(d*Q.y/512.); }
     vec3 n=bump(N,px,py,s1-s0+rise.x,s2-s0+rise.y); if(inner)n=N; float over=z.b*K.w;
     vec4 w=layer<5?textureGrad(weaves,vec3(q/size,M.x),wx,wy):vec4(.5,.5,.5,.667); vec2 sl=(w.gb-.5)*4.*512.*.5/size*deep*.5; vec4 t=vec4(0.); vec2 way=vec2(1.,0.); float cover=0.;
     if(sews){ t=sewn(q,ux,uy); cover=t.a; float e=max(.00026,foot*.7); float hx=sewn(q+vec2(e,0.),ux,uy).r-t.r,hy=sewn(q+vec2(0.,e),ux,uy).r-t.r; sl=sl*(1.-cover)+vec2(hx,hy)*TALL/e*.9; float l=length(t.gb); way=l>.02?t.gb/l:way; float a=.5*atan(way.y,way.x); way=vec2(cos(a),sin(a)); }
@@ -2965,8 +2969,145 @@ return { createMachine, readLines, sew };
 const solver_ = (() => {
 // Built from pipeline/cloth/solver.c by build.sh: one step of the live cloth.
 const SOLVER =
-  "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";
+  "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";
 return { SOLVER };
+})();
+// ---------------------------------------------------------------- layers.js
+const layers_ = (() => {
+// What every garment is, and how worn things act on what lies beneath them.
+//
+// The pieces are cut close to the body, as they lie when something holds them.
+// A garment that is sewn looser than that has slack: round the waist her own
+// width, which a belt draws in, and the hollow between two places where the
+// cloth is carried, which loose cloth bridges. Whatever is worn over it and
+// presses takes the slack away near itself. The cloth does not become less, so
+// what has no room any more lies in folds.
+//
+// All heights are those of the pattern (metres above the floor, on the figure
+// the clothes were cut on). They are places on the body and not measures: on
+// another body the same height is the same place.
+const TURN = Math.PI * 2;
+const clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x), soft = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+/**
+ * layer   what lies over what: a higher number lies further out
+ * sewn    pieces that are sewn to each other and give way together: a name in SEWN
+ * stiff   0 silk, 1 a board: how far apart folds are and how deep they can be
+ * keeps   "width": a flat strip or sheet. It is laid round a wider body and not stretched
+ * joins   a hanging sheet that goes on where a piece ends: { sheet: piece }
+ * down    an end of the piece that nothing goes on from is sewn down at this height
+ * tucked  the upper edge of a hanging sheet lies inside the piece of that layer
+ * presses what it does to all that lies beneath:
+ *   at     from which height to which, for something that goes round her
+ *   line   or a path [[x, y, z], …] on the pattern with a width of its own: { line, closed, wide }
+ *   reach  how far beyond its edges the cloth is drawn taut, and where that ends, in metres
+ *   deep   how far it sinks in where the cloth already lies close, in metres
+ *   firm   0 to 1: how much of the room it takes. Left out it takes all, a coat that only lies over the rest takes some
+ * over    the sewn garment it is worn on, if it lies on what hangs loose
+ */
+const GARMENTS = {
+  Underwear: { layer: 0 },
+  Blouse: { layer: 1, sewn: "suit", stiff: 0.25 },
+  Waistcoat: { layer: 2, sewn: "suit", stiff: 0.45 },
+  Skirt: { layer: 3, sewn: "suit", stiff: 0.4, tucked: 2 },
+  Apron: { layer: 4, sewn: "suit", stiff: 0.6, keeps: "width", tucked: 2 },
+  Bands: { layer: 5, sewn: "suit", stiff: 0.85, keeps: "width", joins: { tail: "band" }, down: 1.1492 },
+  Belt: { layer: 8, stiff: 1, over: "suit", presses: { at: [1.152, 1.206], reach: [0.3, 0.36], deep: 0 } },
+  Boots: { layer: 1, stiff: 1 },
+};
+/** by: the piece whose shape shows how it lies. loose: how much of a hollow the cloth bridges when nothing holds it. cloth: how much of it there is cloth for. from, to: between which heights it hangs free, from where it is carried down to where it lies on again. */
+const SEWN = { suit: { by: "waistcoat", loose: 0.5, cloth: 0.72, from: 1.292, to: 0.9 } };
+/** Small hard things: each moves as one and is never bent. */
+const HARD = ["button", "brass", "eyelet"];
+/** Trims that go where another piece goes. */
+const RIDES = { piping_band: "band" };
+// ------------------------------------------------------------------ slack
+const AROUND = 48, STEP = 0.0125;
+/** Her middle line lies so far ahead of the middle of the pattern, in metres. */
+const AXIS = 0.018;
+const angle = (x, z) => Math.atan2(x, z - AXIS);
+/**
+ * The slack of what is sewn together, as a table over the angle round her and the height on the pattern.
+ * each(take): calls take(x, y, z on the pattern, x, z on the body, x, z of how far the body under it is drawn in) for points of the outermost layer.
+ */
+function slackOf(each, { loose, cloth, from, to }) {
+  const rows = Math.round((from - to) / STEP) + 1, size = rows * AROUND, far = new Float64Array(size), was = new Float64Array(size), lace = new Float64Array(size), sum = new Float64Array(size);
+  each((x, y, z, X, Z, lx, lz) => {
+    const v = (y - to) / STEP; if (v < -2 || v > rows + 1) return;
+    const u = ((angle(x, z) / TURN + 1) % 1) * AROUND, r = Math.hypot(X, Z - AXIS) || 1e-6, r0 = Math.hypot(x, z - AXIS), give = Math.max(0, -(lx * X + lz * (Z - AXIS)) / r);
+    for (let j = Math.max(0, Math.ceil(v - 2)); j <= Math.min(rows - 1, v + 2); j++) for (let i = Math.ceil(u - 2.5); i <= u + 2.5; i++) {
+      const w = Math.exp(-((i - u) ** 2) * 0.9 - (j - v) ** 2 * 1.3), k = j * AROUND + ((i + AROUND) % AROUND); far[k] += w * r; was[k] += w * r0; lace[k] += w * give; sum[k] += w;
+    }
+  });
+  for (let k = 0; k < size; k++) if (sum[k] > 1e-4) { far[k] /= sum[k]; was[k] /= sum[k]; lace[k] /= sum[k]; } else far[k] = NaN;
+  // A place no point is near takes what is next to it at the same height, or below.
+  for (let j = 0; j < rows; j++) for (let i = 0; i < AROUND; i++) { const k = j * AROUND + i; if (far[k] === far[k]) continue; for (let d = 1; d < AROUND / 2; d++) { const a = j * AROUND + ((i + d) % AROUND), b = j * AROUND + ((i - d + AROUND) % AROUND), q = sum[a] > 1e-4 ? a : sum[b] > 1e-4 ? b : -1; if (q >= 0) { far[k] = far[q]; was[k] = was[q]; lace[k] = lace[q]; break; } } if (!(far[k] === far[k])) far[k] = j ? far[k - AROUND] : 0.15; }
+  const gap = new Float64Array(size), give = new Float64Array(size), at = new Float64Array(rows);
+  for (let i = 0; i < AROUND; i++) {
+    for (let j = 0; j < rows; j++) { const end = soft(0, 3, Math.min(j, rows - 1 - j)); at[j] = far[j * AROUND + i] + lace[j * AROUND + i] * end; give[j * AROUND + i] = lace[j * AROUND + i] * end; }
+    // The line a thread takes that is carried above and below: it never goes into a hollow.
+    const line = []; for (let j = 0; j < rows; j++) { while (line.length > 1) { const [a, b] = line.slice(-2); if ((at[b] - at[a]) * (j - a) > (at[j] - at[a]) * (b - a)) break; line.pop(); } line.push(j); }
+    for (let q = 0; q + 1 < line.length; q++) for (let j = line[q]; j <= line[q + 1]; j++) gap[j * AROUND + i] = Math.max(0, at[line[q]] + ((at[line[q + 1]] - at[line[q]]) * (j - line[q])) / (line[q + 1] - line[q]) - at[j]);
+  }
+  const even = (t) => { for (let n = 0; n < 3; n++) { const o = t.slice(); for (let j = 0; j < rows; j++) for (let i = 0; i < AROUND; i++) { const k = j * AROUND, v = (q, c) => o[q * AROUND + ((c + AROUND) % AROUND)]; t[k + i] = (4 * o[k + i] + 2 * (v(j, i - 1) + v(j, i + 1)) + (j ? o[k + i - AROUND] : o[k + i]) + (j < rows - 1 ? o[k + i + AROUND] : o[k + i])) / 10; } } for (let i = 0; i < AROUND; i++) t[(rows - 1) * AROUND + i] = t[i] = 0; };
+  even(gap); even(give);
+  const read = (t, a, y) => { const v = (y - to) / STEP; if (v <= 0 || v >= rows - 1) return 0; const u = ((a / TURN + 2) % 1) * AROUND, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, i1 = (i + 1) % AROUND, k = j * AROUND, i0 = i % AROUND; return (t[k + i0] * (1 - f) + t[k + i1] * f) * (1 - g) + (t[k + AROUND + i0] * (1 - f) + t[k + AROUND + i1] * f) * g; };
+  // What is not on her trunk, a sleeve for one, has nothing to do with it.
+  const on = (a, y, r) => (r === undefined ? 1 : 1 - soft(0.03, 0.06, r - read(far, a, clamp(y, to + 0.001, from - STEP - 0.001))));
+  return {
+    on,
+    /** How much farther out a place on the pattern is than the cloth there, in metres. */
+    above(x, y, z) { return y > to && y < from - STEP ? Math.max(0, Math.hypot(x, z - AXIS) - read(was, angle(x, z), y)) : 0; },
+    /** How far the cloth stands off further than it was cut, in metres, with nothing round it. Loose cloth does not hang like a pipe: a few wide waves go round. */
+    room(a, y) { const g = read(gap, a, y); return read(give, a, y) + g * loose * (1 + 0.16 * Math.cos(a * 7 + 1.3 * Math.sin(a * 2 + 0.6) + 0.4)); },
+    /** How far it would if all the cloth there is were spread out. */
+    full(a, y) { return read(give, a, y) + read(gap, a, y) * cloth; },
+  };
+}
+// ------------------------------------------------------------- what presses
+/** One worn thing, ready to be asked about places on the pattern. slack: of what it is worn on. */
+function pressOf({ at, line, closed, wide, reach, deep = 0, firm = 1 }, layer, slack) {
+  if (at) { // goes round her
+    const [lo, hi] = at; return { layer, deep, ring: true, ask(x, y, z, o) { const d = Math.max(lo - y, y - hi, 0); o.hold = firm * (1 - soft(reach[0], reach[1], d)); if (o.hold <= 0) return false; const a = angle(x, z); o.along = Math.abs(a) * 0.12; o.side = d; o.room = 0; o.nx = Math.sin(a); o.ny = 0; o.nz = Math.cos(a); return true; } };
+  }
+  const n = line.length, P = line, way = P.map((_, i) => { const a = P[closed ? (i + n - 1) % n : Math.max(0, i - 1)], b = P[closed ? (i + 1) % n : Math.min(n - 1, i + 1)], d = [0, 1, 2].map((k) => b[k] - a[k]), l = Math.hypot(...d) || 1; return d.map((v) => v / l); }), run = [0]; for (let i = 1; i < n; i++) run.push(run[i - 1] + Math.hypot(...[0, 1, 2].map((k) => P[i][k] - P[i - 1][k])));
+  const whole = run[n - 1] + (closed ? Math.hypot(...[0, 1, 2].map((k) => P[0][k] - P[n - 1][k])) : 0), end = wide / 2 + reach[1], rise = P.map((p) => (slack ? slack.above(...p) : 0));
+  return { layer, deep, ask(x, y, z, o) {
+    let best = (end + 0.05) ** 2, k = -1; for (let i = 0; i < n; i++) { const d = (P[i][0] - x) ** 2 + (P[i][1] - y) ** 2 + (P[i][2] - z) ** 2; if (d < best) { best = d; k = i; } } if (k < 0) return false;
+    const t = way[k], q = [x - P[k][0], y - P[k][1], z - P[k][2]], s = q[0] * t[0] + q[1] * t[1] + q[2] * t[2], c = [P[k][0], 0, P[k][2] - AXIS], up = [-t[1] * t[0], 1 - t[1] * t[1], -t[1] * t[2]];
+    // Out of her: away from her middle line, at right angles to the strap. Over the shoulder that is upward.
+    const l0 = Math.hypot(c[0], c[2]) || 1, top = clamp((y - 1.4) / 0.08), w = [c[0] / l0 * (1 - top) + up[0] * top, up[1] * top, c[2] / l0 * (1 - top) + up[2] * top], e = w[0] * t[0] + w[1] * t[1] + w[2] * t[2]; for (let j = 0; j < 3; j++) w[j] -= t[j] * e; const l = Math.hypot(...w) || 1; for (let j = 0; j < 3; j++) w[j] /= l;
+    const b = [t[1] * w[2] - t[2] * w[1], t[2] * w[0] - t[0] * w[2], t[0] * w[1] - t[1] * w[0]], across = Math.abs(q[0] * b[0] + q[1] * b[1] + q[2] * b[2]), past = closed ? 0 : Math.max(0, Math.abs(s) - 0.02) * (k === 0 || k === n - 1 ? 1 : 0), d = Math.hypot(Math.max(0, across - wide / 2), past);
+    o.hold = firm * (1 - soft(reach[0], reach[1], d)); if (o.hold <= 0) return false; const along = run[k] + s; o.along = closed ? Math.min(along, whole - along) : along; o.side = d; { const i = closed ? (k + (s > 0 ? 1 : n - 1)) % n : clamp(k + (s > 0 ? 1 : -1), 0, n - 1), l = Math.hypot(P[i][0] - P[k][0], P[i][1] - P[k][1], P[i][2] - P[k][2]) || 1; o.room = rise[k] + (rise[i] - rise[k]) * clamp(Math.abs(s) / l); } o.nx = w[0]; o.ny = w[1]; o.nz = w[2]; return true;
+  } };
+}
+const FOLD = 0.026, o = { hold: 0, along: 0, side: 0, room: 0, nx: 0, ny: 0, nz: 0 };
+/**
+ * Where one point of the cloth is, for all that is worn over it. x, y, z: on the pattern. r: its distance from the middle line on the body.
+ * presses: only what acts on this garment.
+ * Gives { out: outward from the middle line, x, y, z: pressed in, along, fold: where on the pressing thing it is and how deep the folds are }. along is below -1 on a strap, which has no left and right.
+ */
+function laid(to, x, y, z, r, garment, slack, presses) {
+  const a = angle(x, z), on = slack ? slack.on(a, y, r) : 0, room = on && slack.room(a, y) * on, all = on && slack.full(a, y) * on; let out = room, along = Math.abs(a) * 0.12, most = 0, px = 0, py = 0, pz = 0, dent = 0, own = 0;
+  for (const p of presses) {
+    if (!p.ask(x, y, z, o)) continue;
+    // A strap that is taut goes straight over a hollow, and the cloth comes in no further than to it.
+    out += (Math.min(out, o.room) - out) * o.hold; const deep = p.deep * o.hold * (1 - soft(0, 0.004, o.room));
+    if (deep) { px -= o.nx * deep; py -= o.ny * deep; pz -= o.nz * deep; dent = Math.max(dent, deep * soft(-0.001, 0.006, o.side)); }
+    if (!p.ring) { if (o.hold > most) { most = o.hold; if (most > 0.15) along = -1 - o.along; } own = Math.max(own, o.hold); }
+  }
+  // The length that has no room, as waves of one width: how deep they have to be. Near a strap they stand across it, and between those and the others the cloth is smooth.
+  const k = Math.sqrt(Math.max(0, ((r + Math.max(all, out)) / (r + out)) ** 2 - 1)), turn = own > 0.15 ? soft(0.15, 0.5, own) : 1 - soft(0, 0.15, own);
+  to.out = out; to.x = px; to.y = py; to.z = pz; to.along = along;
+  to.fold = (1 - garment.stiff) * Math.min(0.0042, 0.62 * k * (FOLD / Math.PI) + dent * 0.5) * turn;
+  return to;
+}
+/** How much of a place nobody sees, 0 to 1, because something that goes round her lies right on it. */
+function hidden(x, y, z, presses) { let most = 0; for (const p of presses) if (p.ring && p.ask(x, y, z, o)) most = Math.max(most, soft(0.35, 1, o.hold) * (1 - soft(0, 0.012, o.side))); return most; }
+// -------------------------------------------------------- layers of live cloth
+/** The layers a point may lie on: the one right beneath it, and every other that is near enough to touch. */
+const NEAR = 0.018;
+const beneath = (nets, m) => nets.filter((q) => q.layer < m.layer).sort((p, q) => q.layer - p.layer);
+return { AXIS, GARMENTS, HARD, NEAR, RIDES, SEWN, angle, beneath, clamp, hidden, laid, pressOf, slackOf, soft };
 })();
 // ---------------------------------------------------------------- cloth.js
 const cloth_ = (() => {
@@ -2974,6 +3115,7 @@ const cloth_ = (() => {
 // threads reach. Points fall, are held at the waist, keep off the legs and the
 // hands, lie on the layer beneath, and give way to a touch.
 const { SOLVER } = solver_;
+const { beneath, NEAR } = layers_;
 const len = Math.hypot;
 /** The part that is done thousands of times, as WebAssembly. Without it the same is done here, more slowly. */
 async function engine() {
@@ -3007,33 +3149,37 @@ function createCloth(nets, rest, bone, weight, E = null) {
   if (E) { many_[0] = n; many_[4] = nets.length; nets.forEach((m, k) => E.I32(18, 32).set([m.first, m.rows * m.cols], k * 2)); }
   I = Uint16Array.from(I); J = Uint16Array.from(J); kind = Uint8Array.from(kind);
   const L = new Float32Array(I.length), STIFF = [1, 0.75, 0.18, 0.25, 0.12], SOFT = [1, 0.35, 0.12, 0.25, 0.12]; // stretching, pressing together
-  const netOf = (k) => nets.findIndex((m) => m.name === k), cross_ = (a, b, o) => { o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0]; };
-  // ---- which points lie on which layer
-  const lies = [], found = new Map(); let LI = new Int32Array(0), LF = new Float32Array(0);
+  // ---- which points lie on which layer. Worked out without making anything new, as it is done in every picture while the cut changes.
+  const pairs = []; for (const a of nets) for (const b of beneath(nets, a)) pairs.push({ a, b, near: new Int32Array(a.rows * a.cols).fill(-1) }); // the nearest layer first
+  const some = new Uint8Array(n), LI = E ? E.I32(15, 6144 * 4) : new Int32Array(6144 * 4), LF = E ? E.F(16, 6144 * 6) : new Float32Array(6144 * 6); let lies = 0;
+  const apart = (i, j) => { const x = X0[i * 3] - X0[j * 3], y = X0[i * 3 + 1] - X0[j * 3 + 1], z = X0[i * 3 + 2] - X0[j * 3 + 2]; return x * x + y * y + z * z; };
   function layers() {
-    lies.length = 0;
-    for (const [over, under] of [["skirt", "under"], ["apron", "under"], ["apron", "skirt"], ["flap", "skirt"], ["flap", "apron"], ["tail_left", "skirt"], ["tail_right", "skirt"], ["tail_left", "apron"], ["tail_right", "apron"], ["tail_left", "flap"], ["tail_right", "flap"]]) {
-      const a = nets[netOf(over)], b = nets[netOf(under)]; if (!a || !b) continue;
-      for (let i = a.first + a.cols; i < a.first + a.rows * a.cols; i++) {
-        const pair = over + ">" + under; let k = found.get(pair)?.[i - a.first]; if (k === undefined) { let best = 1e9; for (let j = b.first; j < b.first + b.rows * b.cols; j++) { const d = (X0[i * 3] - X0[j * 3]) ** 2 + (X0[i * 3 + 1] - X0[j * 3 + 1]) ** 2 + (X0[i * 3 + 2] - X0[j * 3 + 2]) ** 2; if (d < best) { best = d; k = j; } } if (!found.has(pair)) found.set(pair, []); found.get(pair)[i - a.first] = k; }
-        const c = (k - b.first) % b.cols, r = Math.floor((k - b.first) / b.cols), r1 = r === b.rows - 1 ? r - 1 : r + 1, c1 = b.closed ? (c + 1) % b.cols : c === b.cols - 1 ? c - 1 : c + 1, kr = b.first + r1 * b.cols + c, kc = b.first + r * b.cols + c1, sr = r1 > r ? 1 : -1, sc = b.closed || c1 > c ? 1 : -1;
-        const e = [0, 1, 2].map((q) => (X0[kc * 3 + q] - X0[k * 3 + q]) * sc), f = [0, 1, 2].map((q) => (X0[kr * 3 + q] - X0[k * 3 + q]) * sr), o = [0, 0, 0]; cross_(f, e, o);
-        const l = len(...o) || 1, d = [0, 1, 2].map((q) => X0[i * 3 + q] - X0[k * 3 + q]), h = (d[0] * o[0] + d[1] * o[1] + d[2] * o[2]) / l, u = (d[0] * e[0] + d[1] * e[1] + d[2] * e[2]) / (e[0] ** 2 + e[1] ** 2 + e[2] ** 2), v = (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / (f[0] ** 2 + f[1] ** 2 + f[2] ** 2);
-        if (Math.abs(u) > 1.05 || Math.abs(v) > 1.05) continue; // hangs past its edge
-        lies.push([i, k, kc, kr, sc, sr, u, v, Math.max(0.003, Math.abs(h) * 0.8), o[0] * (X0[k * 3]) + o[2] * (X0[k * 3 + 2] - 0.018) > 0 ? 1 : -1]);
-      }
+    lies = 0; some.fill(0);
+    for (const { a, b, near } of pairs) for (let i = a.first + a.cols, end = a.first + a.rows * a.cols; i < end && lies < 6144; i++) {
+      let k = near[i - a.first], best;
+      if (k < 0) { best = 1e9; for (let j = b.first; j < b.first + b.rows * b.cols; j++) { const d = apart(i, j); if (d < best) { best = d; k = j; } } }
+      else { best = apart(i, k); for (let on = true; on; ) { // the nearest when the cut was another: on to the next as long as that is nearer
+        on = false; const c = (k - b.first) % b.cols, r = ((k - b.first) / b.cols) | 0;
+        for (let dr = -1; dr < 2; dr++) for (let dc = -1; dc < 2; dc++) { const r_ = r + dr, c_ = b.closed ? (c + dc + b.cols) % b.cols : c + dc; if (r_ < 0 || r_ >= b.rows || c_ < 0 || c_ >= b.cols) continue; const j = b.first + r_ * b.cols + c_, d = apart(i, j); if (d < best - 1e-12) { best = d; k = j; on = true; } }
+      } }
+      near[i - a.first] = k;
+      const c = (k - b.first) % b.cols, r = ((k - b.first) / b.cols) | 0, r1 = r === b.rows - 1 ? r - 1 : r + 1, c1 = b.closed ? (c + 1) % b.cols : c === b.cols - 1 ? c - 1 : c + 1, K = k * 3, C = (b.first + r * b.cols + c1) * 3, R = (b.first + r1 * b.cols + c) * 3, sr = r1 > r ? 1 : -1, sc = b.closed || c1 > c ? 1 : -1, x = X0[K], y = X0[K + 1], z = X0[K + 2],
+        ex = (X0[C] - x) * sc, ey = (X0[C + 1] - y) * sc, ez = (X0[C + 2] - z) * sc, fx = (X0[R] - x) * sr, fy = (X0[R + 1] - y) * sr, fz = (X0[R + 2] - z) * sr, ox = fy * ez - fz * ey, oy = fz * ex - fx * ez, oz = fx * ey - fy * ex, l = Math.sqrt(ox * ox + oy * oy + oz * oz) || 1,
+        dx = X0[i * 3] - x, dy = X0[i * 3 + 1] - y, dz = X0[i * 3 + 2] - z, h = Math.abs(dx * ox + dy * oy + dz * oz) / l, u = (dx * ex + dy * ey + dz * ez) / (ex * ex + ey * ey + ez * ez), v = (dx * fx + dy * fy + dz * fz) / (fx * fx + fy * fy + fz * fz);
+      if (Math.abs(u) > 1.05 || Math.abs(v) > 1.05 || (some[i] && h > NEAR)) continue; // hangs past its edge, or there is another in between and this one is too far to touch
+      some[i] = 1; const q = lies * 4, w = lies++ * 6; LI[q] = i * 3; LI[q + 1] = K; LI[q + 2] = C; LI[q + 3] = R; LF[w] = sc; LF[w + 1] = sr; LF[w + 2] = u; LF[w + 3] = v; LF[w + 4] = Math.max(0.003, h * 0.8); LF[w + 5] = ox * x + oz * (z - 0.018) > 0 ? 1 : -1;
     }
+    if (E) many_[2] = lies;
   }
-  function flatten() { LI = new Int32Array(lies.length * 4); LF = new Float32Array(lies.length * 6); lies.forEach(([i, k, kc, kr, sc, sr, u, v, gap, way], q) => { LI.set([i * 3, k * 3, kc * 3, kr * 3], q * 4); LF.set([sc, sr, u, v, gap, way], q * 6); }); if (E) { E.I32(15, LI.length).set(LI); E.F(16, LF.length).set(LF); many_[2] = lies.length; } }
   // What a thread needs in every round, laid out in order: two places, its length, how hard it holds when long and when short.
-  let TI = new Uint16Array(0), TL = new Float32Array(0), HI = new Uint16Array(0), HL = new Float32Array(0);
+  const slot = new Int32Array(E ? I.length : 0); let TI = new Uint16Array(0), TL = new Float32Array(0), HI = new Uint16Array(0), HL = new Float32Array(0);
   function lay() {
     if (E) { // in fours that share no point, a run of one kind at a time; what is missing at its end holds on to nothing
       const at4 = E.at(14), room = E.memory.buffer; let f = 0;
       for (let k = 0; k < I.length; ) {
         const seen = new Set(), four = []; while (k < I.length && four.length < 4 && !seen.has(I[k]) && !seen.has(J[k])) { seen.add(I[k]); seen.add(J[k]); four.push(k++); }
         const ij = new Uint16Array(room, at4 + f * 96, 8).fill(n * 3), v = new Float32Array(room, at4 + f * 96 + 16, 20).fill(0); f++;
-        four.forEach((t, c) => { const a = mass[I[t]], b = mass[J[t]], w = a + b || 1; ij[c] = I[t] * 3; ij[4 + c] = J[t] * 3; v[c] = L[t]; v[4 + c] = STIFF[kind[t]]; v[8 + c] = SOFT[kind[t]]; v[12 + c] = a / w; v[16 + c] = b / w; });
+        four.forEach((t, c) => { const a = mass[I[t]], b = mass[J[t]], w = a + b || 1; ij[c] = I[t] * 3; ij[4 + c] = J[t] * 3; v[c] = L[t]; slot[t] = (at4 + (f - 1) * 96 + 16) / 4 + c; v[4 + c] = STIFF[kind[t]]; v[8 + c] = SOFT[kind[t]]; v[12 + c] = a / w; v[16 + c] = b / w; });
       }
       many_[1] = f; return;
     }
@@ -3043,7 +3189,28 @@ function createCloth(nets, rest, bone, weight, E = null) {
   }
   function measure() { for (let k = 0; k < I.length; k++) { const i = I[k] * 3, j = J[k] * 3; L[k] = len(X0[i] - X0[j], X0[i + 1] - X0[j + 1], X0[i + 2] - X0[j + 2]); } for (const m of nets) for (let c = 0; c < m.cols; c++) for (let r = 1, s = 0; r < m.rows; r++) { const i = m.first + r * m.cols + c, j = i - m.cols; s += len(X0[i * 3] - X0[j * 3], X0[i * 3 + 1] - X0[j * 3 + 1], X0[i * 3 + 2] - X0[j * 3 + 2]); reach[i] = s * 1.004; over[i] = j; down[i] = len(X0[i * 3] - X0[j * 3], X0[i * 3 + 1] - X0[j * 3 + 1], X0[i * 3 + 2] - X0[j * 3 + 2]); } }
   /** Cut to a body: how far every point of the pattern moves. */
-  function fit(shift) { for (let i = 0; i < n * 3; i++) X0[i] = base[i] + (shift ? shift[i] : 0); measure(); lay(); layers(); flatten(); fresh = true; }
+  function fit(shift) { for (let i = 0; i < n * 3; i++) X0[i] = base[i] + (shift ? shift[i] : 0); measure(); lay(); layers(); fresh = true; }
+  /**
+   * From one cut to another while it is worn. Nothing starts anew: each point lies at once on what it will lie on in the
+   * end, but as near to it as it is now, and from there it comes to its own distance; what it lay on lets go of it in
+   * the same time. Then turn(x), x from 0 to 1.
+   */
+  let way = null; const all = E && new Float32Array(E.memory.buffer);
+  /** How far a point is from the layer that a tie holds it on. */
+  function height(q) {
+    const i = LI[q * 4], k = LI[q * 4 + 1], c = LI[q * 4 + 2], r = LI[q * 4 + 3], f = q * 6, sc = LF[f], sr = LF[f + 1], u = LF[f + 2], v = LF[f + 3], ex = (p[c] - p[k]) * sc, ey = (p[c + 1] - p[k + 1]) * sc, ez = (p[c + 2] - p[k + 2]) * sc, fx = (p[r] - p[k]) * sr, fy = (p[r + 1] - p[k + 1]) * sr, fz = (p[r + 2] - p[k + 2]) * sr, ox = fy * ez - fz * ey, oy = fz * ex - fx * ez, oz = fx * ey - fy * ex, l = (Math.sqrt(ox * ox + oy * oy + oz * oz) || 1) * LF[f + 5];
+    return ((p[i] - p[k] - ex * u - fx * v) * ox + (p[i + 1] - p[k + 1] - ey * u - fy * v) * oy + (p[i + 2] - p[k + 2] - ez * u - fz * v) * oz) / l;
+  }
+  function toward(from, to) {
+    const old = []; for (let q = 0; q < lies; q++) if (height(q) < LF[q * 6 + 4] + 0.0015) old.push([LI.slice(q * 4, q * 4 + 4), LF.slice(q * 6, q * 6 + 6)]);
+    for (let i = 0; i < n * 3; i++) X0[i] = base[i] + to[i]; layers(); const own = lies; for (const [i, f] of old) if (lies < 6144) { LI.set(i, lies * 4); LF.set(f, lies++ * 6); } if (E) many_[2] = lies;
+    const gaps = new Float32Array(lies * 2); for (let q = 0; q < lies; q++) { const g = LF[q * 6 + 4]; gaps[q * 2] = q < own ? Math.min(height(q), g) : g; gaps[q * 2 + 1] = q < own ? g : g - 0.03; }
+    way = { from, to, gaps, own }; turn(0);
+  }
+  function turn(x) {
+    const { from, to, gaps, own } = way; for (let i = 0; i < n * 3; i++) X0[i] = base[i] + from[i] + (to[i] - from[i]) * x; measure(); if (E) for (let k = 0; k < L.length; k++) all[slot[k]] = L[k]; else lay();
+    for (let q = 0; q < lies; q++) LF[q * 6 + 4] = gaps[q * 2] + (gaps[q * 2 + 1] - gaps[q * 2]) * x; if (x === 1) { lies = own; if (E) many_[2] = lies; }
+  }
   let fresh = true, time = 0, before = null;
   function aim(M) { // where the bones alone would carry every point
     if (E) { place.set(M); E.aim(); return; }
@@ -3105,9 +3272,9 @@ function createCloth(nets, rest, bone, weight, E = null) {
       }
       if (it % 2) continue;
       for (const [a, b, ra, rb, long] of limbs) if (long) { // thighs and shins: every point stays on its own side of them, however fast they pass
-        const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], q = 1 / (dx * dx + dy * dy + dz * dz), steep = Math.abs(dz) * Math.sqrt(q) > 0.5, z0 = Math.min(a[2], b[2]) - 0.02, z1 = Math.max(a[2], b[2]) + 0.02;
+        const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], q = 1 / (dx * dx + dy * dy + dz * dz), steep = Math.abs(dz) * Math.sqrt(q) > 0.5, z0 = Math.min(a[2], b[2]) - 0.02, end = Math.max(a[2], b[2]), z1 = end + 0.04; // and round at the upper end
         for (let i = 0; i < n; i++) { const k = i * 3, pz = p[k + 2]; if (pz < z0 || pz > z1 || !mass[i]) continue;
-          const px = p[k], py = p[k + 1], t = Math.max(0, Math.min(1, steep ? (pz - a[2]) / dz : ((px - a[0]) * dx + (py - a[1]) * dy + (pz - a[2]) * dz) * q)), r = ra + (rb - ra) * t, x = px - a[0] - dx * t, y = py - a[1] - dy * t, ox = away[i * 2], oy = away[i * 2 + 1], side = x * oy - y * ox; if (side >= r || side <= -r) continue;
+          const px = p[k], py = p[k + 1], t = Math.max(0, Math.min(1, steep ? (pz - a[2]) / dz : ((px - a[0]) * dx + (py - a[1]) * dy + (pz - a[2]) * dz) * q)), e = Math.max(0, pz - end) * 25, r = (ra + (rb - ra) * t) * (1 - 0.3 * e * e), x = px - a[0] - dx * t, y = py - a[1] - dy * t, ox = away[i * 2], oy = away[i * 2 + 1], side = x * oy - y * ox; if (side >= r || side <= -r) continue;
           const s = Math.sqrt(r * r - side * side) - x * ox - y * oy; if (s <= 0) continue; const m = Math.min(s, 0.03); p[k] += ox * m; p[k + 1] += oy * m; was[k] += ox * m * DEAD; was[k + 1] += oy * m * DEAD; } }
       for (let q = 0; q < nets.length; q++) { const m = nets[q], c = box[q]; c[0] = c[1] = c[2] = 1e9; c[3] = c[4] = c[5] = -1e9; for (let k = m.first * 3, e = (m.first + m.rows * m.cols) * 3; k < e; k += 3) { const x = p[k], y = p[k + 1], z = p[k + 2]; if (x < c[0]) c[0] = x; if (x > c[3]) c[3] = x; if (y < c[1]) c[1] = y; if (y > c[4]) c[4] = y; if (z < c[2]) c[2] = z; if (z > c[5]) c[5] = z; } }
       for (const [a, b, ra, rb, long] of limbs) if (!long) { // feet, arms, hands
@@ -3117,7 +3284,7 @@ function createCloth(nets, rest, bone, weight, E = null) {
           const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy + (pz - a[2]) * dz) * q)), r = ra + (rb - ra) * t, cx = a[0] + dx * t, cy = a[1] + dy * t, cz = a[2] + dz * t; const ux = px - cx, uy = py - cy, uz = pz - cz, l = Math.sqrt(ux * ux + uy * uy + uz * uz); if (l >= r) continue;
           if (sure) { const s = (r - l) / (l || 1e-6); p[k] += ux * s; p[k + 1] += uy * s; p[k + 2] += uz * s; was[k] += ux * s * DEAD; was[k + 1] += uy * s * DEAD; was[k + 2] += uz * s * DEAD; } // legs: out of the leg, without being thrown
           else { const m = o.middle, hx = cx - m[0], hy = cy - m[1], h = len(hx, hy) || 1, s = (r - l) * 0.5; p[k] -= (hx / h) * s; p[k + 1] -= (hy / h) * s; } } } } // hands press the cloth in
-      for (let q = 0, m = LI.length >> 2; q < m; q++) { // each layer stays on the one beneath
+      for (let q = 0; q < lies; q++) { // each layer stays on the one beneath
         const i = LI[q * 4], k = LI[q * 4 + 1], c = LI[q * 4 + 2], r = LI[q * 4 + 3], sc = LF[q * 6], sr = LF[q * 6 + 1], u = LF[q * 6 + 2], v = LF[q * 6 + 3], gap = LF[q * 6 + 4], way = LF[q * 6 + 5], kx = p[k], ky = p[k + 1], kz = p[k + 2];
         const ex = (p[c] - kx) * sc, ey = (p[c + 1] - ky) * sc, ez = (p[c + 2] - kz) * sc, fx = (p[r] - kx) * sr, fy = (p[r + 1] - ky) * sr, fz = (p[r + 2] - kz) * sr, ox = fy * ez - fz * ey, oy = fz * ex - fx * ez, oz = fx * ey - fy * ex, l = (Math.sqrt(ox * ox + oy * oy + oz * oz) || 1) * way, x = ox / l, y = oy / l, z = oz / l;
         const h = (p[i] - kx - ex * u - fx * v) * x + (p[i + 1] - ky - ey * u - fy * v) * y + (p[i + 2] - kz - ez * u - fz * v) * z; if (h >= gap) continue; const t = gap - h, d = t * DEAD; p[i] += x * t; p[i + 1] += y * t; p[i + 2] += z * t; was[i] += x * d; was[i + 1] += y * d; was[i + 2] += z * d;
@@ -3139,7 +3306,7 @@ function createCloth(nets, rest, bone, weight, E = null) {
   }
   function between(x, y, t) { const v = [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t]; v.out = y.out; return v; }
   return {
-    p: shown, goal, rest: X0, fast: !!E, count: n, normal0, fit, threads: I.length,
+    p: shown, goal, rest: X0, fast: !!E, count: n, normal0, fit, toward, turn, threads: I.length, ties: () => Array.from({ length: lies }, (_, q) => [LI[q * 4] / 3, LI[q * 4 + 1] / 3, LF[q * 6 + 2], LF[q * 6 + 3], LF[q * 6 + 4]]),
     /** M: 88 bone matrices. limbs: [from, to, radius, radius, leg], both in her own directions.
      * o.ride: how she moves through the world, see motion.js. o.loose: 1, less for cloth that swings more freely. */
     step(dt, M, limbs, o) {
@@ -3248,6 +3415,7 @@ const { CLOTHS, CUTS, WEAVES, clothFragment, weaveTiles } = fabric_;
 const { createMachine, readLines, sew } = embroidery_;
 const { createCloth, engine } = cloth_;
 const { FINISHES, createFinish, finishOf } = finish_;
+const { GARMENTS, SEWN, HARD, RIDES, slackOf, pressOf, laid, hidden, angle, soft, clamp, AXIS } = layers_;
 const KINDS = ["cotton", "worsted", "umber", "leather", "brass", "satin", "wool", "drill", "horn", "bronze", "sole", "bootleather", "lining", "cord", "jersey", "elastic"], KIND = { i2: Int16Array, u2: Uint16Array, i1: Int8Array, u1: Uint8Array, f4: Float32Array, i4: Int32Array };
 /** What each net is made of, and how it is cut. */
 const NETS = { under: ["lining", "under"], skirt: ["wool", "skirt"], apron: ["drill", "apron"], flap: ["drill", "flap"], tail_left: ["umber", "tail"], tail_right: ["umber", "tail"] };
@@ -3275,9 +3443,11 @@ void follow(uvec4 bone,vec4 weight,vec3 q,vec3 d,out vec3 p,out vec3 n){vec4 r0=
 const PIECE = VIEW + BONES + `
 uniform highp sampler2D places,facing; uniform int hang;
 layout(location=0) in vec3 position; layout(location=1) in vec3 direction; layout(location=2) in vec2 at; layout(location=3) in uvec4 bone; layout(location=4) in vec4 weight; layout(location=5) in vec3 rest; layout(location=6) in uvec2 what; layout(location=7) in vec3 rim;
-uniform mat4 lens; out vec3 p,normal,home; out vec2 uv,edge; out float pleat; flat out ivec2 stuff;
-void main(){home=rest;uv=at;edge=rim.xy;pleat=rim.z;stuff=ivec2(what);
-    if(hang==1){ivec2 c=ivec2(position.xy+.5); p=texelFetch(places,c,0).xyz; vec4 f=texelFetch(facing,c,0); normal=f.xyz; pleat=f.w;}else follow(bone,weight,position,direction,p,normal);
+// The same place when other things are worn over it, and its folds: where on what presses, how deep.
+layout(location=8) in vec3 position1; layout(location=9) in vec3 direction1; layout(location=10) in vec2 fold0; layout(location=11) in vec2 fold1; uniform float turning;
+uniform mat4 lens; out vec3 p,normal,home; out vec2 uv,edge,fold; out float pleat; flat out ivec2 stuff;
+void main(){home=rest;uv=at;edge=rim.xy;pleat=rim.z;stuff=ivec2(what);fold=mix(fold0,fold1,turning);
+    if(hang==1){ivec2 c=ivec2(position.xy+.5); p=texelFetch(places,c,0).xyz; vec4 f=texelFetch(facing,c,0); normal=f.xyz; pleat=f.w; fold=vec2(0.);}else follow(bone,weight,mix(position,position1,turning),mix(direction,direction1,turning),p,normal);
 #ifdef MASK
     gl_Position=lens*vec4(p,1.);
 #else
@@ -3316,14 +3486,14 @@ async function createGarments(gl, body, url, art) {
     P = { full: program(gl, PIECE, clothFragment, FULL), light: program(gl, PIECE, clothFragment), mask: program(gl, PIECE, nothing, MASK) }, b1 = await settings.breath(),
     round = program(gl, SCREEN, ROUND), face = program(gl, SCREEN, FACE), machine = createMachine(gl), weaveFinish = createFinish(gl);
   await settings.easy();
-  const n = a.position.length / 3, base = Float32Array.from(a.position, (v) => v / 16000), baseN = Float32Array.from(a.normal, (v) => v / 127), uv = Float32Array.from(a.uv, (v) => v / 20000), home = Float32Array.from(a.home, (v) => v / 16000), pos = base.slice(), nor = baseN.slice(), what = new Uint8Array(n * 2);
+  const n = a.position.length / 3, base = Float32Array.from(a.position, (v) => v / 16000), baseN = Float32Array.from(a.normal, (v) => v / 127), uv = Float32Array.from(a.uv, (v) => v / 20000), home = Float32Array.from(a.home, (v) => v / 16000), what = new Uint8Array(n * 2);
   for (let i = 0; i < n; i++) { const piece = plan.pieces[a.piece[i]], stem = piece.name.split("_")[0]; what[i * 2] = piece.name.startsWith("piping_coat") ? 1 : piece.kind; what[i * 2 + 1] = Math.max(0, CUTS.indexOf(stem)); }
   const make = (data, use = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, use); return b; },
     link = (at, b, wide, kind = gl.FLOAT, unit = false, whole = false) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(at); whole ? gl.vertexAttribIPointer(at, wide, kind, 0, 0) : gl.vertexAttribPointer(at, wide, kind, unit, 0, 0); };
-  const vao = gl.createVertexArray(), bufP = make(pos, gl.DYNAMIC_DRAW), bufN = make(nor, gl.DYNAMIC_DRAW);
+  const vao = gl.createVertexArray(), bufs2 = [0, 1].map(() => ({ pos: make(base, gl.DYNAMIC_DRAW), nor: make(baseN, gl.DYNAMIC_DRAW), fold: make(new Float32Array(n * 2), gl.DYNAMIC_DRAW) }));
   const fixed = [make(uv), make(a.bone), make(a.weight), make(home), make(what)], order = gl.createBuffer();
-  const wire = (P, N) => { link(0, P, 3); link(1, N, 3); link(2, fixed[0], 2); link(3, fixed[1], 4, gl.UNSIGNED_BYTE, false, true); link(4, fixed[2], 4, gl.UNSIGNED_BYTE, true); link(5, fixed[3], 3); link(6, fixed[4], 2, gl.UNSIGNED_BYTE, false, true); gl.disableVertexAttribArray(7); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order); };
-  gl.bindVertexArray(vao); wire(bufP, bufN);
+  const wire = () => { link(0, bufs2[0].pos, 3); link(1, bufs2[0].nor, 3); link(8, bufs2[1].pos, 3); link(9, bufs2[1].nor, 3); link(10, bufs2[0].fold, 2); link(11, bufs2[1].fold, 2); link(2, fixed[0], 2); link(3, fixed[1], 4, gl.UNSIGNED_BYTE, false, true); link(4, fixed[2], 4, gl.UNSIGNED_BYTE, true); link(5, fixed[3], 3); link(6, fixed[4], 2, gl.UNSIGNED_BYTE, false, true); gl.disableVertexAttribArray(7); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order); };
+  gl.bindVertexArray(vao); wire();
   const all = new Uint16Array(a.index0.length + a.index1.length + a.index2.length); all.set(a.index0); all.set(a.index1, a.index0.length); all.set(a.index2, a.index0.length + a.index1.length);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, all, gl.STATIC_DRAW); gl.bindVertexArray(null);
   { let at = 0; for (let l = 0; l < 3; l++) for (const p of plan.pieces) { (p.first ||= [])[l] = at; at += p.count[l]; } }
@@ -3369,9 +3539,9 @@ async function createGarments(gl, body, url, art) {
   let deltas = null;
   const beneath = plan.pieces.map((p) => WARDROBE.Underwear.includes(p.name.split("_")[0]));
   // The first layer is cut on the body itself, the dress on the body laced in.
-  const gather = (at, by, count, out, piece) => { const B = body.base, Q = body.shaped; for (let i = 0; i < count; i++) { const C = piece && beneath[piece[i]] ? body.cutFor : body.lacedFor; let x = 0, y = 0, z = 0; for (let k = 0; k < 8; k++) { const w = by[i * 8 + k] / 255, j = at[i * 8 + k] * 3; if (!w) continue; x += w * (Q[j] - B[j] - C[j]); y += w * (Q[j + 1] - B[j + 1] - C[j + 1]); z += w * (Q[j + 2] - B[j + 2] - C[j + 2]); } out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z; } return out; };
-  const smooth = (p) => { const s = new Float32Array(n * 3), I = a.index0; for (let t = 0; t < I.length; t += 3) { const i = I[t] * 3, j = I[t + 1] * 3, k = I[t + 2] * 3, ax = p[j] - p[i], ay = p[j + 1] - p[i + 1], az = p[j + 2] - p[i + 2], bx = p[k] - p[i], by = p[k + 1] - p[i + 1], bz = p[k + 2] - p[i + 2], x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const q of [i, j, k]) { s[q] += x; s[q + 1] += y; s[q + 2] += z; } } for (let i = 0; i < n * 3; i += 3) { const l = Math.hypot(s[i], s[i + 1], s[i + 2]) || 1; s[i] /= l; s[i + 1] /= l; s[i + 2] /= l; } return s; };
-  let flatN = null, netShift = new Float32Array(cloth.count * 3);
+  const gather = (at, by, count, out, piece) => { const B = body.base, Q = body.shaped, slackened = 1 - (body.state.laced || 0); for (let i = 0; i < count; i++) { const C = piece && beneath[piece[i]] ? body.cutFor : body.lacedFor; let x = 0, y = 0, z = 0; for (let k = 0; k < 8; k++) { const w = by[i * 8 + k] / 255, j = at[i * 8 + k] * 3; if (!w) continue; if (C === body.lacedFor && slackened) { x += w * slackened * (C[j] - body.cutFor[j]); y += w * slackened * (C[j + 1] - body.cutFor[j + 1]); z += w * slackened * (C[j + 2] - body.cutFor[j + 2]); } x += w * (Q[j] - B[j] - C[j]); y += w * (Q[j + 1] - B[j + 1] - C[j + 1]); z += w * (Q[j + 2] - B[j + 2] - C[j + 2]); } out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z; } return out; };
+  const smooth = (p, only) => { const s = new Float32Array(n * 3), I = a.index0; for (let t = 0; t < I.length; t += 3) { if (only && !only[I[t]] && !only[I[t + 1]] && !only[I[t + 2]]) continue; const i = I[t] * 3, j = I[t + 1] * 3, k = I[t + 2] * 3, ax = p[j] - p[i], ay = p[j + 1] - p[i + 1], az = p[j + 2] - p[i + 2], bx = p[k] - p[i], by = p[k + 1] - p[i + 1], bz = p[k + 2] - p[i + 2], x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx; for (const q of [i, j, k]) { s[q] += x; s[q + 1] += y; s[q + 2] += z; } } for (let i = 0; i < n * 3; i += 3) { const l = Math.hypot(s[i], s[i + 1], s[i + 2]) || 1; s[i] /= l; s[i + 1] /= l; s[i + 2] /= l; } return s; };
+  let flatN = null;
   /** Cut every garment to the body as it is now shaped: places, directions, and how far the nets move. */
   function cut(pos, nor, netShift) {
     deltas = gather(a.fitAt, a.fitBy, n, deltas || new Float32Array(n * 3), a.piece); let far = 0; for (let i = 0; i < n * 3; i++) { pos[i] = base[i] + deltas[i]; far = Math.max(far, Math.abs(deltas[i])); }
@@ -3379,11 +3549,97 @@ async function createGarments(gl, body, url, art) {
     gather(a["net fitAt"], a["net fitBy"], cloth.count, netShift);
     for (const m of nets) for (let c = 0; c < m.cols; c++) for (let r = 1; r < m.rows; r++) { const i = (m.first + r * m.cols + c) * 3, j = (m.first + Math.min(r, 3) * m.cols + c) * 3, t = r / (m.rows - 1); netShift[i + 1] *= 1 - t; void j; }
   }
-  function fit() {
-    cut(pos, nor, netShift);
-    gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, bufP); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos); gl.bindBuffer(gl.ARRAY_BUFFER, bufN); gl.bufferSubData(gl.ARRAY_BUFFER, 0, nor);
-    cloth.fit(netShift); stale = true;
+  // ---- what is worn acts on what lies beneath: see layers.js
+  const ofPoint = (i) => plan.pieces[a.piece[i]], tightP = new Float32Array(n * 3), tightN = new Float32Array(n * 3), tightNet = new Float32Array(cloth.count * 3), lace = gatherOf(a.fitAt, a.fitBy, n), netLace = gatherOf(a["net fitAt"], a["net fitBy"], cloth.count), X = a["net position"];
+  function gatherOf(at, by, count) { const L = body.lacedFor, C = body.cutFor, out = new Float32Array(count * 3); for (let i = 0; i < count; i++) for (let k = 0; k < 8; k++) { const w = by[i * 8 + k] / 255, j = at[i * 8 + k] * 3; if (w) for (let c = 0; c < 3; c++) out[i * 3 + c] += w * (L[j + c] - C[j + c]); } return out; }
+  /** For a flat strip: how far a point is from its middle line, to her left. What rides on another piece goes with its nearest point. Hard things: all points of one. */
+  const across = new Float32Array(n), rides = new Int32Array(n).fill(-1), lumps = [], netAcross = new Float32Array(cloth.count);
+  for (let q = 0; q < plan.pieces.length; q++) {
+    const p = plan.pieces[q], from = a.piece.indexOf(q), to = a.piece.lastIndexOf(q) + 1, stem = Object.keys(RIDES).find((k) => p.name.startsWith(k));
+    if (stem) { p.rides = true; const on = []; for (let i = 0; i < n; i++) if (ofPoint(i).name.startsWith(RIDES[stem])) on.push(i); for (let i = from; i < to; i++) { let best = 1e9; for (const j of on) { const d = (base[i * 3] - base[j * 3]) ** 2 + (base[i * 3 + 1] - base[j * 3 + 1]) ** 2 + (base[i * 3 + 2] - base[j * 3 + 2]) ** 2; if (d < best) { best = d; rides[i] = j; } } } await settings.easy(); }
+    else if (GARMENTS[p.of].keeps === "width") for (const way of [1, -1]) { let sum = 0, mid = 0, many = 0; for (let i = from; i < to; i++) if ((base[i * 3 + 2] - AXIS) * way > 0) { mid += angle(base[i * 3] * way, AXIS + Math.abs(base[i * 3 + 2] - AXIS)); many++; } mid /= many || 1; for (let i = from; i < to; i++) if ((base[i * 3 + 2] - AXIS) * way > 0) sum += (angle(base[i * 3] * way, AXIS + Math.abs(base[i * 3 + 2] - AXIS)) - mid) * uv[i * 2]; for (let i = from; i < to; i++) if ((base[i * 3 + 2] - AXIS) * way > 0) across[i] = uv[i * 2] * Math.sign(sum); }
+    if (HARD.some((h) => p.name.startsWith(h))) { // found by the triangles that join them
+      const up = new Map(), root = (i) => { while (up.get(i) !== i) { up.set(i, up.get(up.get(i))); i = up.get(i); } return i; }, whole = p.name.startsWith("brass"); for (let i = from; i < to; i++) up.set(i, i);
+      for (let t = p.first[0]; t < p.first[0] + p.count[0]; t += 3) { const r = root(a.index0[t]); up.set(root(a.index0[t + 1]), r); up.set(root(a.index0[t + 2]), r); }
+      if (whole) for (let i = from; i < to; i++) up.set(root(i), root(from)); const by = new Map(); for (let i = from; i < to; i++) { const r = root(i); by.has(r) ? by.get(r).push(i) : by.set(r, [i]); } lumps.push(...by.values());
+    }
   }
+  for (const m of nets) if (GARMENTS[m.of].keeps === "width") for (let r = 0; r < m.rows; r++) { const f = m.first + r * m.cols, mid = (m.cols - 1) / 2; let run = 0; const at = [0]; for (let c = 1; c < m.cols; c++) at.push((run += Math.hypot(...[0, 1, 2].map((k) => X[(f + c) * 3 + k] - X[(f + c - 1) * 3 + k])))); const way = Math.sign(X[(f + m.cols - 1) * 3] - X[f * 3]); for (let c = 0; c < m.cols; c++) netAcross[f + c] = (at[c] - at[mid]) * way; }
+  const slacks = {}, others = new Map(), worn_ = (k) => GARMENTS[k] || others.get(k);
+  /** How much room every sewn garment has on the body it is now cut to. */
+  function measure(P, netP) {
+    for (const [name, sewn] of Object.entries(SEWN)) {
+      const mine_ = Object.keys(GARMENTS).filter((k) => GARMENTS[k].sewn === name);
+      slacks[name] = slackOf((take) => {
+        for (let i = 0; i < n; i++) if (ofPoint(i).name === sewn.by) take(base[i * 3], base[i * 3 + 1], base[i * 3 + 2], P[i * 3], P[i * 3 + 2], lace[i * 3], lace[i * 3 + 2]);
+        for (const m of nets) if (m.closed && mine_.includes(m.of)) for (let i = m.first; i < m.first + m.rows * m.cols; i++) take(X[i * 3], X[i * 3 + 1], X[i * 3 + 2], X[i * 3] + netP[i * 3], X[i * 3 + 2] + netP[i * 3 + 2], netLace[i * 3], netLace[i * 3 + 2]);
+      }, sewn);
+    }
+  }
+  const spot = {};
+  /** One point, moved to where it lies with these things worn over it. */
+  function put(P, i, x, y, z, garment, presses, off) {
+    const k = i * 3, dx = P[k], dz = P[k + 2] - AXIS, r = Math.hypot(dx, dz); laid(spot, x, y, z, r, garment, slacks[garment.sewn || garment.over], presses);
+    if (spot.out) { const t = Math.atan2(dx, dz), t1 = off ? t - off / r + off / (r + spot.out) : t; P[k] = Math.sin(t1) * (r + spot.out); P[k + 2] = AXIS + Math.cos(t1) * (r + spot.out); }
+    P[k] += spot.x; P[k + 1] += spot.y; P[k + 2] += spot.z; return spot;
+  }
+  /** How much of a point of the nets is to be seen, 0 to 1: what a belt lies on is not. */
+  const bare = (i, presses) => 1 - hidden(X[i * 3], X[i * 3 + 1], X[i * 3 + 2], presses);
+  /** Under a belt nobody sees how the upper edge of a sheet lies, and it lies as it was cut. Without one it is tucked under the bodice, one layer inside the other, … */
+  function tuck(m, g, P, presses) {
+    for (let c = 0; c < m.cols; c++) for (let r = 0; r < 3; r++) { const i = m.first + r * m.cols + c, k = i * 3, w = 1 - soft(0.004, 0.06, X[(m.first + c) * 3 + 1] - X[k + 1]); if (w <= 0) continue; const x = P[k], z = P[k + 2] - AXIS, l = Math.hypot(x, z), f = 1 - ((0.0022 + 0.0011 * (4 - m.layer)) * w * bare(m.first + c, presses)) / l; P[k] = x * f; P[k + 2] = AXIS + z * f; }
+  }
+  /** … or it goes on where a piece ends, as wide as that is there. */
+  function join(m, g, P, pos, presses) {
+    const [stem, side] = m.name.split("_"), from = g.joins[stem], q = plan.pieces.findIndex((p) => p.name === `${from}_${side}`); if (!from || q < 0) return;
+    const f0 = a.piece.indexOf(q), f1 = a.piece.lastIndexOf(q) + 1, ends = (m.ends ||= (() => { let low = 9; const list = []; for (let i = f0; i < f1; i++) if (base[i * 3 + 2] > AXIS) low = Math.min(low, base[i * 3 + 1]); for (let i = f0; i < f1; i++) if (base[i * 3 + 2] > AXIS && base[i * 3 + 1] < low + 0.003) list.push(i); return list.sort((i, j) => base[i * 3] - base[j * 3]); })());
+    const e = ends.map((i) => [angle(pos[i * 3], pos[i * 3 + 2]), Math.hypot(pos[i * 3], pos[i * 3 + 2] - AXIS), pos[i * 3 + 1]]), at = (t) => { let k = 0; while (k < e.length - 2 && e[k + 1][0] < t) k++; const [u, v] = [e[k], e[k + 1]], s = clamp((t - u[0]) / (v[0] - u[0])); return [u[1] + (v[1] - u[1]) * s, u[2] + (v[2] - u[2]) * s]; }, mid = (e[0][0] + e.at(-1)[0]) / 2, wide = (e.at(-1)[0] - e[0][0]) * at(mid)[0];
+    const free = bare(m.first + (m.cols - 1) / 2, presses); if (!free) return;
+    const top = []; for (let r = 0; r < 7; r++) {
+      const near = free * (1 - soft(0, 4, r)), narrow = free * (1 - soft(0, 7, r)), f = m.first + r * m.cols, last = f + m.cols - 1, middle = (netAcross[last] + netAcross[f]) / 2, core = f + (m.cols - 1) / 2, c0 = angle(P[core * 3], P[core * 3 + 2]) + middle / Math.hypot(P[core * 3], P[core * 3 + 2] - AXIS), own = netAcross[last] - netAcross[f], s = 1 + (wide / Math.abs(own) - 1) * narrow;
+      for (let c = 0; c < m.cols; c++) { const k = (f + c) * 3, R = Math.hypot(P[k], P[k + 2] - AXIS), A0 = c0 + (mid - c0) * near, o = netAcross[f + c] - middle, off = (o + (own * (c / (m.cols - 1) - 0.5) - o) * near) * s, to = at(A0 + off / R); if (!r) top[c] = [to[0] + 0.0007 - R, to[1] + 0.002 - P[k + 1]]; const R1 = R + top[c][0] * near, A = A0 + off / R1; P[k] = Math.sin(A) * R1; P[k + 1] += top[c][1] * near; P[k + 2] = AXIS + Math.cos(A) * R1; }
+    }
+  }
+  /** All clothes as they lie with these things worn: { pos, nor, fold, net }. P0, N0, net0: how they were cut. */
+  function lay(on, P0 = tightP, N0 = tightN, net0 = tightNet) {
+    const presses = on.map(worn_).filter((g) => g?.presses).map((g) => pressOf(g.presses, g.layer, slacks[g.over])), lists = new Map(), over = (g) => { if (!lists.has(g)) lists.set(g, presses.filter((p) => p.layer > g.layer || (g.presses && p.layer === g.layer))); return lists.get(g); },
+      pos = P0.slice(), nor = N0.slice(), fold = new Float32Array(n * 2), moved = new Uint8Array(n); let any = false;
+    for (let i = 0; i < n; i++) {
+      if (rides[i] >= 0) continue; const g = GARMENTS[ofPoint(i).of], k = i * 3; if (!g.layer || base[k + 1] < 0.5) continue;
+      const q = put(pos, i, base[k], base[k + 1], base[k + 2], g, over(g), across[i]); fold[i * 2] = q.along; fold[i * 2 + 1] = q.fold; if (pos[k] !== P0[k] || pos[k + 1] !== P0[k + 1] || pos[k + 2] !== P0[k + 2]) moved[i] = any = 1;
+    }
+    for (const p of plan.pieces) { const g = GARMENTS[p.of]; if (g.down && !p.rides) sewDown(p, g, pos, moved, over(g)); }
+    for (let i = 0; i < n; i++) { const j = rides[i]; if (j >= 0 && moved[j]) { moved[i] = 1; for (let k = 0; k < 3; k++) pos[i * 3 + k] += pos[j * 3 + k] - P0[j * 3 + k]; } }
+    for (const list of lumps) { const d = [0, 0, 0]; let s = 0; for (const i of list) { s += moved[i]; for (let k = 0; k < 3; k++) d[k] += (pos[i * 3 + k] - P0[i * 3 + k]) / list.length; } if (s) for (const i of list) { moved[i] = 1; fold[i * 2 + 1] = 0; for (let k = 0; k < 3; k++) pos[i * 3 + k] = P0[i * 3 + k] + d[k]; } }
+    if (any) { const u = smooth(P0, moved), v = smooth(pos, moved); for (let i = 0; i < n * 3; i += 3) { if (!moved[i / 3]) continue; const x = N0[i] + v[i] - u[i], y = N0[i + 1] + v[i + 1] - u[i + 1], z = N0[i + 2] + v[i + 2] - u[i + 2], l = Math.sqrt(x * x + y * y + z * z) || 1; nor[i] = x / l; nor[i + 1] = y / l; nor[i + 2] = z / l; } }
+    const P = new Float32Array(cloth.count * 3); for (let i = 0; i < P.length; i++) P[i] = X[i] + net0[i];
+    for (const m of nets) { const g = GARMENTS[m.of]; for (let i = m.first; i < m.first + m.rows * m.cols; i++) put(P, i, X[i * 3], X[i * 3 + 1], X[i * 3 + 2], g, over(g), netAcross[i]); if (g.tucked) tuck(m, g, P, over(g)); if (g.joins) join(m, g, P, pos, over(g)); }
+    for (let i = 0; i < P.length; i++) P[i] -= X[i];
+    return { pos, nor, fold, net: P };
+  }
+  /** An open end that no belt covers reaches down to the hem and is sewn there. */
+  function sewDown(p, g, pos, moved, presses) {
+    const [all, rim] = (p.ends ||= (() => { const q = plan.pieces.indexOf(p), by = []; for (let i = a.piece.indexOf(q), t = a.piece.lastIndexOf(q) + 1; i < t; i++) if (base[i * 3 + 2] < AXIS && base[i * 3 + 1] < g.down + 0.14) by.push(i); const last = Math.max(...by.map((i) => uv[i * 2 + 1])); return [by, by.filter((i) => uv[i * 2 + 1] > last - 0.002).sort((i, j) => uv[i * 2] - uv[j * 2])]; })());
+    for (const i of all) { const x = uv[i * 2]; let k = 0; while (k < rim.length - 2 && uv[rim[k + 1] * 2] < x) k++; const u = rim[k], v = rim[k + 1], low = base[u * 3 + 1] + (base[v * 3 + 1] - base[u * 3 + 1]) * clamp((x - uv[u * 2]) / (uv[v * 2] - uv[u * 2] || 1)), d = (1 - hidden(base[u * 3], low, base[u * 3 + 2], presses)) * (low - g.down) * (1 - soft(0, 0.11, base[i * 3 + 1] - low)); if (d) { pos[i * 3 + 1] -= d; moved[i] = 1; } }
+  }
+  // Two states are on the card, and she is somewhere between them: 0 the first, 1 the second. All that were worked out for this body are kept.
+  const press = { on: null, x: 0, from: 0, to: 0, t: 1, long: 1 }, sides = [null, null]; let known = new Map();
+  const stateOf = (on) => { const key = on.join(); if (!known.has(key)) known.set(key, lay(on)); return known.get(key); };
+  const send = (q, now) => { if (sides[q] === now) return; sides[q] = now; gl.bindVertexArray(null); for (const k of ["pos", "nor", "fold"]) { gl.bindBuffer(gl.ARRAY_BUFFER, bufs2[q][k]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, now[k]); } };
+  const pressing = Object.keys(GARMENTS).filter((k) => GARMENTS[k].presses), wornNow = () => [...pressing.filter((k) => looks?.on[k] !== false), ...others.keys()];
+  /** Something else that she has on and that presses on her clothes, such as a strap: a description as in layers.js, or null to take it off. */
+  function over(name, garment) { for (const key of [...known.keys()]) if (key.split(",").includes(name)) known.delete(key); if (press.on?.split(",").includes(name)) press.on += ",-"; if (garment) others.set(name, garment); else others.delete(name); }
+  function fit() { cut(tightP, tightN, tightNet); measure(tightP, tightNet); known = new Map(); at_once(wornNow()); }
+  /** The states one change away from this one, so that nothing waits when it comes. One of them, and whether there are more. */
+  function ahead() { const on = press.on ? press.on.split(",") : []; const all = [...pressing, ...others.keys()]; for (const k of all) { const other = all.filter((q) => on.includes(q) !== (q === k)); if (!known.has(other.join())) { stateOf(other); return true; } } return false; }
+  function at_once(on) { press.on = on.join(); const now = stateOf(on); send(press.to, now); Object.assign(press, { x: press.to, from: press.to, t: 1 }); cloth.fit(now.net); stale = true; }
+  /** Something that presses was put on or taken off: the cloth gives way, or falls back, in its own time. */
+  function change(on) {
+    const now = press.to, next = 1 - now;
+    if (press.t < 1) { const x = press.x, [p, q] = sides, half = {}; for (const k of ["pos", "nor", "fold", "net"]) half[k] = p[k].map((v, i) => v + (q[k][i] - v) * x); send(now, half); }
+    const tighter = on.length > press.on.split(",").filter(Boolean).length; send(next, stateOf(on)); Object.assign(press, { on: on.join(), x: now, from: now, to: next, t: 0, long: tighter ? 1.1 : 1.5 }); cloth.toward(sides[now].net, sides[next].net); stale = true;
+  }
+  const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
   /**
    * The same clothes a second time, cut to the body as it is now and standing still, with cloth of their own: for a
    * large picture of them with nobody inside. The bones are used up here: what is left are three parts, the middle
@@ -3391,7 +3647,7 @@ async function createGarments(gl, body, url, art) {
    */
   function again(E, bones) {
     const own = { ...sheetRoom(), cloth: createCloth(nets, a["net position"], a["net bone"], a["net weight"], E), vao: gl.createVertexArray(), pieces: [] }, P2 = new Float32Array(n * 3), N2 = new Float32Array(n * 3), shift = new Float32Array(cloth.count * 3), all = { place: [], way: [], uv: [], home: [], what: [], bone: [], index: [] };
-    cut(P2, N2, shift); own.cloth.fit(shift);
+    { cut(P2, N2, shift); measure(P2, shift); const T_ = lay([], P2, N2, shift); P2.set(T_.pos); N2.set(T_.nor); own.cloth.fit(T_.net); measure(tightP, tightNet); }
     const carried = (v, i, turn, to) => { for (let k = 0; k < 3; k++) { let s = 0; for (let b = 0; b < 4; b++) { const w = a.weight[i * 4 + b] / 255, o = a.bone[i * 4 + b] * 12 + k * 4; if (w) s += w * (bones[o] * v[i * 3] + bones[o + 1] * v[i * 3 + 1] + bones[o + 2] * v[i * 3 + 2] + (turn ? 0 : bones[o + 3])); } to.push(s); } };
     const belts = [], ready_ = [];
     // Nothing pulls at a belt that nobody wears: it is level as it was made, and only as wide as it is on her.
@@ -3504,36 +3760,41 @@ async function createGarments(gl, body, url, art) {
   async function sewAll() {
     finish = weaveFinish(art_["upper-vine"].slice(0, 40)); await settings.breath();
     const t = { left: -tailW / 2, top: 0, wide: tailW, tall: tailH }, b = { left: -bandW / 2, top: 0, wide: bandW, tall: bandH };
-    sewn = machine([{ stitches: threads[0], ...t }, { stitches: threads[1], ...b }], 512, 4096); sewn.frames = new Float32Array([t.left, t.top, 1 / t.wide, 1 / t.tall, b.left, b.top, 1 / b.wide, 1 / b.tall]);
+    sewn = machine([{ stitches: threads[0], ...t }, { stitches: threads[1], ...b }], ...(settings.lean ? [256, 2048] : [512, 4096])); sewn.frames = new Float32Array([t.left, t.top, 1 / t.wide, 1 / t.tall, b.left, b.top, 1 / b.wide, 1 / b.tall]);
   }
   const [dye, making, coat, last] = [0, 0, 0, 0].map(() => new Float32Array(KINDS.length * 4)); let looks = null;
   // Where the first layer covers the skin: distance to its hem, on the picture of the trunk.
   const beneathSkin = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + settings.unit); gl.bindTexture(gl.TEXTURE_2D, beneathSkin); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, plan.hide[0], plan.hide[1], 0, gl.RG, gl.UNSIGNED_BYTE, a.hide); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   for (const [k, w] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, w);
+  const SUIT = Object.keys(GARMENTS).filter((k) => GARMENTS[k].sewn); let suited = false;
   const garments = { beneath: beneathSkin,
     plan, nets, cloth, triangles: (l) => ({ pieces: plan.pieces.reduce((s, p) => s + p.count[l], 0) / 3, sheets: nets.reduce((s, m) => s + m.part[l][1], 0) / 3 }), /** For checks: the fitted points in the resting pose, and which of them a piece owns. */
-    fitted: () => pos, span: (p) => { const k = plan.pieces.indexOf(p); return [a.piece.indexOf(k), a.piece.lastIndexOf(k) + 1]; }, get stitches() { return sewn?.stitches; }, fit, again, sheetOf, /** The fine material is built. */ get fine() { return P.full.hang !== undefined; },
+    fitted: () => sides[press.to].pos, /** How the belt and whatever else presses stands: what is on, and how far the cloth has come, 0 to 1. */ get pressed() { return { on: press.on, done: press.t }; }, span: (p) => { const k = plan.pieces.indexOf(p); return [a.piece.indexOf(k), a.piece.lastIndexOf(k) + 1]; }, get stitches() { return sewn?.stitches; }, arrays: a, over, fit, again, sheetOf, /** The fine material is built. */ get fine() { return P.full.hang !== undefined; },
     /** Once all programs are built. */
-    async start(cut = true) { await sewAll(); if (cut) fit(); },
+    async start(cut = true) { await sewAll(); if (cut) fit(); }, /** More to work out before the next change? */ ahead,
     /** One step of time. o: { level, look, bones, limbs, middle, wind, touch } */
     step(dt, o) {
-      looks = o.look; if (o.idle) return; if (stale && o.level > 0) bake(o.look); if (o.level > 0) { cloth.again(); return; }
+      looks = o.look; if (o.idle) return; const had = suited; suited = SUIT.some((k) => looks.on[k]);
+      { const on = wornNow(); if (on.join() !== press.on) { if (!had || !suited || o.level > 0 || !o.look.live) at_once(on); else change(on); } }
+      if (press.t < 1) { press.t = o.level > 0 ? 1 : Math.min(1, press.t + dt / press.long); press.x = press.from + (press.to - press.from) * ease(press.t); cloth.turn(Math.abs(press.x - press.from)); }
+      else if (o.level === 0 && press.on !== null) ahead();
+      if (stale && o.level > 0) bake(o.look); if (o.level > 0) { cloth.again(); return; }
       cloth.step(dt, o.bones, o.limbs, { live: o.look.live, wind: o.wind || [0, 0], touch: o.touch, middle: o.middle, ride: o.ride, loose: o.loose, settle: o.settle, rounds: o.coarse ? 2 : 4 }); if (o.ride?.thrown) cloth.again(); sheetOf(cloth.p, o.look, o.ride?.c ?? 1, o.ride?.s ?? 0);
     },
     /** mode: full, light or mask. o: { level, rig, lens, soil, mudColour, of: those from again(), on: which clothes, for them alone } */
     draw(mode, o, lamps) {
       const u = P[mode], look = o.on ? { ...COSTUME, ...looks, on: o.on } : looks, whose = o.of || mine, level = Math.max(o.level, o.thin || 0), live = o.level === 0; // thin: fewer triangles, the cloth as live as ever
       {
-        gl.useProgram(u.program); gl.uniform1i(u.hang, 0); if (u.rig) bind(gl, u, "rig", o.rig); if (u.lens) gl.uniformMatrix4fv(u.lens, false, o.lens); if (mode !== "mask") {
+        gl.useProgram(u.program); gl.uniform1i(u.hang, 0); gl.uniform1f(u.turning, whose === mine ? press.x : 0); if (u.rig) bind(gl, u, "rig", o.rig); if (u.lens) gl.uniformMatrix4fv(u.lens, false, o.lens); if (mode !== "mask") {
         KINDS.forEach((k, i) => { const c = CLOTHS[k]; dye.set([...look.colour[k], look.rough?.[k] ?? c.rough], i * 4); making.set([WEAVES.indexOf(c.weave), c.tile, c.depth, c.nap], i * 4); coat.set([c.shine, c.metal || 0, k === "leather" ? 1 : 0.3, c.floats || 0], i * 4); last.set([c.finish ? finishOf(c.finish) : -1, FINISHES[c.finish] || 1, c.tone || 0, c.relief || 0], i * 4); });
         lamps(u); bind(gl, u, "weaves", weaves, gl.TEXTURE_2D_ARRAY); bind(gl, u, "stitches", sewn.texture); bind(gl, u, "finish", finish, gl.TEXTURE_2D_ARRAY); gl.uniform4fv(u.last, last); gl.uniform4fv(u.dye, dye); gl.uniform4fv(u.make, making); gl.uniform4fv(u.coat, coat); gl.uniform4fv(u.frames, sewn.frames); gl.uniform4f(u.thread, ...look.thread, look.shine); gl.uniform4fv(u.soil, o.soil || [0, 0, 0, 0]); gl.uniform3fv(u.mudColour, o.mudColour || [0.27, 0.185, 0.12]); }
       }
       const spans = (list) => { let run = null; for (const [f, c] of [...list, [-1, 0]]) { if (run && run[0] + run[1] === f) run[1] += c; else { if (run && run[1]) gl.drawElements(gl.TRIANGLES, run[1], gl.UNSIGNED_SHORT, run[0] * 2); run = [f, c]; } } };
-      gl.bindVertexArray(whose.vao); gl.vertexAttrib3f(7, 1, 1, 0); const only = o.only, shown = (p) => look.on[p.of] && (only ? p.of === only : !BENEATH[p.name] || !look.on[BENEATH[p.name]]);
+      gl.bindVertexArray(whose.vao); gl.vertexAttrib3f(7, 1, 1, 0); gl.vertexAttrib2f(10, 0, 0); gl.vertexAttrib2f(11, 0, 0); const only = o.only, shown = (p) => look.on[p.of] && (only ? p.of === only : !BENEATH[p.name] || !look.on[BENEATH[p.name]]);
       if (o.of) { gl.vertexAttrib4f(4, 1, 0, 0, 0); for (const p of whose.pieces) if (look.on[p.of]) gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, p.first * 4); }
       else spans(plan.pieces.filter((p) => shown(p) && p.count[level]).map((p) => [p.first[level], p.count[level]]));
       const parts = nets.filter((m) => !only && look.on[m.of]).map((m) => [starts[level] + m.part[level][0], m.part[level][1]]);
-      if (!live) { gl.bindVertexArray(still); spans(parts); } else { gl.uniform1i(u.hang, 1); bind(gl, u, "places", whose.places); bind(gl, u, "facing", whose.facing); gl.bindVertexArray(sheet); spans(parts); }
+      if (!live) { gl.uniform1f(u.turning, 0); gl.bindVertexArray(still); spans(parts); } else { gl.uniform1i(u.hang, 1); bind(gl, u, "places", whose.places); bind(gl, u, "facing", whose.facing); gl.bindVertexArray(sheet); spans(parts); }
       gl.bindVertexArray(null);
     },
   };
@@ -4348,7 +4609,7 @@ const THINGS = { outfit: ["Blouse", "Waistcoat", "Bands", "Skirt", "Apron"], bel
 const DETAIL = {
   high: { maps: 1, shade: 2048, lamps: 3, hairs: 9000, segments: 16, live: 18, middle: 18, far: 40 },
   medium: { maps: 0.5, shade: 1024, lamps: 2, hairs: 5000, segments: 11, live: 14, middle: 14, far: 30 },
-  low: { maps: 0.25, shade: 1024, lamps: 1, hairs: 2400, segments: 8, live: 9, middle: 9, far: 20 },
+  low: { maps: 0.25, shade: 512, lamps: 1, hairs: 2400, segments: 8, live: 9, middle: 9, far: 20 },
 };
 /** As in the lab, for a screen that is about her. */
 const WHOLE = { maps: 1, shade: 2048, lamps: 3, hairs: 15000, segments: 20, live: 99, middle: 99, far: 999, full: true };
@@ -4388,10 +4649,11 @@ void main(){ vec2 q=uv*2.-1.; vec3 p=mid+wide_*q.x+tall_*q.y; if(reaches(slot,p-
  *          airlight the game's GLSL for the light of the air: glow(vec3), NIGHT, and CENTER which it needs
  *          lamplight the game's GLSL for what a lamp sees of the city: reaches(slot, v, bias) on "shades". Without it lamps shine through walls
  *          detail   "high", "medium", "low", or an object like those above
+ *          lean     1 where there is little memory for pictures
  *          person   who, a name in PEOPLE
  */
 const UNIT = 13, OWN = 19; // the texture units she uses: 13 to 31. The game keeps 0 to 12.
-async function createHeroine(gl, { base = "character/", load, rig, airlight, lamplight, detail = "medium", person = "Sable", report }) {
+async function createHeroine(gl, { base = "character/", load, rig, airlight, lamplight, detail = "medium", lean = 0, person = "Sable", report }) {
   if (gl.isContextLost()) throw new Error("the picture is lost");
   if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("no float pictures");
   gl.getExtension("OES_texture_float_linear"); if (load) files.load = load;
@@ -4416,7 +4678,7 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
   const extra = { mirrorAt: -99, dots: 1, floor: null, stock: 1, eyeLight: 0.38 }, blackout = texture(gl, gl.RGBA8, 1, 1);
   const dress = (u) => { if (u.mirrorAt) gl.uniform1f(u.mirrorAt, extra.mirrorAt); if (u.dots) gl.uniform1f(u.dots, extra.dots); if (u.stock) gl.uniform1f(u.stock, extra.stock); if (u.eyeLight) gl.uniform1f(u.eyeLight, extra.eyeLight); bind(gl, u, "floorSeen", extra.floor || blackout); };
   let floorP, overP, airP, cityP, view;
-  Object.assign(settings, { unit: UNIT, trust: true }); // whether a frame buffer is whole is never asked: the answer waits for all that the card still has to do
+  Object.assign(settings, { unit: UNIT, trust: true, lean }); // whether a frame buffer is whole is never asked: the answer waits for all that the card still has to do
   await aside({ light: true, later, edit }, async () => {
     const pictures = await skinPictures(gl, body);
     floorP = program(gl, SCREEN, FLOOR); overP = program(gl, SCREEN, "in vec2 uv; layout(location=0) out vec4 o; uniform sampler2D seen; void main(){o=texture(seen,uv); if(o.a<=0.)discard;}"); airP = airlight ? program(gl, SCREEN, AIR(airlight)) : null; cityP = lamplight ? program(gl, SCREEN, CITY(lamplight)) : null;
@@ -4496,7 +4758,8 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
   const keepW = new Float32Array(rig.world.length), keepB = new Float32Array(rig.bones.length), relax = { amount: { left: 1, right: 1 }, swing: 0.8, middle: 0.1, lean: 0.04, out: 0.24, bend: 0.2, wrist: 0.06, turn: 0.3, curl: 1 };
   const flags = (o = {}) => ({ x: 0, y: 0, w: 1, h: 1, fov: 1, model: "new", wear: "costume", hair: "new", near, coarse: !near, level, thin: 1, forward: true, full: false, exposure: 1, hairs: Math.round(D.hairs * (level ? 0.5 : 1)), ...o });
   // ---- changing clothes, one piece of the work a picture: off at once, then the body takes its shape, the clothes theirs, and what is new is there
-  let change = -1, stepped = false;
+  const wants = () => `${worn.shoes},${worn.outfit || worn.belt}`; // what of it the body takes part in: her heels, and being laced
+  let change = -1, stepped = false, cutTo = wants();
   const show = (what) => { for (const [k, on] of Object.entries(what)) for (const p of THINGS[k]) costume.on[p] = on; };
   const has = () => Object.fromEntries(Object.keys(THINGS).map((k) => [k, costume.on[THINGS[k][0]]]));
   function dressing() {
@@ -4504,25 +4767,30 @@ async function createHeroine(gl, { base = "character/", load, rig, airlight, lam
     if (change === 0) show(Object.fromEntries(Object.keys(THINGS).map((k) => [k, now[k] && worn[k]])));
     if (change === 1) view.shapeFor(worn.shoes, worn.outfit || worn.belt); // the body
     if (change === 2) view.fitted(); // the clothes, cut to it
-    if (change === 3) { if (worn.outfit && !now.outfit) garments.cloth.again(); show(worn); change = -1; return; }
+    if (change === 3) { if (worn.outfit && !now.outfit) garments.cloth.again(); show(worn); change = -1; cutTo = wants(); return; }
     change++;
   }
-  let full = null, wanted = "street", hung = null;
+  let full = null, made = null, wanted = "street", hung = null;
   const her = {
     character, view, light, worn, get level() { return level; }, get pictureOfHer() { return last; }, get detailNow() { return D === street ? "street" : "full"; },
+    /** Only the programs of the full level. For behind a title, where nobody sees that the picture waits for them. */
+    programs() {
+      return (made ||= aside({ light: false, later: null, edit: null }, async () => { for (const make of later.splice(0)) { make(); await settings.easy(); } await ready(gl); }));
+    },
     /** Makes the full level ready while the game goes on. Ask early; asked again it gives the same promise. */
     prepare() {
-      return (full ||= aside({ light: false, later: null, edit: null }, async () => {
+      return (full ||= Promise.resolve(made).then(() => aside({ light: false, later: null, edit: null }, async () => {
         for (const make of later.splice(0)) { make(); await settings.breath(); }
         await ready(gl); await settings.breath(); light.resize(WHOLE.shade); await settings.breath(); await view.refine(WHOLE.maps);
-      }).catch((e) => { full = null; throw e; }));
+      })).catch((e) => { full = null; throw e; }));
     },
     /** "full" for a screen that is about her, "street" for the game. The promise tells when it is so; until then she is as she was. */
     async detail(to) { wanted = to; if (to === "full") { await her.prepare(); if (wanted === "full") D = WHOLE; } else { D = street; view.release(); } },
     /** What she has on, any mix: { outfit, belt, shoes }. What is left out stays as it is. The undergarments always stay on. */
     wear(what) {
       for (const [k, on] of Object.entries(what)) { if (!(k in THINGS)) throw new Error("no such thing: " + k); worn[k] = !!on; }
-      if (!stepped) show(worn); else change = 0;
+      // What only lies over the rest, a belt, needs no new cut: the cloth beneath gives way by itself, see layers.js.
+      if (!stepped) { show(worn); cutTo = wants(); } else if (change >= 0 || cutTo !== wants()) change = 0; else { if (worn.outfit && !has().outfit) garments.cloth.again(); show(worn); }
       return { ...worn };
     },
     /** One step of time, after walker.update. figure: { x, y, z, yaw }.

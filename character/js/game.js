@@ -16,7 +16,7 @@ const THINGS = { outfit: ["Blouse", "Waistcoat", "Bands", "Skirt", "Apron"], bel
 export const DETAIL = {
   high: { maps: 1, shade: 2048, lamps: 3, hairs: 9000, segments: 16, live: 18, middle: 18, far: 40 },
   medium: { maps: 0.5, shade: 1024, lamps: 2, hairs: 5000, segments: 11, live: 14, middle: 14, far: 30 },
-  low: { maps: 0.25, shade: 1024, lamps: 1, hairs: 2400, segments: 8, live: 9, middle: 9, far: 20 },
+  low: { maps: 0.25, shade: 512, lamps: 1, hairs: 2400, segments: 8, live: 9, middle: 9, far: 20 },
 };
 /** As in the lab, for a screen that is about her. */
 const WHOLE = { maps: 1, shade: 2048, lamps: 3, hairs: 15000, segments: 20, live: 99, middle: 99, far: 999, full: true };
@@ -56,10 +56,11 @@ void main(){ vec2 q=uv*2.-1.; vec3 p=mid+wide_*q.x+tall_*q.y; if(reaches(slot,p-
  *          airlight the game's GLSL for the light of the air: glow(vec3), NIGHT, and CENTER which it needs
  *          lamplight the game's GLSL for what a lamp sees of the city: reaches(slot, v, bias) on "shades". Without it lamps shine through walls
  *          detail   "high", "medium", "low", or an object like those above
+ *          lean     1 where there is little memory for pictures
  *          person   who, a name in PEOPLE
  */
 const UNIT = 13, OWN = 19; // the texture units she uses: 13 to 31. The game keeps 0 to 12.
-export async function createHeroine(gl, { base = "character/", load, rig, airlight, lamplight, detail = "medium", person = "Sable", report }) {
+export async function createHeroine(gl, { base = "character/", load, rig, airlight, lamplight, detail = "medium", lean = 0, person = "Sable", report }) {
   if (gl.isContextLost()) throw new Error("the picture is lost");
   if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("no float pictures");
   gl.getExtension("OES_texture_float_linear"); if (load) files.load = load;
@@ -84,7 +85,7 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
   const extra = { mirrorAt: -99, dots: 1, floor: null, stock: 1, eyeLight: 0.38 }, blackout = texture(gl, gl.RGBA8, 1, 1);
   const dress = (u) => { if (u.mirrorAt) gl.uniform1f(u.mirrorAt, extra.mirrorAt); if (u.dots) gl.uniform1f(u.dots, extra.dots); if (u.stock) gl.uniform1f(u.stock, extra.stock); if (u.eyeLight) gl.uniform1f(u.eyeLight, extra.eyeLight); bind(gl, u, "floorSeen", extra.floor || blackout); };
   let floorP, overP, airP, cityP, view;
-  Object.assign(settings, { unit: UNIT, trust: true }); // whether a frame buffer is whole is never asked: the answer waits for all that the card still has to do
+  Object.assign(settings, { unit: UNIT, trust: true, lean }); // whether a frame buffer is whole is never asked: the answer waits for all that the card still has to do
   await aside({ light: true, later, edit }, async () => {
     const pictures = await skinPictures(gl, body);
     floorP = program(gl, SCREEN, FLOOR); overP = program(gl, SCREEN, "in vec2 uv; layout(location=0) out vec4 o; uniform sampler2D seen; void main(){o=texture(seen,uv); if(o.a<=0.)discard;}"); airP = airlight ? program(gl, SCREEN, AIR(airlight)) : null; cityP = lamplight ? program(gl, SCREEN, CITY(lamplight)) : null;
@@ -164,7 +165,8 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
   const keepW = new Float32Array(rig.world.length), keepB = new Float32Array(rig.bones.length), relax = { amount: { left: 1, right: 1 }, swing: 0.8, middle: 0.1, lean: 0.04, out: 0.24, bend: 0.2, wrist: 0.06, turn: 0.3, curl: 1 };
   const flags = (o = {}) => ({ x: 0, y: 0, w: 1, h: 1, fov: 1, model: "new", wear: "costume", hair: "new", near, coarse: !near, level, thin: 1, forward: true, full: false, exposure: 1, hairs: Math.round(D.hairs * (level ? 0.5 : 1)), ...o });
   // ---- changing clothes, one piece of the work a picture: off at once, then the body takes its shape, the clothes theirs, and what is new is there
-  let change = -1, stepped = false;
+  const wants = () => `${worn.shoes},${worn.outfit || worn.belt}`; // what of it the body takes part in: her heels, and being laced
+  let change = -1, stepped = false, cutTo = wants();
   const show = (what) => { for (const [k, on] of Object.entries(what)) for (const p of THINGS[k]) costume.on[p] = on; };
   const has = () => Object.fromEntries(Object.keys(THINGS).map((k) => [k, costume.on[THINGS[k][0]]]));
   function dressing() {
@@ -172,25 +174,30 @@ export async function createHeroine(gl, { base = "character/", load, rig, airlig
     if (change === 0) show(Object.fromEntries(Object.keys(THINGS).map((k) => [k, now[k] && worn[k]])));
     if (change === 1) view.shapeFor(worn.shoes, worn.outfit || worn.belt); // the body
     if (change === 2) view.fitted(); // the clothes, cut to it
-    if (change === 3) { if (worn.outfit && !now.outfit) garments.cloth.again(); show(worn); change = -1; return; }
+    if (change === 3) { if (worn.outfit && !now.outfit) garments.cloth.again(); show(worn); change = -1; cutTo = wants(); return; }
     change++;
   }
-  let full = null, wanted = "street", hung = null;
+  let full = null, made = null, wanted = "street", hung = null;
   const her = {
     character, view, light, worn, get level() { return level; }, get pictureOfHer() { return last; }, get detailNow() { return D === street ? "street" : "full"; },
+    /** Only the programs of the full level. For behind a title, where nobody sees that the picture waits for them. */
+    programs() {
+      return (made ||= aside({ light: false, later: null, edit: null }, async () => { for (const make of later.splice(0)) { make(); await settings.easy(); } await ready(gl); }));
+    },
     /** Makes the full level ready while the game goes on. Ask early; asked again it gives the same promise. */
     prepare() {
-      return (full ||= aside({ light: false, later: null, edit: null }, async () => {
+      return (full ||= Promise.resolve(made).then(() => aside({ light: false, later: null, edit: null }, async () => {
         for (const make of later.splice(0)) { make(); await settings.breath(); }
         await ready(gl); await settings.breath(); light.resize(WHOLE.shade); await settings.breath(); await view.refine(WHOLE.maps);
-      }).catch((e) => { full = null; throw e; }));
+      })).catch((e) => { full = null; throw e; }));
     },
     /** "full" for a screen that is about her, "street" for the game. The promise tells when it is so; until then she is as she was. */
     async detail(to) { wanted = to; if (to === "full") { await her.prepare(); if (wanted === "full") D = WHOLE; } else { D = street; view.release(); } },
     /** What she has on, any mix: { outfit, belt, shoes }. What is left out stays as it is. The undergarments always stay on. */
     wear(what) {
       for (const [k, on] of Object.entries(what)) { if (!(k in THINGS)) throw new Error("no such thing: " + k); worn[k] = !!on; }
-      if (!stepped) show(worn); else change = 0;
+      // What only lies over the rest, a belt, needs no new cut: the cloth beneath gives way by itself, see layers.js.
+      if (!stepped) { show(worn); cutTo = wants(); } else if (change >= 0 || cutTo !== wants()) change = 0; else { if (worn.outfit && !has().outfit) garments.cloth.again(); show(worn); }
       return { ...worn };
     },
     /** One step of time, after walker.update. figure: { x, y, z, yaw }.
