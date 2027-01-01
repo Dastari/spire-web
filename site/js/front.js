@@ -5,7 +5,7 @@ const front = (() => {
   const canvas = document.querySelector("canvas"),
     WELL = { antialias: false, alpha: false, depth: false, powerPreference: "high-performance" };
   const front = {
-    version: "1.0.6", // one higher with every release
+    version: "1.0.7", // one higher with every release
     part: 0, // how much of the bar is full
     trouble: "", // why it will not
     full: false, // everything is made: the title fades, and after it the dark

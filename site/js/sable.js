@@ -1115,7 +1115,8 @@ layout(location=0) out vec4 over;
 layout(location=1) out vec4 o1; layout(location=2) out vec4 o2; layout(location=3) out vec4 o3; // what skin keeps; light in it; how far it travels
 void plain(vec3 c){over=vec4(c,0.);o1=vec4(0.);o2=vec4(0.);o3=vec4(0.);}
 #else
-void plain(vec3 c){over=vec4(c,0.);}
+uniform float alone; // 1 in a picture with nobody in it, where the fourth number says that something is there
+void plain(vec3 c){over=vec4(c,alone);}
 #endif
 #else
 layout(location=0) out vec4 pixel;
@@ -3844,7 +3845,7 @@ async function createGarments(gl, body, url, art) {
     draw(mode, o, lamps) {
       const u = P[mode], look = o.on ? { ...COSTUME, ...looks, on: o.on } : looks, whose = o.of || mine, level = Math.max(o.level, o.thin || 0), live = o.level === 0; // thin: fewer triangles, the cloth as live as ever
       {
-        gl.useProgram(u.program); gl.uniform1i(u.hang, 0); gl.uniform1f(u.turning, whose === mine ? press.x : 0); if (u.rig) bind(gl, u, "rig", o.rig); if (u.lens) gl.uniformMatrix4fv(u.lens, false, o.lens); if (mode !== "mask") {
+        gl.useProgram(u.program); gl.uniform1i(u.hang, 0); if (u.alone) gl.uniform1f(u.alone, o.of ? 1 : 0); gl.uniform1f(u.turning, whose === mine ? press.x : 0); if (u.rig) bind(gl, u, "rig", o.rig); if (u.lens) gl.uniformMatrix4fv(u.lens, false, o.lens); if (mode !== "mask") {
         KINDS.forEach((k, i) => { const c = CLOTHS[k]; dye.set([...look.colour[k], look.rough?.[k] ?? c.rough], i * 4); making.set([WEAVES.indexOf(c.weave), c.tile, c.depth, c.nap], i * 4); coat.set([c.shine, c.metal || 0, k === "leather" ? 1 : 0.3, c.floats || 0], i * 4); last.set([c.finish ? finishOf(c.finish) : -1, FINISHES[c.finish] || 1, c.tone || 0, c.relief || 0], i * 4); });
         lamps(u); bind(gl, u, "weaves", weaves, gl.TEXTURE_2D_ARRAY); bind(gl, u, "stitches", sewn.texture); bind(gl, u, "finish", finish, gl.TEXTURE_2D_ARRAY); gl.uniform4fv(u.last, last); gl.uniform4fv(u.dye, dye); gl.uniform4fv(u.make, making); gl.uniform4fv(u.coat, coat); gl.uniform4fv(u.frames, sewn.frames); gl.uniform4f(u.thread, ...look.thread, look.shine); gl.uniform4fv(u.soil, o.soil || [0, 0, 0, 0]); gl.uniform3fv(u.mudColour, o.mudColour || [0.27, 0.185, 0.12]); }
       }

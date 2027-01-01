@@ -30,7 +30,8 @@ layout(location=0) out vec4 over;
 layout(location=1) out vec4 o1; layout(location=2) out vec4 o2; layout(location=3) out vec4 o3; // what skin keeps; light in it; how far it travels
 void plain(vec3 c){over=vec4(c,0.);o1=vec4(0.);o2=vec4(0.);o3=vec4(0.);}
 #else
-void plain(vec3 c){over=vec4(c,0.);}
+uniform float alone; // 1 in a picture with nobody in it, where the fourth number says that something is there
+void plain(vec3 c){over=vec4(c,alone);}
 #endif
 #else
 layout(location=0) out vec4 pixel;

@@ -820,6 +820,8 @@ const parts = {
     for (const [name, id] of [["Body, clothing", "suit"], ["Waist, clothing", "straps"], ["Feet, clothing", "heels"]]) {
       await click(name, "slot");
       check(`${id} is shown`, await there(id), JSON.stringify(await lies()));
+      const seen = await get(() => { const s = showcase.stage, [w, h] = s.size; let n = 0; for (let i = 1; i < 24; i++) for (let j = 1; j < 16; j++) n += s.covered((w * i) / 24, (h * j) / 16); return n; });
+      check(`${id} can be seen`, seen >= 6, `${seen} of 345 points`);
       if (shots) await page.screenshot({ path: `${shots}/show-${id}.png` });
       await page.keyboard.press("Escape");
       await gone();
